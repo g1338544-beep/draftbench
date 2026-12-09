@@ -2122,6 +2122,14 @@ pub fn shortcuts(app: &mut SolveApp, ctx: &egui::Context) {
     if egui::Popup::is_any_open(ctx) || ctx.egui_wants_keyboard_input() || crate::dim_view::editing() || crate::dialogs_save_mesh::popup_open(ctx) {
         return;
     }
+    // The 2D page reads letters, Space, Enter and its own Ctrl keys into its command line;
+    // only saving stays global there.
+    if crate::draft2d_ui::active(app) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+            save(app);
+        }
+        return;
+    }
     let (keys, mods) = ctx.input(|i| {
         let keys: Vec<(egui::Key, bool)> = i
             .events

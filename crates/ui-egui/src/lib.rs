@@ -2044,7 +2044,7 @@ impl SolveApp {
         if draft2d_ui::active(self) {
             draft2d_ui::panel(self, ui);
         }
-        if self.ui.show_browser {
+        if self.ui.show_browser && !draft2d_ui::active(self) {
             browser::browser(self, ui);
         }
         if floating {

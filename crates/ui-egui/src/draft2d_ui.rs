@@ -1614,6 +1614,53 @@ fn click(app: &mut SolveApp, c: Vec2, raw: Option<Vec2>, hovered: Option<String>
     }
 }
 
+/// Feeds the keys of this frame to the command line in the order they were typed, so a pasted
+/// or fast-typed "REC, Enter, 0,0, Enter, …" runs every line.
+/// Space works as Enter, except while the words of a text are typed.
+fn type_keys(app: &mut SolveApp, ui: &egui::Ui) {
+    let events = ui.input(|i| i.events.clone());
+    for e in events {
+        let typing_text = app.draft2d.tool.as_ref().is_some_and(|t| t.kind == ToolKind::Text && t.typing);
+        match e {
+            egui::Event::Text(t) => {
+                for ch in t.chars() {
+                    if ch == ' ' && !typing_text {
+                        continue; // the Space key event submits the line
+                    }
+                    if !ch.is_control() && app.draft2d.input.chars().count() < 500 {
+                        app.draft2d.input.push(ch);
+                    }
+                }
+            }
+            egui::Event::Paste(t) => {
+                for line in t.split_inclusive('\n') {
+                    let done = line.ends_with('\n');
+                    app.draft2d.input.push_str(line.trim_end_matches(['\r', '\n']));
+                    if done {
+                        let text = std::mem::take(&mut app.draft2d.input);
+                        submit(app, &text);
+                    }
+                }
+            }
+            egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.command => match key {
+                egui::Key::Backspace => {
+                    app.draft2d.input.pop();
+                }
+                egui::Key::Enter => {
+                    let text = std::mem::take(&mut app.draft2d.input);
+                    submit(app, &text);
+                }
+                egui::Key::Space if !typing_text => {
+                    let text = std::mem::take(&mut app.draft2d.input);
+                    submit(app, text.trim_end());
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
 fn command_line(app: &mut SolveApp, ui: &mut egui::Ui, area: Rect, line_h: f32) {
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, Color32::from_rgb(24, 29, 35));
@@ -1635,23 +1682,26 @@ fn command_line(app: &mut SolveApp, ui: &mut egui::Ui, area: Rect, line_h: f32) 
     let prompt_text = prompt(&app.draft2d);
     let galley_w = painter.layout_no_wrap(prompt_text.clone(), font.clone(), Color32::WHITE).size().x;
     painter.text(pos2(area.min.x + 8.0, y + 3.0), egui::Align2::LEFT_TOP, &prompt_text, font.clone(), Color32::WHITE);
-    let field = Rect::from_min_max(pos2((area.min.x + 16.0 + galley_w).min(area.max.x - 120.0), y), pos2(area.max.x - 8.0, y + line_h));
-    let id = egui::Id::new("draft2d_command_line");
-    let edit = egui::TextEdit::singleline(&mut app.draft2d.input).id(id).font(font).desired_width(field.width());
-    let resp = ui.put(field, edit);
-    // Typing anywhere on the page goes to the command line (unless another field has the keys).
-    let other_focus = ui.ctx().memory(|mem| mem.focused()).is_some_and(|f| f != id);
-    if !other_focus && !resp.has_focus() && app.dialog.is_none() {
-        resp.request_focus();
+    // The typed line is painted here, not in a text field: a one-line field gives the keys
+    // away on Enter, and the lines that follow in the same burst of typing were lost.
+    let x0 = (area.min.x + 16.0 + galley_w).min(area.max.x - 120.0);
+    let input_galley = painter.layout_no_wrap(app.draft2d.input.clone(), font.clone(), Color32::from_rgb(255, 236, 150));
+    let caret_x = x0 + input_galley.size().x + 1.0;
+    painter.galley(pos2(x0, y + 3.0), input_galley, Color32::WHITE);
+    let blink = (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0;
+    if blink {
+        painter.line_segment([pos2(caret_x, y + 3.0), pos2(caret_x, y + line_h - 2.0)], egui::Stroke::new(1.5, Color32::WHITE));
     }
-    if !resp.has_focus() && other_focus {
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+    // Typing anywhere on the page goes to the command line, unless another field has the keys.
+    let other_focus = ui.ctx().memory(|mem| mem.focused()).is_some();
+    if other_focus || app.dialog.is_some() {
         return;
     }
+    type_keys(app, ui);
     let keys = ui.input(|i| {
         (
-            i.key_pressed(egui::Key::Enter),
             i.key_pressed(egui::Key::Escape),
-            i.key_pressed(egui::Key::Space),
             [i.key_pressed(egui::Key::F3), i.key_pressed(egui::Key::F8), i.key_pressed(egui::Key::F10), i.key_pressed(egui::Key::F1)],
             i.key_pressed(egui::Key::Delete),
             (
@@ -1662,7 +1712,7 @@ fn command_line(app: &mut SolveApp, ui: &mut egui::Ui, area: Rect, line_h: f32) 
             (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)),
         )
     });
-    let (enter, esc, space, [f3, f8, f10, f1], del, (undo, redo, all), (up, down)) = keys;
+    let (esc, [f3, f8, f10, f1], del, (undo, redo, all), (up, down)) = keys;
     if f3 {
         app.draft2d.osnap = !app.draft2d.osnap;
         say(app, format!("<Osnap {}>", if app.draft2d.osnap { "on" } else { "off" }));
@@ -1720,15 +1770,6 @@ fn command_line(app: &mut SolveApp, ui: &mut egui::Ui, area: Rect, line_h: f32) 
             app.draft2d.history_at = Some(at);
             app.draft2d.input = app.draft2d.history.get(at).cloned().unwrap_or_default();
         }
-    }
-    // Space works as Enter, except while the words of a text are typed.
-    let typing_text = app.draft2d.tool.as_ref().is_some_and(|t| t.kind == ToolKind::Text && t.typing);
-    let space_enter = space && !typing_text;
-    if enter || space_enter {
-        let text = std::mem::take(&mut app.draft2d.input);
-        let text = if space_enter { text.trim_end().to_string() } else { text };
-        submit(app, &text);
-        resp.request_focus();
     }
 }
 
@@ -2150,6 +2191,35 @@ mod tests {
         let g = app.run("cam.gcode", json!({})).unwrap();
         let code = g["gcode"].as_str().unwrap();
         assert!(code.contains("T01 M06") && code.contains("T02 M06") && code.contains("G81"), "{code}");
+    }
+
+    #[test]
+    fn keys_typed_in_one_frame_run_every_line() {
+        // Typing "REC⏎0,0⏎@100,50⏎C⏎200,0⏎25⏎" fast (or pasting it) arrives in one frame.
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        enter(&mut app).unwrap();
+        let ctx = egui::Context::default();
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let mut events = Vec::new();
+        for line in ["REC", "0,0", "@100,50", "C", "200,0"] {
+            events.push(egui::Event::Text(line.into()));
+            events.push(key(egui::Key::Enter));
+        }
+        // A mistyped digit fixed with Backspace, then Space as Enter.
+        events.push(egui::Event::Text("29".into()));
+        events.push(key(egui::Key::Backspace));
+        events.push(egui::Event::Text("5".into()));
+        events.push(egui::Event::Text(" ".into()));
+        events.push(key(egui::Key::Space));
+        let input = egui::RawInput { events, ..Default::default() };
+        ctx.run_ui(input, |ui| type_keys(&mut app, ui)).textures_delta.clear();
+        assert_eq!(app.session.doc.draft2d.entities.len(), 2, "{:?}", app.draft2d.log);
+        let has_r25 = app.session.doc.draft2d.entities.iter().any(|e| matches!(e.shape, Shape::Circle { r, .. } if (r - 25.0).abs() < 1e-9));
+        assert!(has_r25, "{:?}", app.draft2d.log);
+        // A pasted block of lines runs too.
+        let input = egui::RawInput { events: vec![egui::Event::Paste("L\n0,0\n10,10\n\n".into())], ..Default::default() };
+        ctx.run_ui(input, |ui| type_keys(&mut app, ui)).textures_delta.clear();
+        assert_eq!(app.session.doc.draft2d.entities.len(), 3, "{:?}", app.draft2d.log);
     }
 
     #[test]
