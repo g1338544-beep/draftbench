@@ -1,0 +1,675 @@
+//! The 2D drafting page (`solidcraft_doc::draft2d`): drawing, editing and layers as commands, and
+//! the page to and from DXF. Each change is one undo step. The 2D page in the UI, scripts and the
+//! assistant all go through these.
+
+use serde_json::{Value, json};
+use solidcraft_doc::draft2d::{self, DimKind, Draft2d, DraftLayer, Shape};
+use solidcraft_geom::Vec2;
+use solidcraft_io::{DxfEntity, DxfLayer, DxfLinetype, DxfShape, Geom2};
+
+use super::CommandSpec;
+use crate::params::{bad, bool_, num, req_vec2, str_, vec2, vec2_list};
+use crate::{EngineError, Result, Session};
+
+pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("draft2d.state", "2D Page", state).icon("list").noundo().doc_only().params(
+        "→ page: the design's 2D page {layers: [{name, color, visible, locked, linetype}], current, entities: [{id, layer, color?, kind, …}]}, extents: [[x0,y0],[x1,y1]] | null",
+    ),
+    CommandSpec::new("draft2d.add", "Draw 2D", add).icon("line").doc_only().params(
+        "shape or shapes: [{kind: line {a, b} | polyline {pts, closed?} | rectangle {p0, p1} | circle {c, r} | arc {c, r, start, end} (degrees, counter-clockwise) | arc3 {p0, p1, p2} (start, a point on it, end) | text {at, height, angle?, text} | dim {dim: horizontal|vertical|aligned|radius|diameter, a, b, at, text?}}], layer?: name (default the current layer) → ids",
+    ),
+    CommandSpec::new("draft2d.delete", "Erase", delete).icon("delete").doc_only().params("ids: [entity ids] → removed"),
+    CommandSpec::new("draft2d.transform", "Move / Copy / Rotate / Mirror / Scale", transform).icon("sketch_move").doc_only().params(
+        "ids, and one of move: [dx, dy] | rotate: {center: [x,y], angle (degrees)} | mirror: {a: [x,y], b: [x,y]} | scale: {base: [x,y], factor}; copy?: bool (keep the originals; count?: copies one after another, default 1) → ids (the moved or new entities)",
+    ),
+    CommandSpec::new("draft2d.offset", "Offset", offset).icon("offset").doc_only().params("id, distance (mm), side: [x, y] (a point on the side to offset to) → id of the new entity"),
+    CommandSpec::new("draft2d.trim", "Trim", trim).icon("trim").doc_only().params(
+        "id, at: [x, y] (on the part to cut away): the part between the nearest crossings with every other shown entity goes; nothing crossing it erases it whole when erase_alone is true → removed, added",
+    ),
+    CommandSpec::new("draft2d.extend", "Extend", extend).icon("extend").doc_only().params("id (a line or an arc), at: [x, y] near the end to lengthen: it runs on to the nearest shown entity → id"),
+    CommandSpec::new("draft2d.fillet", "Fillet", fillet).icon("sketch_fillet").doc_only().params(
+        "a, b (two lines), at_a, at_b: [x, y] (on the parts that stay), radius (0 joins them in a sharp corner) → arc: id of the round (none for 0)",
+    ),
+    CommandSpec::new("draft2d.chamfer", "Chamfer 2D", chamfer).icon("sketch_chamfer").doc_only().params(
+        "a, b (two lines), at_a, at_b: [x, y] (on the parts that stay), distance (on a), distance2? (on b, default the same) → line: id of the cut",
+    ),
+    CommandSpec::new("draft2d.explode", "Explode", explode).icon("sketch_break").doc_only().params("ids: polylines (rectangles) become separate lines, dimensions become lines → ids of the new entities"),
+    CommandSpec::new("draft2d.edit", "Change 2D Entity", edit).icon("edit").doc_only().params("id, shape: {kind, …} (as draft2d.add): replaces the entity's geometry, keeping its id and layer"),
+    CommandSpec::new("draft2d.set", "Entity Properties", set).icon("settings").doc_only().params("ids, layer?: name, color?: AutoCAD colour number | null (the layer's colour) → changed"),
+    CommandSpec::new("draft2d.layer", "2D Layer", layer).icon("eye").doc_only().params(
+        "name, and any of: color (AutoCAD colour number), visible, locked, linetype: continuous|dashed|hidden|center, rename: new name, current: true (new entities go on it), delete: true (its entities move to layer 0) → layers, current",
+    ),
+    CommandSpec::new("draft2d.clear", "Clear 2D Page", clear).icon("delete").doc_only().params("No parameters: erases every entity (the layers stay)."),
+    CommandSpec::new("draft2d.export_dxf", "Export 2D DXF", export_dxf).icon("dxf").noundo().doc_only().params("path: the .dxf file to write (every shown entity, on its layer) → path, entities"),
+    CommandSpec::new("draft2d.import_dxf", "Import DXF to 2D", import_dxf).icon("import").doc_only().params(
+        "path: a .dxf file (or text: its contents), layer?: the layer to put it on (default the current one), at?: [x, y] to move it by → ids",
+    ),
+];
+
+/// The 2D page's ribbon buttons. The page lives in the desktop UI, so these only name the buttons;
+/// the UI performs them. A programmatic call changes nothing.
+pub static RIBBON: &[CommandSpec] = &[
+    CommandSpec::new("draft2d.ribbon.line", "Line", ui_only).noundo().doc_only().at("2D", "DRAW").icon("line").params("No parameters. UI only (the 2D page): L: click the start, then each next point (they snap; typed x,y  @dx,dy  @length<angle work too). Enter or right-click ends."),
+    CommandSpec::new("draft2d.ribbon.polyline", "Polyline", ui_only).noundo().doc_only().at("2D", "DRAW").icon("polygon").params("No parameters. UI only (the 2D page): PL: click the points; C closes, Enter ends."),
+    CommandSpec::new("draft2d.ribbon.rectangle", "Rectangle", ui_only).noundo().doc_only().at("2D", "DRAW").icon("rect").params("No parameters. UI only (the 2D page): REC: two opposite corners (or @width,height)."),
+    CommandSpec::new("draft2d.ribbon.circle", "Circle", ui_only).noundo().doc_only().at("2D", "DRAW").icon("circle").params("No parameters. UI only (the 2D page): C: the centre, then a point on it or a typed radius (D number for the diameter)."),
+    CommandSpec::new("draft2d.ribbon.arc", "Arc", ui_only).noundo().doc_only().at("2D", "DRAW").icon("arc3").params("No parameters. UI only (the 2D page): A: start, a point on the arc, end."),
+    CommandSpec::new("draft2d.ribbon.text", "Text", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("sketch_text").params("No parameters. UI only (the 2D page): T: click where the text starts, type it, Enter. H number sets the height."),
+    CommandSpec::new("draft2d.ribbon.dim", "Dimension", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("dimension").params("No parameters. UI only (the 2D page): DIM: two points then where the line goes (horizontal or vertical by where you put it; A for aligned); click a circle first for its diameter, an arc for its radius."),
+    CommandSpec::new("draft2d.ribbon.offset", "Offset", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("offset").params("No parameters. UI only (the 2D page): O: type the distance, click the object, then the side."),
+    CommandSpec::new("draft2d.ribbon.trim", "Trim", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("trim").params("No parameters. UI only (the 2D page): TR: click the parts to cut away; every other line is a cutting edge."),
+    CommandSpec::new("draft2d.ribbon.extend", "Extend", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("extend").params("No parameters. UI only (the 2D page): EX: click near the end of a line or an arc to lengthen it to the next line."),
+    CommandSpec::new("draft2d.ribbon.fillet", "Fillet", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_fillet").params("No parameters. UI only (the 2D page): F: R number sets the radius (0 makes a sharp corner); click two lines on the parts to keep."),
+    CommandSpec::new("draft2d.ribbon.move", "Move", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_move").params("No parameters. UI only (the 2D page): M: select, Enter, base point, second point."),
+    CommandSpec::new("draft2d.ribbon.copy", "Copy", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("copy").params("No parameters. UI only (the 2D page): CO: select, Enter, base point, then each place for a copy."),
+    CommandSpec::new("draft2d.ribbon.rotate", "Rotate", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("wcs_rotate_z").params("No parameters. UI only (the 2D page): RO: select, Enter, base point, then an angle or a point."),
+    CommandSpec::new("draft2d.ribbon.mirror", "Mirror", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_mirror").params("No parameters. UI only (the 2D page): MI: select, Enter, then two points of the mirror line (the originals stay)."),
+    CommandSpec::new("draft2d.ribbon.scale", "Scale", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_scale").params("No parameters. UI only (the 2D page): SC: select, Enter, base point, then the factor."),
+    CommandSpec::new("draft2d.ribbon.erase", "Erase", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("delete").params("No parameters. UI only (the 2D page): E: erases the selection (or select, then Enter)."),
+    CommandSpec::new("draft2d.ribbon.polygon", "Polygon", ui_only).noundo().doc_only().at("2D", "DRAW").icon("polygon").params("No parameters. UI only (the 2D page): POL: type the number of sides, click the centre, then a corner (or type the radius)."),
+    CommandSpec::new("draft2d.ribbon.chamfer", "Chamfer", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_chamfer").params("No parameters. UI only (the 2D page): CHA: D number (or two numbers) sets the distances; click two lines on the parts to keep."),
+    CommandSpec::new("draft2d.ribbon.explode", "Explode", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_break").params("No parameters. UI only (the 2D page): X: a polyline or rectangle becomes separate lines."),
+    CommandSpec::new("draft2d.ribbon.distance", "Measure Distance", ui_only).noundo().doc_only().at("2D", "PAGE").icon("measure_distance").params("No parameters. UI only (the 2D page): DI: two points; the command line shows the distance, the angle and the X and Y differences. LI lists the selected objects with the area of closed ones."),
+    CommandSpec::new("draft2d.ribbon.cam_profile", "Profile", ui_only).noundo().doc_only().at("2D", "CAM").icon("offset").params("No parameters. UI only (the 2D page): mills round the selected closed shapes (outside, inside or on the line) in passes; set the tool, depth and feeds in the panel."),
+    CommandSpec::new("draft2d.ribbon.cam_pocket", "Pocket", ui_only).noundo().doc_only().at("2D", "CAM").icon("cavity").params("No parameters. UI only (the 2D page): clears the inside of the selected closed shapes, ring by ring."),
+    CommandSpec::new("draft2d.ribbon.cam_drill", "Drill", ui_only).noundo().doc_only().at("2D", "CAM").icon("hole").params("No parameters. UI only (the 2D page): drills the centres of the selected circles (G81, or G83 with a peck)."),
+    CommandSpec::new("draft2d.ribbon.cam_laser", "Laser Cut", ui_only).noundo().doc_only().at("2D", "CAM").icon("cut").params("No parameters. UI only (the 2D page): cuts the selected closed shapes with a laser (kerf offset, holes first, beam on and off with M03 and M05)."),
+    CommandSpec::new("draft2d.ribbon.cam_plasma", "Plasma Cut", ui_only).noundo().doc_only().at("2D", "CAM").icon("trace").params("No parameters. UI only (the 2D page): as Laser Cut with a plasma kerf and feed."),
+    CommandSpec::new("draft2d.ribbon.cam_show", "Show Tool Paths", ui_only).noundo().doc_only().at("2D", "CAM").icon("eye").params("No parameters. UI only (the 2D page): shows or hides the tool paths on the page."),
+    CommandSpec::new("draft2d.ribbon.cam_nc", "Save NC", ui_only).noundo().doc_only().at("2D", "CAM").icon("export").params("No parameters. UI only (the 2D page): saves the operations as a Fanuc-style NC program."),
+    CommandSpec::new("draft2d.ribbon.layers", "Layers", ui_only).noundo().doc_only().at("2D", "PAGE").icon("eye").params("No parameters. UI only (the 2D page): Shows or hides the Layers panel."),
+    CommandSpec::new("draft2d.ribbon.import", "Import DXF", ui_only).noundo().doc_only().at("2D", "PAGE").icon("import").params("No parameters. UI only (the 2D page): Adds the entities of a DXF file to the page."),
+    CommandSpec::new("draft2d.ribbon.export", "Export DXF", ui_only).noundo().doc_only().at("2D", "PAGE").icon("dxf").params("No parameters. UI only (the 2D page): Saves the page as a DXF file."),
+    CommandSpec::new("draft2d.ribbon.fit", "Zoom Extents", ui_only).noundo().doc_only().at("2D", "PAGE").icon("fit").params("No parameters. UI only (the 2D page): Frames everything on the page."),
+    CommandSpec::new("draft2d.ribbon.close", "Back to Design", ui_only).noundo().doc_only().at("2D", "PAGE").icon("home").params("No parameters. UI only (the 2D page): Leaves the 2D page."),
+];
+
+fn ui_only(_: &mut Session, _: &Value) -> Result<Value> {
+    Ok(json!({"ui_only": true}))
+}
+
+fn page(s: &Session) -> Draft2d {
+    let d = s.doc.draft2d.clone();
+    if d.layers.is_empty() { Draft2d { entities: d.entities, next: d.next, cam: d.cam, ..Draft2d::new() } } else { d }
+}
+
+/// Keep `next` as the design's page (one undo step, only when it changed).
+fn commit(s: &mut Session, next: Draft2d) {
+    if next != s.doc.draft2d {
+        s.doc_mut().draft2d = next;
+    }
+}
+
+fn ids(cmd: &str, p: &Value) -> Result<Vec<String>> {
+    let a = p.get("ids").and_then(Value::as_array).ok_or_else(|| bad(cmd, "`ids` must list entity ids"))?;
+    if a.len() > draft2d::MAX_ENTITIES {
+        return Err(bad(cmd, "too many ids"));
+    }
+    a.iter().map(|v| v.as_str().map(str::to_string).ok_or_else(|| bad(cmd, "`ids` must be text"))).collect()
+}
+
+/// The shape described by `v` (`kind` and its fields, with the shortcuts `rectangle` and `arc3`).
+pub fn shape_of(cmd: &str, v: &Value) -> Result<Shape> {
+    let kind = str_(v, "kind").ok_or_else(|| bad(cmd, "a shape needs `kind`"))?;
+    let shape = match kind {
+        "rectangle" => {
+            let (a, b) = (req_vec2(cmd, v, "p0")?, req_vec2(cmd, v, "p1")?);
+            Shape::Polyline { pts: vec![a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)], closed: true }
+        }
+        "arc3" => {
+            let (a, m, b) = (req_vec2(cmd, v, "p0")?, req_vec2(cmd, v, "p1")?, req_vec2(cmd, v, "p2")?);
+            arc3(a, m, b).ok_or_else(|| bad(cmd, "the three points of an arc must not lie on a line"))?
+        }
+        "polyline" => Shape::Polyline { pts: vec2_list(cmd, v, "pts", draft2d::MAX_POLY_POINTS)?, closed: bool_(v, "closed").unwrap_or(false) },
+        _ => serde_json::from_value::<Shape>(v.clone()).map_err(|e| bad(cmd, format!("shape `{kind}`: {e}")))?,
+    };
+    if !shape.valid() {
+        return Err(bad(cmd, format!("the {kind} has no size or a number out of range")));
+    }
+    Ok(shape)
+}
+
+/// The arc from `a` through `m` to `b`.
+pub fn arc3(a: Vec2, m: Vec2, b: Vec2) -> Option<Shape> {
+    draft2d::arc3(a, m, b)
+}
+
+fn state(s: &mut Session, _: &Value) -> Result<Value> {
+    let d = page(s);
+    let extents = d.extents().map(|(lo, hi)| json!([[lo.x, lo.y], [hi.x, hi.y]]));
+    Ok(json!({"page": d, "extents": extents}))
+}
+
+fn on_layer(cmd: &str, d: &mut Draft2d, p: &Value) -> Result<String> {
+    let keep = d.current.clone();
+    if let Some(l) = str_(p, "layer") {
+        if d.layer(l).is_none() {
+            return Err(bad(cmd, format!("no layer `{l}`")));
+        }
+        d.current = l.to_string();
+    }
+    Ok(keep)
+}
+
+fn add(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.add";
+    let list: Vec<Value> = match (p.get("shapes"), p.get("shape")) {
+        (Some(Value::Array(a)), _) => a.clone(),
+        (_, Some(v)) => vec![v.clone()],
+        _ => return Err(bad(cmd, "give `shape` or `shapes`")),
+    };
+    if list.is_empty() || list.len() > 10_000 {
+        return Err(bad(cmd, "`shapes` must hold 1…10000 shapes"));
+    }
+    let mut d = page(s);
+    let keep = on_layer(cmd, &mut d, p)?;
+    let mut out = Vec::new();
+    for v in &list {
+        out.push(d.add(shape_of(cmd, v)?).map_err(|e| bad(cmd, e))?);
+    }
+    d.current = keep;
+    commit(s, d);
+    Ok(json!({"ids": out}))
+}
+
+fn delete(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.delete";
+    let ids = ids(cmd, p)?;
+    let mut d = page(s);
+    let before = d.entities.len();
+    d.entities.retain(|e| !ids.contains(&e.id) || !s.doc.draft2d.editable(e));
+    let removed = before - d.entities.len();
+    commit(s, d);
+    Ok(json!({"removed": removed}))
+}
+
+fn transform(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.transform";
+    let ids = ids(cmd, p)?;
+    type Map = Box<dyn Fn(&Shape, usize) -> Shape>;
+    let f: Map = if let Some(by) = p.get("move").and_then(vec2) {
+        Box::new(move |sh: &Shape, k: usize| sh.map(&|q| q + by * k as f64, 0.0, false))
+    } else if let Some(r) = p.get("rotate") {
+        let c = req_vec2(cmd, r, "center")?;
+        let a = num(r, "angle").ok_or_else(|| bad(cmd, "`rotate.angle` must be degrees"))?;
+        Box::new(move |sh: &Shape, k: usize| {
+            let t = (a * k as f64).to_radians();
+            let (sn, cs) = t.sin_cos();
+            sh.map(
+                &|q| {
+                    let d = q - c;
+                    c + Vec2::new(d.x * cs - d.y * sn, d.x * sn + d.y * cs)
+                },
+                a * k as f64,
+                false,
+            )
+        })
+    } else if let Some(m) = p.get("mirror") {
+        let (a, b) = (req_vec2(cmd, m, "a")?, req_vec2(cmd, m, "b")?);
+        let u = (b - a).normalized().ok_or_else(|| bad(cmd, "the mirror line needs two different points"))?;
+        Box::new(move |sh: &Shape, _| {
+            let mut out = sh.map(
+                &|q| {
+                    let d = q - a;
+                    a + u * (2.0 * d.dot(u)) - d
+                },
+                0.0,
+                true,
+            );
+            // Text stays readable: only its place is mirrored.
+            if let (Shape::Text { angle, .. }, Shape::Text { angle: old, .. }) = (&mut out, sh) {
+                *angle = *old;
+            }
+            out
+        })
+    } else if let Some(sc) = p.get("scale") {
+        let base = req_vec2(cmd, sc, "base")?;
+        let k0 = num(sc, "factor").filter(|k| *k > 1e-9).ok_or_else(|| bad(cmd, "`scale.factor` must be a positive number"))?;
+        Box::new(move |sh: &Shape, k: usize| sh.scaled(base, k0.powi(k as i32)))
+    } else {
+        return Err(bad(cmd, "give one of `move`, `rotate`, `mirror` or `scale`"));
+    };
+    let copy = bool_(p, "copy").unwrap_or(false);
+    let count = if copy { num(p, "count").map_or(1, |n| n.round().clamp(1.0, 1000.0) as usize) } else { 1 };
+    let mut d = page(s);
+    let mut out = Vec::new();
+    let picked: Vec<usize> = d.entities.iter().enumerate().filter(|(_, e)| ids.contains(&e.id) && d.editable(e)).map(|(i, _)| i).collect();
+    for i in picked {
+        let Some(e) = d.entities.get(i).cloned() else { continue };
+        if copy {
+            for k in 1..=count {
+                let sh = f(&e.shape, k);
+                let keep = std::mem::replace(&mut d.current, e.layer.clone());
+                let id = d.add(sh).map_err(|m| bad(cmd, m))?;
+                d.current = keep;
+                if let Some(n) = d.entities.last_mut() {
+                    n.color = e.color;
+                }
+                out.push(id);
+            }
+        } else if let Some(t) = d.entities.get_mut(i) {
+            t.shape = f(&e.shape, 1);
+            out.push(t.id.clone());
+        }
+    }
+    commit(s, d);
+    Ok(json!({"ids": out}))
+}
+
+fn editable_entity<'a>(cmd: &str, d: &'a Draft2d, id: &str) -> Result<&'a draft2d::DraftEntity> {
+    let e = d.entity(id).ok_or_else(|| bad(cmd, format!("no entity `{id}`")))?;
+    if !d.editable(e) {
+        return Err(bad(cmd, format!("`{id}` is on a hidden or locked layer")));
+    }
+    Ok(e)
+}
+
+fn offset(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.offset";
+    let id = str_(p, "id").ok_or_else(|| bad(cmd, "`id` must name an entity"))?;
+    let dist = num(p, "distance").filter(|d| *d > 0.0).ok_or_else(|| bad(cmd, "`distance` must be a positive number"))?;
+    let side = req_vec2(cmd, p, "side")?;
+    let mut d = page(s);
+    let e = editable_entity(cmd, &d, id)?.clone();
+    let sh = draft2d::offset(&e.shape, dist, side).ok_or_else(|| bad(cmd, "this entity cannot be offset by that distance"))?;
+    let keep = std::mem::replace(&mut d.current, e.layer.clone());
+    let new = d.add(sh).map_err(|m| bad(cmd, m))?;
+    d.current = keep;
+    if let Some(n) = d.entities.last_mut() {
+        n.color = e.color;
+    }
+    commit(s, d);
+    Ok(json!({"id": new}))
+}
+
+fn trim(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.trim";
+    let id = str_(p, "id").ok_or_else(|| bad(cmd, "`id` must name an entity"))?;
+    let at = req_vec2(cmd, p, "at")?;
+    let mut d = page(s);
+    let e = editable_entity(cmd, &d, id)?.clone();
+    // Every other shown entity near it cuts (far ones cannot cross it).
+    let cutters: Vec<Shape> = d.entities.iter().filter(|o| o.id != e.id && d.shown(o)).map(|o| o.shape.clone()).collect();
+    let pieces = match draft2d::trim(&e.shape, &cutters, at) {
+        Some(p) => p,
+        None if bool_(p, "erase_alone").unwrap_or(false) => Vec::new(),
+        None => return Err(bad(cmd, "nothing crosses this entity: there is no piece to trim")),
+    };
+    let i = d.entities.iter().position(|x| x.id == e.id).ok_or_else(|| bad(cmd, "the entity is gone"))?;
+    d.entities.remove(i);
+    let mut added = Vec::new();
+    let keep = std::mem::replace(&mut d.current, e.layer.clone());
+    for (k, sh) in pieces.into_iter().enumerate() {
+        if k == 0 {
+            // The first piece keeps the id, so a second trim click finds it.
+            d.entities.insert(i, draft2d::DraftEntity { id: e.id.clone(), layer: e.layer.clone(), color: e.color, shape: sh });
+            added.push(e.id.clone());
+        } else {
+            added.push(d.add(sh).map_err(|m| bad(cmd, m))?);
+            if let Some(n) = d.entities.last_mut() {
+                n.color = e.color;
+            }
+        }
+    }
+    d.current = keep;
+    commit(s, d);
+    Ok(json!({"removed": [id], "added": added}))
+}
+
+fn extend(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.extend";
+    let id = str_(p, "id").ok_or_else(|| bad(cmd, "`id` must name an entity"))?;
+    let at = req_vec2(cmd, p, "at")?;
+    let mut d = page(s);
+    let e = editable_entity(cmd, &d, id)?.clone();
+    let others: Vec<Shape> = d.entities.iter().filter(|o| o.id != e.id && d.shown(o)).map(|o| o.shape.clone()).collect();
+    let sh = draft2d::extend(&e.shape, &others, at).ok_or_else(|| bad(cmd, "nothing lies ahead of this end to extend to"))?;
+    if let Some(t) = d.entities.iter_mut().find(|x| x.id == e.id) {
+        t.shape = sh;
+    }
+    commit(s, d);
+    Ok(json!({"id": id}))
+}
+
+fn fillet(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.fillet";
+    let (ia, ib) = (str_(p, "a").ok_or_else(|| bad(cmd, "`a` must name a line"))?, str_(p, "b").ok_or_else(|| bad(cmd, "`b` must name a line"))?);
+    let (pa, pb) = (req_vec2(cmd, p, "at_a")?, req_vec2(cmd, p, "at_b")?);
+    let r = num(p, "radius").filter(|r| *r >= 0.0).ok_or_else(|| bad(cmd, "`radius` must be 0 or more"))?;
+    let mut d = page(s);
+    let line = |id: &str| -> Result<(Vec2, Vec2)> {
+        match &editable_entity(cmd, &d, id)?.shape {
+            Shape::Line { a, b } => Ok((*a, *b)),
+            _ => Err(bad(cmd, format!("`{id}` is not a line"))),
+        }
+    };
+    let (la, lb) = (line(ia)?, line(ib)?);
+    let (na, nb, arc) = draft2d::fillet(la, pa, lb, pb, r).ok_or_else(|| bad(cmd, "the lines are parallel, or too short for this radius"))?;
+    let layer = d.entity(ia).map(|e| e.layer.clone()).unwrap_or_default();
+    for (id, (x, y)) in [(ia, na), (ib, nb)] {
+        if let Some(t) = d.entities.iter_mut().find(|e| e.id == id) {
+            t.shape = Shape::Line { a: x, b: y };
+        }
+    }
+    let mut out = Value::Null;
+    if r > 0.0 {
+        let keep = std::mem::replace(&mut d.current, layer);
+        out = json!(d.add(arc).map_err(|m| bad(cmd, m))?);
+        d.current = keep;
+    }
+    d.entities.retain(|e| e.shape.valid());
+    commit(s, d);
+    Ok(json!({"arc": out}))
+}
+
+fn chamfer(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.chamfer";
+    let (ia, ib) = (str_(p, "a").ok_or_else(|| bad(cmd, "`a` must name a line"))?, str_(p, "b").ok_or_else(|| bad(cmd, "`b` must name a line"))?);
+    let (pa, pb) = (req_vec2(cmd, p, "at_a")?, req_vec2(cmd, p, "at_b")?);
+    let d1 = num(p, "distance").filter(|r| *r >= 0.0).ok_or_else(|| bad(cmd, "`distance` must be 0 or more"))?;
+    let d2 = num(p, "distance2").filter(|r| *r >= 0.0).unwrap_or(d1);
+    let mut d = page(s);
+    let line = |id: &str| -> Result<(Vec2, Vec2)> {
+        match &editable_entity(cmd, &d, id)?.shape {
+            Shape::Line { a, b } => Ok((*a, *b)),
+            _ => Err(bad(cmd, format!("`{id}` is not a line"))),
+        }
+    };
+    let (la, lb) = (line(ia)?, line(ib)?);
+    let (na, nb, cut) =
+        draft2d::chamfer(la, pa, lb, pb, d1, d2).ok_or_else(|| bad(cmd, "the lines are parallel, or too short for these distances"))?;
+    let layer = d.entity(ia).map(|e| e.layer.clone()).unwrap_or_default();
+    for (id, (x, y)) in [(ia, na), (ib, nb)] {
+        if let Some(t) = d.entities.iter_mut().find(|e| e.id == id) {
+            t.shape = Shape::Line { a: x, b: y };
+        }
+    }
+    let mut out = Value::Null;
+    if cut.valid() {
+        let keep = std::mem::replace(&mut d.current, layer);
+        out = json!(d.add(cut).map_err(|m| bad(cmd, m))?);
+        d.current = keep;
+    }
+    d.entities.retain(|e| e.shape.valid());
+    commit(s, d);
+    Ok(json!({"line": out}))
+}
+
+fn explode(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.explode";
+    let ids = ids(cmd, p)?;
+    let mut d = page(s);
+    let picked: Vec<draft2d::DraftEntity> = d
+        .entities
+        .iter()
+        .filter(|e| ids.contains(&e.id) && d.editable(e) && matches!(e.shape, Shape::Polyline { .. } | Shape::Dim { .. }))
+        .cloned()
+        .collect();
+    let mut out = Vec::new();
+    for e in picked {
+        d.entities.retain(|x| x.id != e.id);
+        let keep = std::mem::replace(&mut d.current, e.layer.clone());
+        for sh in draft2d::explode(&e.shape) {
+            out.push(d.add(sh).map_err(|m| bad(cmd, m))?);
+            if let Some(n) = d.entities.last_mut() {
+                n.color = e.color;
+            }
+        }
+        d.current = keep;
+    }
+    commit(s, d);
+    Ok(json!({"ids": out}))
+}
+
+fn edit(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.edit";
+    let id = str_(p, "id").ok_or_else(|| bad(cmd, "`id` must name an entity"))?;
+    let sh = shape_of(cmd, p.get("shape").ok_or_else(|| bad(cmd, "`shape` is required"))?)?;
+    let mut d = page(s);
+    editable_entity(cmd, &d, id)?;
+    if let Some(t) = d.entities.iter_mut().find(|e| e.id == id) {
+        t.shape = sh;
+    }
+    commit(s, d);
+    Ok(json!({"id": id}))
+}
+
+fn set(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.set";
+    let ids = ids(cmd, p)?;
+    let mut d = page(s);
+    let layer = str_(p, "layer").map(str::to_string);
+    if let Some(l) = &layer
+        && d.layer(l).is_none()
+    {
+        return Err(bad(cmd, format!("no layer `{l}`")));
+    }
+    let color = match p.get("color") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => Some(Some(v.as_u64().filter(|c| *c <= 255).ok_or_else(|| bad(cmd, "`color` must be 0…255 or null"))? as u8)),
+    };
+    let editable: Vec<bool> = d.entities.iter().map(|e| ids.contains(&e.id) && d.editable(e)).collect();
+    let mut changed = 0;
+    for (e, ok) in d.entities.iter_mut().zip(editable) {
+        if !ok {
+            continue;
+        }
+        if let Some(l) = &layer {
+            e.layer = l.clone();
+        }
+        if let Some(c) = color {
+            e.color = c;
+        }
+        changed += 1;
+    }
+    commit(s, d);
+    Ok(json!({"changed": changed}))
+}
+
+fn layer(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.layer";
+    let name = str_(p, "name").map(str::trim).filter(|n| !n.is_empty() && n.len() <= 120).ok_or_else(|| bad(cmd, "`name` must be a layer name"))?;
+    let mut d = page(s);
+    if bool_(p, "delete") == Some(true) {
+        if name == "0" {
+            return Err(bad(cmd, "layer 0 cannot be deleted"));
+        }
+        d.layers.retain(|l| l.name != name);
+        for e in d.entities.iter_mut().filter(|e| e.layer == name) {
+            e.layer = "0".into();
+        }
+        if d.current == name {
+            d.current = "0".into();
+        }
+        commit(s, d.clone());
+        return Ok(json!({"layers": d.layers, "current": d.current}));
+    }
+    if d.layer(name).is_none() {
+        if d.layers.len() >= draft2d::MAX_LAYERS {
+            return Err(bad(cmd, format!("a page holds at most {} layers", draft2d::MAX_LAYERS)));
+        }
+        d.layers.push(DraftLayer { name: name.to_string(), ..DraftLayer::default() });
+    }
+    let mut name = name.to_string();
+    if let Some(new) = str_(p, "rename").map(str::trim).filter(|n| !n.is_empty() && n.len() <= 120 && *n != name) {
+        if d.layer(new).is_some() {
+            return Err(bad(cmd, format!("a layer `{new}` already exists")));
+        }
+        if name == "0" {
+            return Err(bad(cmd, "layer 0 cannot be renamed"));
+        }
+        for e in d.entities.iter_mut().filter(|e| e.layer == name) {
+            e.layer = new.to_string();
+        }
+        if d.current == name {
+            d.current = new.to_string();
+        }
+        if let Some(l) = d.layers.iter_mut().find(|l| l.name == name) {
+            l.name = new.to_string();
+        }
+        name = new.to_string();
+    }
+    let l = d.layers.iter_mut().find(|l| l.name == name).ok_or_else(|| bad(cmd, "the layer is gone"))?;
+    if let Some(c) = p.get("color") {
+        l.color = c.as_u64().filter(|c| (1..=255).contains(c)).ok_or_else(|| bad(cmd, "`color` must be an AutoCAD colour number 1…255"))? as u8;
+    }
+    if let Some(v) = bool_(p, "visible") {
+        l.visible = v;
+    }
+    if let Some(v) = bool_(p, "locked") {
+        l.locked = v;
+    }
+    if let Some(t) = str_(p, "linetype") {
+        if !matches!(t, "continuous" | "dashed" | "hidden" | "center") {
+            return Err(bad(cmd, "`linetype` must be continuous, dashed, hidden or center"));
+        }
+        l.linetype = t.to_string();
+    }
+    if bool_(p, "current") == Some(true) {
+        d.current = name.clone();
+    }
+    commit(s, d.clone());
+    Ok(json!({"layers": d.layers, "current": d.current}))
+}
+
+fn clear(s: &mut Session, _: &Value) -> Result<Value> {
+    let mut d = page(s);
+    let n = d.entities.len();
+    d.entities.clear();
+    commit(s, d);
+    Ok(json!({"removed": n}))
+}
+
+/// The page's shown entities as DXF entities and layers (dimensions and their arrows as lines and text).
+pub fn to_dxf(d: &Draft2d) -> (Vec<DxfLayer>, Vec<DxfEntity>) {
+    let layers = d
+        .layers
+        .iter()
+        .map(|l| DxfLayer {
+            name: l.name.clone(),
+            color: i16::from(l.color.max(1)),
+            linetype: match l.linetype.as_str() {
+                "dashed" => DxfLinetype::Dashed,
+                "hidden" => DxfLinetype::Hidden,
+                "center" => DxfLinetype::Center,
+                _ => DxfLinetype::Continuous,
+            },
+        })
+        .collect();
+    let mut out = Vec::new();
+    for e in d.entities.iter().filter(|e| d.shown(e)) {
+        let mut push = |shape: DxfShape| out.push(DxfEntity { layer: e.layer.clone(), shape });
+        match &e.shape {
+            Shape::Line { a, b } => push(DxfShape::Line(*a, *b)),
+            Shape::Circle { c, r } => push(DxfShape::Circle { c: *c, r: *r }),
+            Shape::Arc { c, r, start, end } => push(DxfShape::Arc { c: *c, r: *r, a0: *start, a1: *end }),
+            Shape::Polyline { pts, closed } => {
+                let mut pts = pts.clone();
+                if *closed && let Some(f) = pts.first().copied() {
+                    pts.push(f);
+                }
+                push(DxfShape::Polyline { points: pts });
+            }
+            Shape::Text { at, height, angle, text } => {
+                let dir = Vec2::from_angle(angle.to_radians());
+                let w = height * 0.7 * text.chars().count() as f64;
+                push(DxfShape::Text { at: *at + dir * (w / 2.0), height: *height, angle_deg: *angle, text: text.clone() });
+            }
+            Shape::Dim { text, .. } => {
+                let Some(l) = draft2d::dim_layout(&e.shape) else { continue };
+                for (a, b) in &l.lines {
+                    push(DxfShape::Line(*a, *b));
+                }
+                for (tip, dir) in &l.arrows {
+                    let back = *tip - *dir * 3.0;
+                    let n = dir.perp() * 0.6;
+                    push(DxfShape::Polyline { points: vec![back + n, *tip, back - n, back + n] });
+                }
+                let value = dim_text(&e.shape, text);
+                let mut ang = l.text_dir.angle().to_degrees();
+                if !(-90.0..=90.0).contains(&ang) {
+                    ang += 180.0;
+                }
+                let up = Vec2::from_angle(ang.to_radians()).perp();
+                push(DxfShape::Text { at: l.text_at + up * 1.0, height: 3.5, angle_deg: ang, text: value });
+            }
+        }
+    }
+    (layers, out)
+}
+
+/// The words a dimension shows: its own text, else the measured value (`%%c` before a diameter, R before a radius).
+pub fn dim_text(s: &Shape, text: &str) -> String {
+    if !text.is_empty() {
+        return text.to_string();
+    }
+    let v = s.measured().unwrap_or(0.0);
+    let n = format!("{v:.2}");
+    let n = n.trim_end_matches('0').trim_end_matches('.').to_string();
+    match s {
+        Shape::Dim { dim: DimKind::Diameter, .. } => format!("%%c{n}"),
+        Shape::Dim { dim: DimKind::Radius, .. } => format!("R{n}"),
+        _ => n,
+    }
+}
+
+fn export_dxf(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.export_dxf";
+    let path = str_(p, "path").filter(|x| !x.is_empty()).ok_or_else(|| bad(cmd, "`path` must name the file to write"))?;
+    let (layers, ents) = to_dxf(&page(s));
+    let text = solidcraft_io::write_dxf_r12(&layers, &ents);
+    solidcraft_io::vfs::write(path, text.as_bytes()).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    Ok(json!({"path": path, "entities": ents.len()}))
+}
+
+/// What a DXF entity becomes on the page.
+fn from_geom(g: &Geom2) -> Option<Shape> {
+    let poly = |pts: Vec<Vec2>| (pts.len() >= 2).then_some(Shape::Polyline { pts, closed: false });
+    let s = match g {
+        Geom2::Point(_) => return None,
+        Geom2::Line(a, b) => Shape::Line { a: *a, b: *b },
+        Geom2::Circle(c, r) => Shape::Circle { c: *c, r: *r },
+        Geom2::Arc { c, a, b } => Shape::Arc { c: *c, r: c.dist(*a), start: (*a - *c).angle().to_degrees(), end: (*b - *c).angle().to_degrees() },
+        Geom2::Ellipse { c, major, minor } => {
+            poly((0..=96).map(|i| solidcraft_sketch::ellipse_point(*c, *major, *minor, i as f64 / 96.0 * std::f64::consts::TAU)).collect())?
+        }
+        Geom2::Spline { pts, control, degree } => poly(solidcraft_sketch::spline_polyline_mode(pts, *control, *degree, false))?,
+        Geom2::Conic { a, apex, b, rho } => poly((0..=32).map(|i| solidcraft_sketch::conic_point(*a, *apex, *b, *rho, i as f64 / 32.0)).collect())?,
+        Geom2::Text { text, at, height, angle } => Shape::Text { at: *at, height: *height, angle: angle.to_degrees(), text: text.clone() },
+    };
+    s.valid().then_some(s)
+}
+
+fn import_dxf(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.import_dxf";
+    let text = match (str_(p, "text"), str_(p, "path")) {
+        (Some(t), _) => t.to_string(),
+        (None, Some(path)) => {
+            let bytes = solidcraft_io::vfs::read(path, solidcraft_io::MAX_DRAWING_BYTES).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        _ => return Err(bad(cmd, "give `path` (a .dxf file) or `text`")),
+    };
+    let geom = solidcraft_io::read_dxf(&text).map_err(|e| bad(cmd, e.to_string()))?;
+    let by = p.get("at").and_then(vec2).unwrap_or(Vec2::ZERO);
+    let mut d = page(s);
+    let keep = on_layer(cmd, &mut d, p)?;
+    let mut out = Vec::new();
+    for g in &geom {
+        if let Some(sh) = from_geom(g) {
+            let sh = if by == Vec2::ZERO { sh } else { sh.map(&|q| q + by, 0.0, false) };
+            out.push(d.add(sh).map_err(|m| bad(cmd, m))?);
+        }
+    }
+    d.current = keep;
+    if out.is_empty() {
+        return Err(bad(cmd, "the file holds nothing to draw"));
+    }
+    commit(s, d);
+    Ok(json!({"ids": out}))
+}
+
+#[cfg(test)]
+#[path = "draft2d_tests.rs"]
+mod tests;

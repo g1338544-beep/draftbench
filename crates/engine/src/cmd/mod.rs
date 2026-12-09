@@ -35,6 +35,8 @@ mod component_clone_assembly;
 mod construct;
 mod delete;
 mod diagnostics;
+pub mod cam2d;
+pub mod draft2d;
 mod edit;
 mod face;
 mod features;
@@ -268,6 +270,9 @@ pub fn not_in_sketch(s: &Session) -> std::result::Result<(), String> {
 pub fn command_specs() -> Vec<&'static CommandSpec> {
     let mut v: Vec<&'static CommandSpec> = Vec::new();
     v.extend(sketch::COMMANDS.iter());
+    v.extend(draft2d::COMMANDS.iter());
+    v.extend(draft2d::RIBBON.iter());
+    v.extend(cam2d::COMMANDS.iter());
     v.extend(sketch_create::COMMANDS.iter());
     v.extend(sketch_constraints::COMMANDS.iter());
     v.extend(sketch_import::COMMANDS.iter());
