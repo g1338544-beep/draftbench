@@ -2227,6 +2227,8 @@
   "ui.workspace_current": "現在",
   "ui.workspace_design_description": "スケッチ、モデリング、アセンブリ、検査",
   "ui.workspace_design_tabs": "モデル · サーフェス · アセンブリ · 挿入 · 検査 · 管理 · 表示",
+  "ui.workspace_draft2d_description": "AutoCAD のような自由な2D製図、NC出力のCAM付き",
+  "ui.workspace_draft2d_tabs": "作成 · 修正 · 画層 · CAM",
   "ui.workspace_drawing_description": "ビュー、寸法、表題欄を含む2D図面",
   "ui.workspace_drawing_tabs": "シート · ビュー · 書き出し",
   "ui.workspace_footer": "すべてのワークスペースで同じデザイン、履歴、選択を使用し、リボンのタブだけが変わります。スケッチやフィーチャーの編集中は切り替えできません。",

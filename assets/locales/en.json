@@ -2227,6 +2227,8 @@
   "ui.workspace_current": "Current",
   "ui.workspace_design_description": "Sketch, model, assemble and inspect",
   "ui.workspace_design_tabs": "Model · Surface · Assemble · Insert · Inspect · Manage · View",
+  "ui.workspace_draft2d_description": "Free 2D drafting like AutoCAD, with CAM to NC",
+  "ui.workspace_draft2d_tabs": "Draw · Modify · Layers · CAM",
   "ui.workspace_drawing_description": "2D drawings with views, dimensions and title blocks",
   "ui.workspace_drawing_tabs": "Sheet · Views · Export",
   "ui.workspace_footer": "Every workspace works on the same design, history and selection; only the ribbon tabs change. The switcher is locked while a sketch or feature is being edited.",

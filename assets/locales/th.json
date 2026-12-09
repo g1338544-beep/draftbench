@@ -1262,6 +1262,8 @@
   "ui.workspace": "พื้นที่ทำงาน",
   "ui.workspace_available": "ใช้งานได้",
   "ui.workspace_current": "ปัจจุบัน",
+  "ui.workspace_draft2d_description": "เขียนแบบ 2D อิสระแบบ AutoCAD พร้อม CAM ออก NC",
+  "ui.workspace_draft2d_tabs": "วาด · แก้ไข · เลเยอร์ · CAM",
   "ui.workspace_drawing_tabs": "แผ่นงาน · มุมมอง · ส่งออก",
   "ui.workspace_layout": "เลย์เอาต์พื้นที่ทำงาน",
   "ui.workspace_planned": "วางแผนไว้",
