@@ -250,6 +250,7 @@ pub(crate) fn workspace_menu(ui: &mut egui::Ui, items: &[Item], key_row: Option<
                     "Simulation" => ("simulation", "ui.workspace_simulation_description", None),
                     "Manufacture" => ("manufacture", "ui.workspace_manufacture_description", None),
                     "Drawing" => ("drawing", "ui.workspace_drawing_description", Some("ui.workspace_drawing_tabs")),
+                    "2D Drafting" => ("draft2d", "ui.workspace_draft2d_description", Some("ui.workspace_draft2d_tabs")),
                     _ => continue,
                 };
                 let planned = tabs.is_none();
