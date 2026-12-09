@@ -1,4 +1,14 @@
-# DraftNew — สรุปงานสำหรับแชท/ผู้ช่วยคนถัดไป (อัปเดต 2026-11-15 19:30)
+# DraftNew — สรุปงานสำหรับแชท/ผู้ช่วยคนถัดไป (อัปเดต 2026-12-09)
+
+## รอบ 2026-12-09
+- Project Curve: เส้นขึ้นเฉพาะผิว/ชิ้นที่ติ๊ก (หลายชิ้นได้) ตัดพอดีขอบและรู ไม่มีเส้นเลยออกไป
+  (doc `project3d.rs` Target/runs/clip_to_flat_face; engine `faces: [{face, body} | {body}]`; dialog ทางเดียว)
+- ยกเลิกแล้ว (เจ้าของสั่ง): มือถือหน้าต่างคำสั่ง, My Parts, วิดีโอสอน Gripper, ตู้ WNP และแท่นยกคอยล์
+- คิวต่อไป: ลองในแอปจริง (เล่น Joint ไม่กระตุก, Joint ไม่คำนวณรอยตัดใหม่, Home/WCS)
+  แล้ว 2D แบบ AutoCAD (วาด 2D อิสระ) แล้ว CAM/CNC (toolpath, G-code) — ถามเจ้าของก่อนเริ่ม
+- เทสที่พังมาก่อน (ไม่ใช่งานนี้): ui sketch_modify rectangular_sections_flip..., engine sketch ux_tests
+  hiding_construction_geometry... และ palette_options_are_kept...; clippy ใหม่ (1.97) ฟ้อง eval.rs/kernel เดิม
+
 
 เจ้าของงาน: วิศวกรเครื่องกลชาวไทย คุยภาษาไทยเสมอ ทำงานตามลำดับที่สั่ง (ข้อความกลางงาน = เพิ่มคิว ไม่ใช่สั่งหยุด)
 Repo: g1338544-beep/draftbench — `main` = ขึ้นเว็บแล้ว, `wip-relations` = งานที่ยังไม่เสร็จ
