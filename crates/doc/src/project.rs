@@ -192,18 +192,24 @@ fn resolve_uncached(
         }
         LinkSource::OnSurface { sketch, curve, body, at, normal, all_faces, edge_at, edge_body } => {
             let mut new_edge_at = *edge_at;
+            // The curve square onto the sketch plane, for a flat face lying in that plane.
+            let flat: Vec<LinkGeom>;
             let pts: Vec<Vec3> = if let Some(ea) = edge_at {
                 // A model edge, in its true 3D shape.
-                let (_, em) = body_mesh(st, edge_body, *ea)?;
+                let (ei, em) = body_mesh(st, edge_body, *ea)?;
                 let (e, q, d) = nearest_edge(&em, *ea).ok_or_else(|| lost("the edge"))?;
                 if d > em.bounds().diagonal().max(1e-9) * 0.25 {
                     return Err(lost("the edge"));
                 }
                 new_edge_at = Some(q);
-                em.edges.get(e).cloned().unwrap_or_default()
+                let pts = em.edges.get(e).cloned().unwrap_or_default();
+                let exact = st.bodies.get(ei).and_then(|b| exact_edges(b, plane, &[e]).pop().flatten());
+                flat = exact.unwrap_or_else(|| fit_world(plane, &pts));
+                pts
             } else {
                 let ss = st.sketch(*sketch).ok_or_else(|| lost(&format!("sketch {sketch}")))?;
                 let ci = ss.sketch.curve_index(curve).ok_or_else(|| lost(&format!("sketch curve {curve}")))?;
+                flat = project_sketch_curve(&ss.sketch, &ss.plane, ci, plane);
                 ss.sketch.polyline(ci).iter().map(|p| ss.plane.to_world(*p)).collect()
             };
             let (bi, mesh) = body_mesh(st, body, *at)?;
@@ -218,9 +224,28 @@ fn resolve_uncached(
                 }
                 (Some(f), q)
             };
-            source = LinkSource::OnSurface { sketch: *sketch, curve: curve.clone(), body: name, at: q, normal: *normal, all_faces: *all_faces, edge_at: new_edge_at, edge_body: edge_body.clone() };
-            wires = if *normal { crate::project3d::onto_face_nearest(&mesh, face, &pts) } else { crate::project3d::onto_face(&mesh, face, &pts, plane.normal()) };
-            Vec::new()
+            source = LinkSource::OnSurface {
+                sketch: *sketch,
+                curve: curve.clone(),
+                body: name,
+                at: q,
+                normal: *normal,
+                all_faces: *all_faces,
+                edge_at: new_edge_at,
+                edge_body: edge_body.clone(),
+            };
+            match face.filter(|f| crate::project3d::face_in_plane(&mesh, *f, plane)) {
+                // The face is the sketch's own plane: sketch lines and arcs, cut to the face.
+                Some(f) => crate::project3d::clip_to_flat_face(&mesh, f, plane, merge_split_circles(flat), &|pts| fit_world(plane, pts)),
+                None => {
+                    wires = if *normal {
+                        crate::project3d::onto_face_nearest(&mesh, face, &pts)
+                    } else {
+                        crate::project3d::onto_face(&mesh, face, &pts, plane.normal())
+                    };
+                    Vec::new()
+                }
+            }
         }
         LinkSource::Intersection { a, b } => {
             let (ma, fa) = crate::project3d::mesh_of(st, a).ok_or_else(|| lost(&a.describe()))?;

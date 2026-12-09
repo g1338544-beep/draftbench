@@ -56,94 +56,108 @@ fn ray_hit(o: Vec3, d: Vec3, t: &[Vec3; 3]) -> Option<f64> {
     Some(e2.dot(q) * inv)
 }
 
-/// Project a world polyline onto face `f` along `dir` (either way, nearest hit). Points that
-/// miss the face split the result.
-pub(crate) fn onto_face(m: &Mesh, f: Option<u32>, pts: &[Vec3], dir: Vec3) -> Vec<Vec<Vec3>> {
-    let Some(d) = dir.normalized() else { return Vec::new() };
-    let ts = tris(m, f);
-    let size = m.bounds().diagonal().max(1e-9);
-    // Resample so the projected curve follows the surface.
-    let step = size / 200.0;
-    let mut dense: Vec<Vec3> = Vec::new();
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let n = ((a.dist(b) / step).ceil() as usize).clamp(1, 2000);
-        for i in 0..n {
-            dense.push(a.lerp(b, i as f64 / n as f64));
-        }
-        if dense.len() > 200_000 {
-            break;
-        }
-    }
-    if let Some(l) = pts.last() {
-        dense.push(*l);
-    }
-    let mut out: Vec<Vec<Vec3>> = Vec::new();
-    let mut cur: Vec<Vec3> = Vec::new();
-    for p in dense {
-        let hit = ts.iter().filter_map(|t| ray_hit(p, d, t)).min_by(|a, b| a.abs().total_cmp(&b.abs()));
-        match hit {
-            Some(t) => cur.push(p + d * t),
-            None => {
-                if cur.len() >= 2 {
-                    out.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
-                }
-            }
-        }
-    }
-    if cur.len() >= 2 {
-        out.push(cur);
-    }
-    out
+/// The triangles a curve is projected onto (one face, or a whole body), with the edges round them.
+struct Target {
+    ts: Vec<[Vec3; 3]>,
+    /// Each triangle's box.
+    boxes: Vec<(Vec3, Vec3)>,
+    normals: Vec<[Vec3; 3]>,
+    /// The straight pieces of the edges round the faces, and how far the true edge may bulge off each
+    /// (a round edge is drawn with chords).
+    borders: Vec<(Vec3, Vec3, f64)>,
+    /// The size of the target itself (not of its whole body).
+    size: f64,
+    /// A point and the normal, when the target is one flat face.
+    flat: Option<(Vec3, Vec3)>,
 }
 
-/// Project a world polyline onto face `f` normal to the surface: every point goes to the
-/// nearest point of the face (its foot point). Points farther from the face than the body's
-/// size split the result.
-pub(crate) fn onto_face_nearest(m: &Mesh, f: Option<u32>, pts: &[Vec3]) -> Vec<Vec<Vec3>> {
-    let ts = tris(m, f);
-    if ts.is_empty() {
-        return Vec::new();
-    }
-    let size = m.bounds().diagonal().max(1e-9);
-    let step = size / 200.0;
-    let mut dense: Vec<Vec3> = Vec::new();
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let n = ((a.dist(b) / step).ceil() as usize).clamp(1, 2000);
-        for i in 0..n {
-            dense.push(a.lerp(b, i as f64 / n as f64));
+impl Target {
+    fn new(m: &Mesh, f: Option<u32>) -> Option<Self> {
+        let ts = tris(m, f);
+        let boxes: Vec<(Vec3, Vec3)> = ts.iter().map(|t| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))).collect();
+        let (lo, hi) = boxes.iter().copied().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))?;
+        let size = lo.dist(hi).max(1e-9);
+        let mut borders = Vec::new();
+        for (e, faces) in m.edges.iter().zip(&m.edge_faces) {
+            if f.is_some_and(|f| !faces.contains(&f)) {
+                continue;
+            }
+            // The turn from each piece to the next tells how much the true edge bends over a piece.
+            let closed = e.len() > 3 && e.first().zip(e.last()).is_some_and(|(a, b)| a.dist(*b) < size * 1e-9);
+            let dirs: Vec<Vec3> = e.windows(2).map(|w| (w[1] - w[0]).normalized().unwrap_or(Vec3::ZERO)).collect();
+            let turn = |i: usize, j: usize| match (dirs.get(i), dirs.get(j)) {
+                (Some(a), Some(b)) => Some(a.cross(*b).len().atan2(a.dot(*b))).filter(|t| *t < 0.7).unwrap_or(0.0),
+                _ => 0.0,
+            };
+            let n = dirs.len();
+            for (i, w) in e.windows(2).enumerate() {
+                let before = if i > 0 {
+                    turn(i - 1, i)
+                } else if closed {
+                    turn(n - 1, 0)
+                } else {
+                    0.0
+                };
+                let after = if i + 1 < n {
+                    turn(i, i + 1)
+                } else if closed {
+                    turn(n - 1, 0)
+                } else {
+                    0.0
+                };
+                borders.push((w[0], w[1], w[0].dist(w[1]) * before.max(after) / 6.0));
+            }
         }
-        if dense.len() > 200_000 {
-            break;
+        let flat = f.and_then(|_| {
+            let big = ts.iter().map(|t| (t[1] - t[0]).cross(t[2] - t[0])).max_by(|a, b| a.len().total_cmp(&b.len()))?.normalized()?;
+            let o = ts.first()?[0];
+            ts.iter().flatten().all(|p| (*p - o).dot(big).abs() <= size * 1e-6).then_some((o, big))
+        });
+        Some(Self { normals: tri_normals(m, f), ts, boxes, borders, size, flat })
+    }
+
+    /// Two points closer than this are the same point.
+    fn tol(&self) -> f64 {
+        self.size * 1e-7
+    }
+
+    /// Whether `q` (a point of the flat face's plane) is on the face: in one of its triangles, or in
+    /// the sliver between a round edge and the chord drawn for it.
+    fn on_flat(&self, q: Vec3) -> bool {
+        let tol = self.tol();
+        self.ts
+            .iter()
+            .zip(&self.boxes)
+            .any(|(t, (lo, hi))| box_gap2(q, *lo, *hi) <= tol * tol && crate::project::closest_on_triangle(q, t[0], t[1], t[2]).dist(q) <= tol)
+            || self.borders.iter().any(|(a, b, bulge)| *bulge > 0.0 && q.dist_to_segment(*a, *b) <= *bulge)
+    }
+
+    /// How far beyond the triangles the true surface may reach at `q`, a point on their border.
+    fn slack(&self, q: Vec3) -> f64 {
+        let tol = self.tol();
+        self.borders.iter().filter(|(a, b, bulge)| *bulge > 0.0 && q.dist_to_segment(*a, *b) <= tol).map(|b| b.2).fold(tol * 10.0, f64::max)
+    }
+
+    /// Where `p` lands along `d` (a unit vector; either way, the nearest hit).
+    fn along(&self, p: Vec3, d: Vec3) -> Option<Vec3> {
+        if let Some((o, n)) = self.flat {
+            let c = d.dot(n);
+            if c.abs() < 1e-9 {
+                return None;
+            }
+            let q = p + d * ((o - p).dot(n) / c);
+            return (q.is_finite() && self.on_flat(q)).then_some(q);
         }
+        self.ts.iter().filter_map(|t| ray_hit(p, d, t)).min_by(|a, b| a.abs().total_cmp(&b.abs())).map(|t| p + d * t)
     }
-    if let Some(l) = pts.last() {
-        dense.push(*l);
-    }
-    let mut out: Vec<Vec<Vec3>> = Vec::new();
-    let mut cur: Vec<Vec3> = Vec::new();
-    // Each triangle's box: a triangle whose box is already farther than the best hit cannot win.
-    let boxes: Vec<(Vec3, Vec3)> = ts
-        .iter()
-        .map(|t| {
-            let lo = Vec3::new(t[0].x.min(t[1].x).min(t[2].x), t[0].y.min(t[1].y).min(t[2].y), t[0].z.min(t[1].z).min(t[2].z));
-            let hi = Vec3::new(t[0].x.max(t[1].x).max(t[2].x), t[0].y.max(t[1].y).max(t[2].y), t[0].z.max(t[1].z).max(t[2].z));
-            (lo, hi)
-        })
-        .collect();
-    let normals = tri_normals(m, f);
-    for p in dense {
+
+    /// The foot of the perpendicular from `p`. None when no perpendicular of the surface goes through
+    /// `p`: past the border the nearest point is on the border itself, which is not a projection.
+    fn foot(&self, p: Vec3) -> Option<Vec3> {
         let mut best: Option<(f64, Vec3, usize)> = None;
-        for (i, (t, (lo, hi))) in ts.iter().zip(&boxes).enumerate() {
-            if let Some((bd, _, _)) = best {
-                let d =
-                    Vec3::new((lo.x - p.x).max(p.x - hi.x).max(0.0), (lo.y - p.y).max(p.y - hi.y).max(0.0), (lo.z - p.z).max(p.z - hi.z).max(0.0));
-                if d.x * d.x + d.y * d.y + d.z * d.z >= bd * bd {
-                    continue;
-                }
+        for (i, (t, (lo, hi))) in self.ts.iter().zip(&self.boxes).enumerate() {
+            if best.is_some_and(|(bd, _, _)| box_gap2(p, *lo, *hi) >= bd * bd) {
+                continue;
             }
             let q = crate::project::closest_on_triangle(p, t[0], t[1], t[2]);
             let d = q.dist(p);
@@ -151,21 +165,340 @@ pub(crate) fn onto_face_nearest(m: &Mesh, f: Option<u32>, pts: &[Vec3]) -> Vec<V
                 best = Some((d, q, i));
             }
         }
-        match best {
-            Some((d, q, i)) if d <= size => cur.push(smooth_foot(p, q, i, &ts, &boxes, &normals, step)),
-            _ => {
-                if cur.len() >= 2 {
-                    out.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
+        let (far, q, i) = best?;
+        if far <= self.slack(q) {
+            return Some(q);
+        }
+        if let Some(q) = self.true_foot(p, q, i) {
+            return Some(q);
+        }
+        // The nearest point is past a border; a face farther away can still be square under `p`
+        // (a step below an edge). Only one seen from the same side counts.
+        let flat_normal = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).normalized();
+        let side = self.ts.get(i).and_then(flat_normal).map(|n| (p - q).dot(n)).filter(|h| h.abs() > far * 1e-6);
+        let mut next: Option<(f64, Vec3, usize)> = None;
+        for (j, t) in self.ts.iter().enumerate() {
+            let Some(n) = flat_normal(t) else { continue };
+            let h = (p - t[0]).dot(n);
+            if next.is_some_and(|(b, _, _)| h.abs() >= b) || side.is_some_and(|s| s * h < 0.0) {
+                continue;
+            }
+            let foot = p - n * h;
+            if crate::project::closest_on_triangle(foot, t[0], t[1], t[2]).dist(foot) <= self.tol() {
+                next = Some((h.abs(), foot, j));
+            }
+        }
+        let (_, q, j) = next?;
+        self.true_foot(p, q, j)
+    }
+
+    /// The smooth foot of `p` near `q` (a point of triangle `i`), when it is a real one.
+    fn true_foot(&self, p: Vec3, q: Vec3, i: usize) -> Option<Vec3> {
+        let step = self.size / 200.0;
+        let (q, i) = smooth_foot(p, q, i, &self.ts, &self.boxes, &self.normals, step);
+        let n = blended_normal(q, self.ts.get(i)?, self.normals.get(i)?)?;
+        let lean = (p - q) - n * (p - q).dot(n);
+        if lean.len() <= self.slack(q) {
+            return Some(q);
+        }
+        // Not quite square. Inside the surface that is only the coarse triangles: it goes on towards
+        // `p`. At a border, or a sharp edge, it does not.
+        let eps = step * 1e-2;
+        let x = q + lean.normalized()? * eps;
+        let goes_on = self.ts.iter().zip(&self.boxes).any(|(t, (lo, hi))| {
+            box_gap2(x, *lo, *hi) <= 4.0 * eps * eps
+                && ray_hit(x, n, t).is_some_and(|k| k.abs() <= eps * 2.0)
+                && (t[1] - t[0]).cross(t[2] - t[0]).normalized().is_some_and(|m| m.dot(n).abs() > 0.9)
+        });
+        goes_on.then_some(q)
+    }
+}
+
+/// The squared distance from a point to a box (zero inside).
+fn box_gap2(p: Vec3, lo: Vec3, hi: Vec3) -> f64 {
+    let d = Vec3::new((lo.x - p.x).max(p.x - hi.x).max(0.0), (lo.y - p.y).max(p.y - hi.y).max(0.0), (lo.z - p.z).max(p.z - hi.z).max(0.0));
+    d.x * d.x + d.y * d.y + d.z * d.z
+}
+
+/// Follow a curve (`at`, sampled at the rising `params`) over a surface (`land`: where a point of it
+/// lands, if it does). Each run of the curve that is on the surface comes out on its own, with its
+/// ends found to the edge. A run also ends where the landing point jumps (from an edge down to a step)
+/// by more than `jump`.
+fn runs(params: &[f64], at: &dyn Fn(f64) -> Vec3, land: &dyn Fn(Vec3) -> Option<Vec3>, jump: f64) -> Vec<Vec<(f64, Vec3)>> {
+    // The last parameter from `on` towards `off` that still lands there (a hair past an edge the curve can
+    // miss the face it is on and still touch one far behind it).
+    let edge = |on: (f64, Vec3), off: f64| {
+        let (mut on, mut off) = (on, off);
+        for _ in 0..40 {
+            let m = (on.0 + off) * 0.5;
+            match land(at(m)) {
+                Some(q) if q.dist(on.1) <= jump + 100.0 * at(m).dist(at(on.0)) => on = (m, q),
+                _ => off = m,
+            }
+        }
+        on
+    };
+    let mut out: Vec<Vec<(f64, Vec3)>> = Vec::new();
+    let mut cur: Vec<(f64, Vec3)> = Vec::new();
+    let mut last: Option<(f64, Option<Vec3>)> = None;
+    for &t in params {
+        let here = land(at(t));
+        match (last, here) {
+            (Some((t0, Some(q0))), Some(q)) => {
+                let moved = at(t0).dist(at(t));
+                let gap = q0.dist(q);
+                if gap > jump && gap > moved * 2.0 {
+                    let (mut a, mut b) = ((t0, q0), (t, q));
+                    let mut hole = None;
+                    for _ in 0..30 {
+                        let m = (a.0 + b.0) * 0.5;
+                        match land(at(m)) {
+                            Some(x) if x.dist(a.1) < x.dist(b.1) => a = (m, x),
+                            Some(x) => b = (m, x),
+                            None => {
+                                hole = Some(m);
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(m) = hole {
+                        a = edge(a, m);
+                        b = edge(b, m);
+                    }
+                    if hole.is_some() || a.1.dist(b.1) > jump.min(gap * 0.5) {
+                        cur.push(a);
+                        out.push(std::mem::take(&mut cur));
+                        cur.push(b);
+                    }
                 }
+                cur.push((t, q));
+            }
+            (Some((t0, None)), Some(q)) => {
+                cur.push(edge((t, q), t0));
+                cur.push((t, q));
+            }
+            (None, Some(q)) => cur.push((t, q)),
+            (Some((t0, Some(q0))), None) => {
+                cur.push(edge((t0, q0), t));
+                out.push(std::mem::take(&mut cur));
+            }
+            _ => {}
+        }
+        last = Some((t, here));
+    }
+    out.push(cur);
+    for r in &mut out {
+        r.dedup_by(|b, a| b.0 == a.0);
+    }
+    out.retain(|r| r.len() >= 2);
+    out
+}
+
+/// Parameters between which a chord `a`–`b` (parameters `t0`–`t1`) is looked at so that no border it
+/// crosses, seen along `d`, is stepped over: one between each two crossings.
+fn between_crossings(a: Vec3, b: Vec3, t0: f64, t1: f64, d: Vec3, borders: &[(Vec3, Vec3, f64)], out: &mut Vec<f64>) {
+    let ab = b - a;
+    let mut cuts: Vec<f64> = borders
+        .iter()
+        .filter_map(|(u, v, _)| {
+            let uv = *v - *u;
+            let den = ab.cross(uv).dot(d);
+            if den.abs() < 1e-12 * ab.len() * uv.len() {
+                return None;
+            }
+            let t = (*u - a).cross(uv).dot(d) / den;
+            let s = (*u - a).cross(ab).dot(d) / den;
+            ((0.0..=1.0).contains(&t) && (-1e-9..=1.0 + 1e-9).contains(&s)).then_some(t)
+        })
+        .take(2000)
+        .collect();
+    if cuts.is_empty() {
+        return;
+    }
+    cuts.extend([0.0, 1.0]);
+    cuts.sort_by(f64::total_cmp);
+    out.extend(cuts.windows(2).filter(|w| w[1] - w[0] > 1e-9).map(|w| t0 + (t1 - t0) * (w[0] + w[1]) * 0.5));
+}
+
+/// Project a world polyline: along `dir`, or normal to the surface (None).
+fn project_polyline(m: &Mesh, f: Option<u32>, pts: &[Vec3], dir: Option<Vec3>) -> Vec<Vec<Vec3>> {
+    let Some(target) = Target::new(m, f) else { return Vec::new() };
+    let Some(end) = pts.len().checked_sub(1).filter(|n| *n > 0) else { return Vec::new() };
+    // Normal to a flat face is along its normal.
+    let dir = match dir {
+        Some(d) => match d.normalized() {
+            Some(d) => Some(d),
+            None => return Vec::new(),
+        },
+        None => target.flat.map(|(_, n)| n),
+    };
+    let at = |t: f64| {
+        let i = (t.max(0.0) as usize).min(end - 1);
+        match (pts.get(i), pts.get(i + 1)) {
+            (Some(a), Some(b)) => a.lerp(*b, t - i as f64),
+            _ => Vec3::ZERO,
+        }
+    };
+    // On a flat face a straight piece stays straight; elsewhere it is sampled to follow the surface.
+    let step = target.size / 200.0;
+    let mut params: Vec<f64> = Vec::new();
+    for (i, w) in pts.windows(2).enumerate() {
+        let n = if target.flat.is_some() { 1 } else { ((w[0].dist(w[1]) / step).ceil() as usize).clamp(1, 2000) };
+        params.extend((0..n).map(|k| i as f64 + k as f64 / n as f64));
+        if let Some(d) = dir {
+            between_crossings(w[0], w[1], i as f64, i as f64 + 1.0, d, &target.borders, &mut params);
+        }
+        if params.len() > 200_000 {
+            break;
+        }
+    }
+    params.push(end as f64);
+    params.sort_by(f64::total_cmp);
+    let found = match dir {
+        Some(d) => runs(&params, &at, &|p| target.along(p, d), target.size * 1e-4),
+        None => runs(&params, &at, &|p| target.foot(p), step),
+    };
+    let mut wires: Vec<Vec<Vec3>> = found.into_iter().map(|r| r.into_iter().map(|x| x.1).collect()).collect();
+    // A closed curve that starts on the surface: its last run goes on as the first.
+    if wires.len() > 1
+        && pts.first().zip(pts.last()).is_some_and(|(a, b)| a.dist(*b) <= target.tol())
+        && let (Some(a), Some(b)) = (wires.first().and_then(|w| w.first()), wires.last().and_then(|w| w.last()))
+        && a.dist(*b) <= target.tol() * 10.0
+    {
+        let first = wires.remove(0);
+        if let Some(l) = wires.last_mut() {
+            l.extend(first.into_iter().skip(1));
+        }
+    }
+    let tol = target.tol();
+    wires.retain(|w| w.windows(2).map(|x| x[0].dist(x[1])).sum::<f64>() > tol * 100.0);
+    wires
+}
+
+/// Project a world polyline onto face `f` (or the whole body) along `dir` (either way, nearest hit).
+/// Only what lands on the face comes out: the curve ends at the face's edges and holes.
+pub(crate) fn onto_face(m: &Mesh, f: Option<u32>, pts: &[Vec3], dir: Vec3) -> Vec<Vec<Vec3>> {
+    project_polyline(m, f, pts, Some(dir))
+}
+
+/// Project a world polyline onto face `f` (or the whole body) normal to the surface: every point goes
+/// to the foot of its perpendicular. Only what lands on the face comes out, as with [`onto_face`]: a
+/// point past the face's edge has no perpendicular on it.
+pub(crate) fn onto_face_nearest(m: &Mesh, f: Option<u32>, pts: &[Vec3]) -> Vec<Vec<Vec3>> {
+    project_polyline(m, f, pts, None)
+}
+
+/// Whether face `f` is flat and lies in `plane`.
+pub(crate) fn face_in_plane(m: &Mesh, f: u32, plane: &Plane) -> bool {
+    let ts = tris(m, Some(f));
+    let tol = m.bounds().diagonal().max(1e-9) * 1e-6;
+    !ts.is_empty() && ts.iter().flatten().all(|p| plane.height(*p).abs() <= tol)
+}
+
+/// Sketch geometry in the plane of the flat face `f`, cut to the face: lines stay lines, circles and
+/// arcs become arcs, and what is wholly on the face stays as it is. `fit` makes geometry of a cut
+/// free-form curve's points.
+pub(crate) fn clip_to_flat_face(
+    m: &Mesh,
+    f: u32,
+    plane: &Plane,
+    geom: Vec<solidcraft_sketch::LinkGeom>,
+    fit: &dyn Fn(&[Vec3]) -> Vec<solidcraft_sketch::LinkGeom>,
+) -> Vec<solidcraft_sketch::LinkGeom> {
+    use solidcraft_sketch::LinkGeom;
+    use std::f64::consts::TAU;
+    let Some(target) = Target::new(m, Some(f)) else { return Vec::new() };
+    let d = plane.normal();
+    let land = |p: Vec3| target.along(p, d);
+    let mut out = Vec::new();
+    for g in geom {
+        // Centre, radius, start angle and sweep of a round curve.
+        let round = match &g {
+            LinkGeom::Circle(c, r) => Some((*c, *r, 0.0, TAU)),
+            LinkGeom::Arc { c, a, b } => {
+                let start = (*a - *c).angle();
+                let sweep = ((*b - *c).angle() - start).rem_euclid(TAU);
+                Some((*c, c.dist(*a), start, if sweep < 1e-12 { TAU } else { sweep }))
+            }
+            LinkGeom::Point(p) => {
+                if land(plane.to_world(*p)).is_some() {
+                    out.push(g);
+                }
+                continue;
+            }
+            _ => None,
+        };
+        let poly = if round.is_some() { Vec::new() } else { link_polyline(&g) };
+        let end = if round.is_some() { 180 } else { poly.len().saturating_sub(1) };
+        if end == 0 {
+            continue;
+        }
+        let local = |t: f64| match round {
+            Some((c, r, start, sweep)) => c + Vec2::from_angle(start + sweep * t / end as f64) * r,
+            None => {
+                let i = (t.max(0.0) as usize).min(end - 1);
+                match (poly.get(i), poly.get(i + 1)) {
+                    (Some(a), Some(b)) => *a + (*b - *a) * (t - i as f64),
+                    _ => Vec2::ZERO,
+                }
+            }
+        };
+        let at = |t: f64| plane.to_world(local(t));
+        let mut params: Vec<f64> = (0..=end).map(|i| i as f64).collect();
+        for i in 0..end {
+            let (t0, t1) = (i as f64, i as f64 + 1.0);
+            between_crossings(at(t0), at(t1), t0, t1, d, &target.borders, &mut params);
+        }
+        params.sort_by(f64::total_cmp);
+        let small = target.tol() * 100.0;
+        let mut spans: Vec<(f64, f64, Vec<(f64, Vec3)>)> = runs(&params, &at, &land, f64::INFINITY)
+            .into_iter()
+            .filter(|r| r.windows(2).map(|w| w[0].1.dist(w[1].1)).sum::<f64>() > small)
+            .filter_map(|r| Some((r.first()?.0, r.last()?.0, r)))
+            .collect();
+        let whole = end as f64;
+        if let [(a, b, _)] = spans.as_slice()
+            && *a <= 0.0
+            && *b >= whole
+        {
+            out.push(g);
+            continue;
+        }
+        // A closed curve cut somewhere else than at its start: the last piece goes on as the first.
+        let closed = local(0.0).dist(local(whole)) <= target.tol();
+        if closed && spans.len() > 1 && spans.first().is_some_and(|s| s.0 <= 0.0) && spans.last().is_some_and(|s| s.1 >= whole) {
+            let first = spans.remove(0);
+            if let Some(l) = spans.last_mut() {
+                l.1 = whole + first.1;
+                l.2.extend(first.2.into_iter().skip(1));
+            }
+        }
+        for (a, b, run) in spans {
+            match (round, &g) {
+                (Some((c, r, start, sweep)), _) => {
+                    let p = |t: f64| c + Vec2::from_angle(start + sweep * t / whole) * r;
+                    out.push(LinkGeom::Arc { c, a: p(a), b: p(b) });
+                }
+                (None, LinkGeom::Line(..)) => out.push(LinkGeom::Line(local(a), local(b))),
+                _ => out.extend(fit(&run.iter().map(|x| x.1).collect::<Vec<_>>())),
             }
         }
     }
-    if cur.len() >= 2 {
-        out.push(cur);
-    }
     out
+}
+
+/// The normal at a point of a triangle, blended from its corners' normals.
+fn blended_normal(q: Vec3, t: &[Vec3; 3], ns: &[Vec3; 3]) -> Option<Vec3> {
+    let (e0, e1, e2) = (t[1] - t[0], t[2] - t[0], q - t[0]);
+    let (d00, d01, d11, d20, d21) = (e0.dot(e0), e0.dot(e1), e1.dot(e1), e2.dot(e0), e2.dot(e1));
+    let den = d00 * d11 - d01 * d01;
+    if den.abs() < 1e-18 {
+        return None;
+    }
+    let v = ((d11 * d20 - d01 * d21) / den).clamp(0.0, 1.0);
+    let w = ((d00 * d21 - d01 * d20) / den).clamp(0.0, 1.0);
+    let u = (1.0 - v - w).clamp(0.0, 1.0);
+    (ns[0] * u + ns[1] * v + ns[2] * w).normalized()
 }
 
 /// The vertex normals of the triangles `tris` returns, in the same order (the flat normal where the
@@ -191,10 +524,10 @@ fn tri_normals(m: &Mesh, face: Option<u32>) -> Vec<[Vec3; 3]> {
 /// surface by the part of `p - q` that lies in the tangent plane, halving the slide while it does
 /// not get closer (a point farther away than the surface's radius would otherwise overshoot), and
 /// drops each try back onto the triangles along the normal.
-fn smooth_foot(p: Vec3, q: Vec3, tri: usize, ts: &[[Vec3; 3]], boxes: &[(Vec3, Vec3)], normals: &[[Vec3; 3]], step: f64) -> Vec3 {
+fn smooth_foot(p: Vec3, q: Vec3, tri: usize, ts: &[[Vec3; 3]], boxes: &[(Vec3, Vec3)], normals: &[[Vec3; 3]], step: f64) -> (Vec3, usize) {
     let far = p.dist(q);
     if !far.is_finite() || far < 1e-9 {
-        return q;
+        return (q, tri);
     }
     // Only the triangles near the first foot point can hold the smooth one.
     let reach = far * 0.5 + step * 4.0;
@@ -208,20 +541,7 @@ fn smooth_foot(p: Vec3, q: Vec3, tri: usize, ts: &[[Vec3; 3]], boxes: &[(Vec3, V
         .map(|(i, _)| i)
         .take(20_000)
         .collect();
-    // The blended normal at a point of triangle `tri`.
-    let normal_at = |q: Vec3, tri: usize| -> Option<Vec3> {
-        let (t, ns) = (ts.get(tri)?, normals.get(tri)?);
-        let (e0, e1, e2) = (t[1] - t[0], t[2] - t[0], q - t[0]);
-        let (d00, d01, d11, d20, d21) = (e0.dot(e0), e0.dot(e1), e1.dot(e1), e2.dot(e0), e2.dot(e1));
-        let den = d00 * d11 - d01 * d01;
-        if den.abs() < 1e-18 {
-            return None;
-        }
-        let v = ((d11 * d20 - d01 * d21) / den).clamp(0.0, 1.0);
-        let w = ((d00 * d21 - d01 * d20) / den).clamp(0.0, 1.0);
-        let u = (1.0 - v - w).clamp(0.0, 1.0);
-        (ns[0] * u + ns[1] * v + ns[2] * w).normalized()
-    };
+    let normal_at = |q: Vec3, tri: usize| blended_normal(q, ts.get(tri)?, normals.get(tri)?);
     // How far `p - q` leans off the normal at q (zero at the smooth foot).
     let lean = |q: Vec3, n: Vec3| -> Vec3 {
         let d = p - q;
@@ -240,8 +560,8 @@ fn smooth_foot(p: Vec3, q: Vec3, tri: usize, ts: &[[Vec3; 3]], boxes: &[(Vec3, V
         }
         best.map(|(_, h, i)| (h, i))
     };
-    let mut q = q;
-    let Some(mut n) = normal_at(q, tri) else { return q };
+    let (mut q, mut tri) = (q, tri);
+    let Some(mut n) = normal_at(q, tri) else { return (q, tri) };
     let mut g = lean(q, n);
     let mut slide = 1.0;
     for _ in 0..40 {
@@ -255,7 +575,7 @@ fn smooth_foot(p: Vec3, q: Vec3, tri: usize, ts: &[[Vec3; 3]], boxes: &[(Vec3, V
         let Some(n2) = normal_at(q2, t2) else { break };
         let g2 = lean(q2, n2);
         if g2.len() < g.len() {
-            (q, n, g) = (q2, n2, g2);
+            (q, tri, n, g) = (q2, t2, n2, g2);
             slide = (slide * 1.5).min(1.0);
         } else {
             slide *= 0.5;
@@ -264,7 +584,7 @@ fn smooth_foot(p: Vec3, q: Vec3, tri: usize, ts: &[[Vec3; 3]], boxes: &[(Vec3, V
             }
         }
     }
-    q
+    (q, tri)
 }
 
 /// Segment where two triangles cross (None when they do not, or are coplanar).
