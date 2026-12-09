@@ -908,182 +908,73 @@ pub fn commands(app: &SolveApp, k: &Mod, inputs: &[SelInput], extra: &Map<String
                 steps.push(("sketch.finish".to_string(), json!({})));
                 return Ok(steps);
             }
-            // A body, or several faces: onto every face of that body.
-            let whole = match targets.first() {
-                Some(Sel::Body { name }) => Some(name.clone()),
-                _ => None,
-            };
-            if let Some(body) = whole {
-                let state = app.session.world_state();
+            // Every picked face gets the curves, and every face of a picked body, whichever bodies they are on.
+            // Nothing else does.
+            let faces: Vec<Value> = targets
+                .iter()
+                .filter_map(|x| match x {
+                    Sel::Face { body, point, .. } => Some(json!({"face": [point.x, point.y, point.z], "body": body})),
+                    Sel::Body { name } => Some(json!({"body": name})),
+                    _ => None,
+                })
+                .collect();
+            if faces.is_empty() {
+                return Err("Select the face to project onto".into());
+            }
+            let state = app.session.world_state();
+            let refs: Vec<Value> = edges.iter().map(|(b, p)| json!({"edge": [p.x, p.y, p.z], "body": b})).collect();
+            // The sketch the curves belong to: the one a pick came from, else the only one holding them.
+            let source = if curves.is_empty() {
+                None
+            } else {
                 let holding: Vec<u64> =
                     state.sketches.iter().filter(|s| curves.iter().all(|c| s.sketch.curve_index(c).is_some())).map(|s| s.feature).collect();
-                let direction = if *dir == 0 { "normal" } else { "sketch" };
-                // Model edges (alone or with curves): copied flat into a sketch facing the view, then that sketch's
-                // curves are projected onto every face of the body.
-                if !edges.is_empty() {
-                    // Along the face normal the sketch plane does not matter, so it must not follow the camera
-                    // (a changing plane would restart the preview on every turn of the view).
-                    let (right, up, _) = if *dir == 0 { (Vec3::X, Vec3::Y, Vec3::Z) } else { app.cam.basis() };
-                    let origin = if *dir == 0 { Vec3::ZERO } else { edges.first().map(|(_, p)| *p).unwrap_or(Vec3::ZERO) };
-                    let plane = json!({
-                        "origin": [origin.x, origin.y, origin.z],
-                        "x_dir": [right.x, right.y, right.z],
-                        "y_dir": [up.x, up.y, up.z],
-                    });
-                    let refs: Vec<Value> = edges.iter().map(|(b, p)| json!({"edge": [p.x, p.y, p.z], "body": b})).collect();
-                    let mut steps = Vec::new();
-                    if app.session.active_sketch.is_some() {
-                        steps.push(("sketch.finish".to_string(), json!({})));
-                    }
-                    let n = state.sketches.len() + 1;
-                    steps.push(("sketch.create".to_string(), json!({"plane": plane, "name": format!("Projected curves {n}"), "role": "curve"})));
-                    // The model edges keep their true 3D shape and land on the faces in the chosen direction.
-                    steps.push((
-                        "sketch.project_to_surface".to_string(),
-                        json!({"edges": refs, "body": body, "all_faces": true, "direction": direction, "associative": associative}),
-                    ));
-                    if !curves.is_empty() {
-                        let picked = extra.get("tool_sketch").and_then(Value::as_u64);
-                        let sketch = match picked {
-                            Some(k) if holding.contains(&k) => k,
-                            _ if holding.len() == 1 => holding.first().copied().ok_or("pick the curves in the viewport")?,
-                            _ => return Err("Pick sketch curves from one sketch".into()),
-                        };
-                        let list: Vec<Value> = curves.iter().map(|c| json!({"sketch": sketch, "curve": c})).collect();
-                        steps.push((
-                            "sketch.project_to_surface".to_string(),
-                            json!({"curves": list, "body": body, "all_faces": true, "direction": direction, "associative": associative, "skip_missing": true}),
-                        ));
-                    }
-                    steps.push(("sketch.finish".to_string(), json!({})));
-                    return Ok(steps);
+                Some(match (extra.get("tool_sketch").and_then(Value::as_u64), holding.as_slice()) {
+                    (Some(k), _) if holding.contains(&k) => k,
+                    (_, [only]) => *only,
+                    _ => return Err("Pick sketch curves from one sketch".into()),
+                })
+            };
+            let list: Vec<Value> = source.iter().flat_map(|k| curves.iter().map(move |c| json!({"sketch": k, "curve": c}))).collect();
+            let flat = match targets {
+                [Sel::Face { body, point, index }] => {
+                    crate::dialogs::planar_face(&app.session, body, *index).filter(|(_, n)| n.len() > 0.5).map(|_| (body, point, index))
                 }
-                let picked = extra.get("tool_sketch").and_then(Value::as_u64);
-                let sketch = match picked {
-                    Some(k) if holding.contains(&k) => k,
-                    _ if holding.len() == 1 => holding.first().copied().ok_or("pick the curves in the viewport")?,
-                    _ => return Err("Pick curves from one sketch".into()),
-                };
-                let list: Vec<Value> = curves.iter().map(|c| json!({"sketch": sketch, "curve": c})).collect();
-                let project = json!({"curves": list, "body": body, "all_faces": true, "direction": direction, "associative": associative, "skip_missing": true});
-                let open = app.session.active_sketch.is_some();
-                if open {
+                _ => None,
+            };
+            let direction = if *dir == 0 || flat.is_some() { "normal" } else { "sketch" };
+            let project =
+                json!({"edges": refs, "curves": list, "faces": faces, "direction": direction, "associative": associative, "skip_missing": true});
+            let open = app.session.active_sketch;
+            let sketch = if let Some((body, point, index)) = flat {
+                // Onto one flat face: lines and arcs in a new sketch on that face, cut off at its edges and holes.
+                json!({"plane": {"face": [point.x, point.y, point.z], "body": body, "index": index}, "name": "Projected curves", "role": "curve", "project_edges": false})
+            } else if !edges.is_empty() {
+                // Model edges keep their true 3D shape. Along the face normal the sketch plane does not matter, so it
+                // must not follow the camera (a changing plane would restart the preview on every turn of the view).
+                let (right, up, _) = if *dir == 0 { (Vec3::X, Vec3::Y, Vec3::Z) } else { app.cam.basis() };
+                let o = if *dir == 0 { Vec3::ZERO } else { edges.first().map(|(_, p)| *p).unwrap_or(Vec3::ZERO) };
+                let plane = json!({"origin": [o.x, o.y, o.z], "x_dir": [right.x, right.y, right.z], "y_dir": [up.x, up.y, up.z]});
+                json!({"plane": plane, "name": format!("Projected curves {}", state.sketches.len() + 1), "role": "curve"})
+            } else {
+                // Into the open sketch, or a new one on the curves' own plane.
+                if open.is_some() && open != source {
                     return Ok(vec![("sketch.project_to_surface".to_string(), project)]);
                 }
-                let sk = state.sketch(sketch).ok_or("the sketch of the curves is missing")?;
+                let sk = source.and_then(|k| state.sketch(k)).ok_or("the sketch of the curves is missing")?;
                 let (o, x, y) = (sk.plane.origin, sk.plane.x, sk.plane.y);
                 let plane = json!({"origin": [o.x, o.y, o.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]});
-                return Ok(vec![
-                    ("sketch.create".to_string(), json!({"plane": plane, "name": "Projected curves", "role": "curve"})),
-                    ("sketch.project_to_surface".to_string(), project),
-                    ("sketch.finish".to_string(), json!({})),
-                ]);
-            }
-            let Some(Sel::Face { body, point, index }) = targets.first() else { return Err("Select the face to project onto".into()) };
-            // Every picked face gets the curves, and only those faces (a point on each).
-            let face_points: Vec<Vec3> = targets.iter().filter_map(|x| if let Sel::Face { point, .. } = x { Some(*point) } else { None }).collect();
-            // A sketch still open is finished first (the projection makes its own sketches), so the command works from
-            // inside a sketch too.
-            let open = app.session.active_sketch.is_some();
-            let finish_first = move |mut steps: Vec<(String, Value)>| {
-                if open {
-                    steps.insert(0, ("sketch.finish".to_string(), json!({})));
-                }
-                steps
+                json!({"plane": plane, "name": "Projected curves", "role": "curve"})
             };
-            // Onto a flat face the picked curves and edges are copied into a new sketch on that face.
-            if let Some((_, normal)) = crate::dialogs::planar_face(&app.session, body, *index)
-                && face_points.len() == 1
-                && normal.len() > 0.5
-            {
-                let state = app.session.world_state();
-                let mut refs: Vec<Value> = Vec::new();
-                if !curves.is_empty() {
-                    let holding: Vec<u64> =
-                        state.sketches.iter().filter(|s| curves.iter().all(|c| s.sketch.curve_index(c).is_some())).map(|s| s.feature).collect();
-                    let picked = extra.get("tool_sketch").and_then(Value::as_u64);
-                    let sketch = match picked {
-                        Some(k) if holding.contains(&k) => k,
-                        _ if holding.len() == 1 => holding.first().copied().ok_or("pick the curves in the viewport")?,
-                        _ => return Err("Pick sketch curves from one sketch".into()),
-                    };
-                    refs.extend(curves.iter().map(|c| json!({"sketch": sketch, "curve": c})));
-                }
-                refs.extend(edges.iter().map(|(b, p)| json!({"edge": [p.x, p.y, p.z], "body": b})));
-                let project = json!({"refs": refs});
-                return Ok(finish_first(vec![
-                    (
-                        "sketch.create".to_string(),
-                        json!({"plane": {"face": [point.x, point.y, point.z], "body": body, "index": index}, "name": "Projected curves", "role": "curve"}),
-                    ),
-                    ("sketch.project".to_string(), project),
-                    ("sketch.finish".to_string(), json!({})),
-                ]));
-            }
-            // Edges onto the selected faces: the true 3D edges land on the faces in the chosen direction.
-            if !edges.is_empty() {
-                let state = app.session.world_state();
-                let (right, up, _) = if *dir == 0 { (Vec3::X, Vec3::Y, Vec3::Z) } else { app.cam.basis() };
-                let origin = if *dir == 0 { Vec3::ZERO } else { *point };
-                let plane = json!({
-                    "origin": [origin.x, origin.y, origin.z],
-                    "x_dir": [right.x, right.y, right.z],
-                    "y_dir": [up.x, up.y, up.z],
-                });
-                let refs: Vec<Value> = edges.iter().map(|(b, p)| json!({"edge": [p.x, p.y, p.z], "body": b})).collect();
-                let direction = if *dir == 0 { "normal" } else { "sketch" };
-                let n = state.sketches.len() + 1;
-                let faces: Vec<Value> = face_points.iter().map(|q| json!([q.x, q.y, q.z])).collect();
-                let mut steps =
-                    vec![("sketch.create".to_string(), json!({"plane": plane, "name": format!("Projected curves {n}"), "role": "curve"}))];
-                steps.push((
-                    "sketch.project_to_surface".to_string(),
-                    json!({"edges": refs, "faces": faces, "body": body, "direction": direction, "associative": associative}),
-                ));
-                if !curves.is_empty() {
-                    let holding: Vec<u64> =
-                        state.sketches.iter().filter(|s| curves.iter().all(|c| s.sketch.curve_index(c).is_some())).map(|s| s.feature).collect();
-                    let picked = extra.get("tool_sketch").and_then(Value::as_u64);
-                    let sketch = match picked {
-                        Some(k) if holding.contains(&k) => k,
-                        _ if holding.len() == 1 => holding.first().copied().ok_or("pick the curves in the viewport")?,
-                        _ => return Err("Pick sketch curves from one sketch".into()),
-                    };
-                    let list: Vec<Value> = curves.iter().map(|c| json!({"sketch": sketch, "curve": c})).collect();
-                    steps.push((
-                        "sketch.project_to_surface".to_string(),
-                        json!({"curves": list, "faces": faces, "body": body, "direction": direction, "associative": associative, "skip_missing": true}),
-                    ));
-                }
+            // A sketch still open is finished first, so the command works from inside a sketch too.
+            let mut steps = Vec::new();
+            if open.is_some() {
                 steps.push(("sketch.finish".to_string(), json!({})));
-                return Ok(finish_first(steps));
             }
-            // The sketch the curves belong to: the one a pick came from, else the only one holding them.
-            let state = app.session.world_state();
-            let holding: Vec<u64> =
-                state.sketches.iter().filter(|s| curves.iter().all(|c| s.sketch.curve_index(c).is_some())).map(|s| s.feature).collect();
-            let picked = extra.get("tool_sketch").and_then(Value::as_u64);
-            let sketch = match picked {
-                Some(k) if holding.contains(&k) => k,
-                _ if holding.len() == 1 => holding.first().copied().ok_or("pick the curves in the viewport")?,
-                _ => return Err("Pick curves from one sketch".into()),
-            };
-            let list: Vec<Value> = curves.iter().map(|c| json!({"sketch": sketch, "curve": c})).collect();
-            let direction = if *dir == 0 { "normal" } else { "sketch" };
-            let project = json!({"curves": list, "face": [point.x, point.y, point.z], "faces": face_points.iter().map(|q| json!([q.x, q.y, q.z])).collect::<Vec<_>>(), "body": body, "direction": direction, "associative": associative, "skip_missing": true});
-            if app.session.active_sketch.is_some() {
-                return Ok(vec![("sketch.project_to_surface".to_string(), project)]);
-            }
-            // No sketch open: make one on the curves' own plane for the projected curves to live
-            // in, project, and close it again.
-            let sk = state.sketch(sketch).ok_or("the sketch of the curves is missing")?;
-            let (o, x, y) = (sk.plane.origin, sk.plane.x, sk.plane.y);
-            let plane = json!({"origin": [o.x, o.y, o.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]});
-            return Ok(vec![
-                ("sketch.create".to_string(), json!({"plane": plane, "name": "Projected curves", "role": "curve"})),
-                ("sketch.project_to_surface".to_string(), project),
-                ("sketch.finish".to_string(), json!({})),
-            ]);
+            steps.push(("sketch.create".to_string(), sketch));
+            steps.push(("sketch.project_to_surface".to_string(), project));
+            steps.push(("sketch.finish".to_string(), json!({})));
+            return Ok(steps);
         }
     };
     if let Value::Object(m) = &mut params {

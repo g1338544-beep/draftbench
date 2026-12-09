@@ -778,3 +778,57 @@ fn a_missing_centre_a_short_count_and_a_bad_angle_are_all_refused() {
     let d = h.app.dialog.clone().unwrap();
     assert!(apply_commands(&h.app, &d).unwrap_err().contains("centre"));
 }
+
+#[test]
+fn project_curve_onto_a_picked_flat_face_draws_nothing_past_the_face() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "B"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY", "offset": 50})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[-20, 15], [80, 15]], "ids": ["l1"]})).unwrap();
+    let source = h.app.session.active_sketch.unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    let extra: serde_json::Map<String, serde_json::Value> = [("tool_sketch".to_string(), json!(source))].into_iter().collect();
+    let state = h.app.session.world_state();
+    let top = state.body("B").unwrap().body.faces(0.01).unwrap().into_iter().find(|f| f.centroid.z > 19.9).unwrap();
+    let mut inputs = vec![SelInput::new("Curves", CURVES, true), SelInput::new("Faces", crate::selection::FACES, true)];
+    inputs[0].items = vec![Sel::SketchCurve { id: "l1".into() }];
+    inputs[1].items = vec![Sel::Face { body: "B".into(), index: top.index, point: top.centroid }];
+    for dir in [0, 1] {
+        let steps = commands(&h.app, &Mod::ProjectCurve { dir, associative: true }, &inputs, &extra).unwrap();
+        for (id, p) in steps {
+            h.app.run(&id, p).unwrap();
+        }
+        let state = h.app.session.model.state();
+        let made = state.sketches.last().unwrap();
+        assert_eq!(made.sketch.curves.len(), 1);
+        let xs: Vec<f64> = made.sketch.polyline(0).iter().map(|p| made.plane.to_world(*p).x).collect();
+        let (lo, hi) = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
+        assert!(lo.abs() < 1e-3 && (hi - 40.0).abs() < 1e-3, "{lo} to {hi}");
+    }
+}
+
+#[test]
+fn project_curve_takes_every_picked_body_and_face() {
+    let mut h = Harness::new();
+    for (x, name) in [(0, "A"), (20, "NotPicked"), (40, "C")] {
+        h.app.run("solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": 10, "operation": "new", "body_name": name})).unwrap();
+    }
+    h.app.run("sketch.create", json!({"plane": "XY", "offset": 50})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[-20, 5], [80, 5]], "ids": ["l1"]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    let top = h.app.session.world_state().body("C").unwrap().body.faces(0.01).unwrap().into_iter().find(|f| f.centroid.z > 9.9).unwrap();
+    let mut inputs = vec![SelInput::new("Curves", CURVES, true), SelInput::new("Faces", crate::selection::FACES | crate::selection::BODIES, true)];
+    inputs[0].items = vec![Sel::SketchCurve { id: "l1".into() }];
+    inputs[1].items = vec![Sel::Body { name: "A".into() }, Sel::Face { body: "C".into(), index: top.index, point: top.centroid }];
+    let steps = commands(&h.app, &Mod::ProjectCurve { dir: 0, associative: true }, &inputs, &serde_json::Map::new()).unwrap();
+    for (id, p) in steps {
+        h.app.run(&id, p).unwrap();
+    }
+    let state = h.app.session.model.state();
+    let wires = &state.sketches.last().unwrap().sketch.wires;
+    let spans: Vec<(f64, f64)> = wires.iter().map(|w| (w.pts[0].x, w.pts.last().unwrap().x)).collect();
+    assert_eq!(spans.len(), 2, "{spans:?}");
+    for (got, want) in spans.iter().zip([(0.0, 10.0), (40.0, 50.0)]) {
+        assert!((got.0 - want.0).abs() < 1e-3 && (got.1 - want.1).abs() < 1e-3, "{spans:?}");
+    }
+}
