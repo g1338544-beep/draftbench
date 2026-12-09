@@ -408,6 +408,11 @@ pub const SECTIONS: &[Section] = &[
             "drawing.ribbon.close",
         ],
     },
+    Section { tab: "2D", panel: "DRAW", promoted: 6, ids: &["draft2d.ribbon.line", "draft2d.ribbon.polyline", "draft2d.ribbon.rectangle", "draft2d.ribbon.polygon", "draft2d.ribbon.circle", "draft2d.ribbon.arc"] },
+    Section { tab: "2D", panel: "ANNOTATE", promoted: 2, ids: &["draft2d.ribbon.text", "draft2d.ribbon.dim"] },
+    Section { tab: "2D", panel: "MODIFY", promoted: 12, ids: &["draft2d.ribbon.offset", "draft2d.ribbon.trim", "draft2d.ribbon.extend", "draft2d.ribbon.fillet", "draft2d.ribbon.chamfer", "draft2d.ribbon.move", "draft2d.ribbon.copy", "draft2d.ribbon.rotate", "draft2d.ribbon.mirror", "draft2d.ribbon.scale", "draft2d.ribbon.explode", "draft2d.ribbon.erase"] },
+    Section { tab: "2D", panel: "CAM", promoted: 7, ids: &["draft2d.ribbon.cam_profile", "draft2d.ribbon.cam_pocket", "draft2d.ribbon.cam_drill", "draft2d.ribbon.cam_laser", "draft2d.ribbon.cam_plasma", "draft2d.ribbon.cam_show", "draft2d.ribbon.cam_nc"] },
+    Section { tab: "2D", panel: "PAGE", promoted: 6, ids: &["draft2d.ribbon.distance", "draft2d.ribbon.layers", "draft2d.ribbon.import", "draft2d.ribbon.export", "draft2d.ribbon.fit", "draft2d.ribbon.close"] },
 ];
 
 /// Compact source labels for painted big buttons only. Menus, search and tooltips
@@ -605,6 +610,9 @@ pub fn visible_tabs(app: &crate::SolveApp) -> Vec<&'static str> {
     if crate::drawing_workspace::active(app) {
         return vec!["DRAWING"];
     }
+    if crate::draft2d_ui::active(app) {
+        return vec![crate::draft2d_ui::TAB];
+    }
     if crate::render_workspace::active(app) {
         return vec!["RENDER"];
     }
@@ -621,7 +629,7 @@ pub fn visible_tabs(app: &crate::SolveApp) -> Vec<&'static str> {
 /// Select contextual tabs on entry (or a different sheet body), allowing the other tabs to
 /// remain usable for the rest of that context. Sketch takes precedence over sheet metal.
 pub fn sync_context(app: &mut crate::SolveApp) {
-    if crate::render_workspace::active(app) || crate::drawing_workspace::active(app) {
+    if crate::render_workspace::active(app) || crate::drawing_workspace::active(app) || crate::draft2d_ui::active(app) {
         return;
     }
     let context = app.session.active_sketch.map(|id| format!("sketch:{id}")).or_else(|| sheet_body(app).map(|body| format!("sheet:{body}")));

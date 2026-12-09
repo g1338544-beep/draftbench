@@ -4133,6 +4133,7 @@ pub fn enter(app: &mut SolveApp) -> Result<(), String> {
     if crate::render_workspace::active(app) {
         crate::render_workspace::enter(app, false)?;
     }
+    crate::draft2d_ui::leave(app);
     app.drawing.design_camera = Some((app.cam, app.ui.perspective));
     app.ui.tab = "DRAWING".into();
     let design = app.session.doc.name.clone();

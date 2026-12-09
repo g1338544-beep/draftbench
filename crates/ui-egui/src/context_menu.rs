@@ -406,6 +406,13 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
                     .key(if drawing { "current" } else { "" })
                     .on(app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy()),
             );
+            let page = crate::draft2d_ui::active(app);
+            v.push(
+                act("ui.workspace.draft2d", "2D Drafting", "sketch")
+                    .with(json!({"workspace":"draft2d"}))
+                    .key(if page { "current" } else { "" })
+                    .on(app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy()),
+            );
             for (w, icon) in [("Animation", "ws_animate"), ("Simulation", ""), ("Manufacture", "")] {
                 v.push(act("ui.workspace", w, icon).key("coming later").on(false));
             }
@@ -1250,9 +1257,14 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         "ui.toolbarPin" | "ui.toolbarRemove" | "ui.toolbarReset" | "ui.toolbarCustomize" | "ui.shortcutPin" => {
             crate::toolbar_custom::run(app, &item.id, &p)
         }
-        "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.drawing" => {
+        "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.drawing" | "ui.workspace.draft2d" => {
             if let Some(workspace) = p.get("workspace").and_then(Value::as_str) {
-                let r = if workspace == "drawing" {
+                if workspace != "draft2d" {
+                    crate::draft2d_ui::leave(app);
+                }
+                let r = if workspace == "draft2d" {
+                    crate::draft2d_ui::enter(app)
+                } else if workspace == "drawing" {
                     crate::drawing_workspace::enter(app)
                 } else {
                     crate::render_workspace::enter(app, workspace == "render")

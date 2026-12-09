@@ -31,6 +31,7 @@ pub mod crash_ui;
 pub mod deferred;
 pub mod delete;
 pub mod design_properties;
+pub mod draft2d_ui;
 mod dialog_descriptor;
 pub mod dialogs;
 pub mod dialogs_appearance;
@@ -418,6 +419,8 @@ pub struct SolveApp {
     pub viewport: viewport::ViewportState,
     pub render_workspace: render_workspace::State,
     pub drawing: drawing_workspace::State,
+    /// The 2D drafting page.
+    pub draft2d: draft2d_ui::State,
     pub tool: Option<tools::Tool>,
     pub dialog: Option<dialogs::Dialog>,
     /// The Change Parameters window, when open.
@@ -595,6 +598,7 @@ impl SolveApp {
             viewport: viewport::ViewportState::default(),
             render_workspace,
             drawing: drawing_workspace::State::default(),
+            draft2d: draft2d_ui::State::default(),
             tool: None,
             dialog: None,
             params: None,
@@ -988,6 +992,10 @@ impl SolveApp {
         }
         if id.starts_with("drawing.ribbon.") {
             drawing_workspace::ribbon(self, id);
+            return;
+        }
+        if id.starts_with("draft2d.ribbon.") {
+            draft2d_ui::ribbon(self, id);
             return;
         }
         if id == "view.normal_to" {
@@ -1547,6 +1555,10 @@ impl SolveApp {
             drawing_workspace::fit(self);
             return;
         }
+        if draft2d_ui::active(self) {
+            draft2d_ui::fit(self);
+            return;
+        }
         if render_workspace::active(self) {
             self.cancel_view_animation();
             match solidcraft_engine::product_scene::extract(&self.session) {
@@ -1635,7 +1647,7 @@ impl SolveApp {
             self.animate_view("fit");
             return;
         }
-        if render_workspace::active(self) || drawing_workspace::active(self) {
+        if render_workspace::active(self) || drawing_workspace::active(self) || draft2d_ui::active(self) {
             // The Render preview frames its product scene (see `fit_view`).
             self.fit_view();
             return;
@@ -1654,7 +1666,7 @@ impl SolveApp {
             self.flat_view.fitted = false;
             return;
         }
-        if drawing_workspace::active(self) && matches!(v, "fit" | "home") {
+        if (drawing_workspace::active(self) || draft2d_ui::active(self)) && matches!(v, "fit" | "home") {
             self.fit_view();
             return;
         }
@@ -1961,7 +1973,7 @@ impl SolveApp {
             }
         }
         let floating = ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Panel).floating();
-        let show_timeline = self.ui.show_timeline && !render_workspace::active(self) && !drawing_workspace::active(self);
+        let show_timeline = self.ui.show_timeline && !render_workspace::active(self) && !drawing_workspace::active(self) && !draft2d_ui::active(self);
         let left_timeline = show_timeline && self.preferences.timeline_left;
         timeline_left::animate_folds(self, ui.ctx());
         if !floating {
@@ -2029,6 +2041,9 @@ impl SolveApp {
         if drawing_workspace::active(self) {
             drawing_workspace::panel(self, ui);
         }
+        if draft2d_ui::active(self) {
+            draft2d_ui::panel(self, ui);
+        }
         if self.ui.show_browser {
             browser::browser(self, ui);
         }
@@ -2087,6 +2102,8 @@ impl SolveApp {
             render_workspace::show(self, ui);
         } else if drawing_workspace::active(self) {
             drawing_workspace::show(self, ui);
+        } else if draft2d_ui::active(self) {
+            draft2d_ui::show(self, ui);
         } else {
             viewport::show(self, ui);
         }

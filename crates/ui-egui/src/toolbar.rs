@@ -1136,7 +1136,10 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         let render = crate::render_workspace::active(app);
         let drawing = crate::drawing_workspace::active(app);
-        let workspace_icon = if render {
+        let page2d = crate::draft2d_ui::active(app);
+        let workspace_icon = if page2d {
+            "sketch"
+        } else if render {
             "ws_render"
         } else if drawing {
             "ws_drawing"
@@ -1152,7 +1155,13 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         ribbon_text(
             ui,
             pos2(ws.center().x, ws.top() + if labels { 69.0 } else { 50.0 }),
-            if drawing { "Drawing" } else { app.tr(if render { "ui.render" } else { "ui.design" }) },
+            if page2d {
+                "2D Drafting"
+            } else if drawing {
+                "Drawing"
+            } else {
+                app.tr(if render { "ui.render" } else { "ui.design" })
+            },
             t.font_button,
             t.text,
             true,
