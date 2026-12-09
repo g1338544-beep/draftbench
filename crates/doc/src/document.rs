@@ -2513,6 +2513,9 @@ pub struct Document {
     /// a document in a session leaves this empty; the session puts it back when it saves.
     #[serde(default, skip_serializing_if = "Visibility::is_empty")]
     pub visibility: Visibility,
+    /// The 2D drafting page (`draft2d`): free lines, circles, text and dimensions on layers.
+    #[serde(default, skip_serializing_if = "crate::draft2d::Draft2d::is_empty")]
+    pub draft2d: crate::draft2d::Draft2d,
 }
 
 /// Items hidden or shown one by one. Saved with the design, but not an undo step.
@@ -2699,6 +2702,7 @@ impl Document {
             browser_order: Default::default(),
             named_views: Vec::new(),
             visibility: Visibility::default(),
+            draft2d: Default::default(),
         }
     }
 
