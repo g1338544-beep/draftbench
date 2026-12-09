@@ -787,3 +787,180 @@ fn project_edge_follows_a_curved_face_in_3d() {
         .is_err()
     );
 }
+
+/// A design with `body` made by `make`, a source sketch at height `z` and its curves' ids.
+fn above(s: &mut Session, z: f64, command: &str, params: Value) -> (u64, Vec<Value>) {
+    run(s, "sketch.create", json!({"plane": "XY", "offset": z, "name": "Above"}));
+    let src = s.active_sketch.unwrap();
+    run(s, command, params);
+    run(s, "sketch.finish", json!({}));
+    let st = s.model.state();
+    let curves = st.sketch(src).unwrap().sketch.curves.iter().map(|c| json!({"sketch": src, "curve": c.id})).collect();
+    (src, curves)
+}
+
+/// The 3D curves of the sketch being edited.
+fn wires(s: &Session) -> Vec<Vec<solidcraft_geom::Vec3>> {
+    s.model.state().sketch(s.active_sketch.unwrap()).unwrap().sketch.wires.iter().map(|w| w.pts.clone()).collect()
+}
+
+fn length(w: &[solidcraft_geom::Vec3]) -> f64 {
+    w.windows(2).map(|x| x[0].dist(x[1])).sum()
+}
+
+#[test]
+fn project_curve_ends_at_the_edges_and_holes_of_a_flat_face() {
+    for direction in ["normal", "sketch"] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 400, "width": 300, "height": 20, "body_name": "Plate"}));
+        // A small hole (far smaller than the plate) on the line.
+        run(&mut s, "solid.cylinder", json!({"base": [100, 150, -5], "radius": 1, "height": 30, "operation": "cut"}));
+        let body = s.model.state().bodies[0].name.clone();
+        let (_, curves) = above(&mut s, 900.0, "sketch.line", json!({"points": [[-100, 150], [500, 150]]}));
+        // In a sketch off the face: 3D curves.
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.project_to_surface", json!({"curves": curves, "face": [200, 100, 20], "body": body, "direction": direction}));
+        let mut w = wires(&s);
+        w.sort_by(|a, b| a[0].x.total_cmp(&b[0].x));
+        assert_eq!(w.len(), 2, "{direction}: cut by the hole");
+        assert!(w.iter().flatten().all(|p| (p.z - 20.0).abs() < 1e-6 && (p.y - 150.0).abs() < 1e-6));
+        let ends = [w[0][0].x, w[0].last().unwrap().x, w[1][0].x, w[1].last().unwrap().x];
+        for (got, (want, tol)) in ends.iter().zip([(0.0, 1e-3), (99.0, 0.1), (101.0, 0.1), (400.0, 1e-3)]) {
+            assert!((got - want).abs() < tol, "{direction}: {ends:?}");
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        // In a sketch on the face: sketch lines.
+        run(&mut s, "sketch.create", json!({"plane": {"face": [200, 100, 20]}, "project_edges": false}));
+        run(&mut s, "sketch.project_to_surface", json!({"curves": curves, "face": [200, 100, 20], "body": body, "direction": direction}));
+        assert!(wires(&s).is_empty());
+        let st = s.model.state();
+        let sk = &st.sketch(s.active_sketch.unwrap()).unwrap().sketch;
+        assert_eq!(sk.curves.len(), 2, "{direction}");
+        assert!(sk.curves.iter().all(|c| matches!(c.kind, solidcraft_sketch::CurveKind::Line { .. })));
+    }
+}
+
+#[test]
+fn project_curve_on_the_face_of_its_sketch_keeps_circles_and_cuts_them_to_arcs() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "B"}));
+    let (src, curves) = above(&mut s, 50.0, "sketch.circle.center", json!({"center": [20, 15], "radius": 5}));
+    run(&mut s, "sketch.create", json!({"plane": {"face": [20, 15, 20]}, "project_edges": false}));
+    let target = s.active_sketch.unwrap();
+    run(&mut s, "sketch.project_to_surface", json!({"curves": curves, "face": [20, 15, 20], "body": "B", "direction": "normal"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let kinds = |s: &Session| s.model.state().sketch(target).unwrap().sketch.curves.iter().map(|c| c.kind.clone()).collect::<Vec<_>>();
+    assert!(matches!(kinds(&s).as_slice(), [solidcraft_sketch::CurveKind::Circle { .. }]), "{:?}", kinds(&s));
+    // A circle half over the edge, starting on the face: one arc, on the face.
+    let (_, half) = above(&mut s, 60.0, "sketch.circle.center", json!({"center": [0, 15], "radius": 5}));
+    run(&mut s, "sketch.create", json!({"plane": {"face": [20, 15, 20]}, "project_edges": false}));
+    let cut = s.active_sketch.unwrap();
+    run(&mut s, "sketch.project_to_surface", json!({"curves": half, "face": [20, 15, 20], "body": "B", "direction": "normal"}));
+    let st = s.model.state();
+    let ss = st.sketch(cut).unwrap();
+    assert_eq!(ss.sketch.curves.len(), 1);
+    assert!(matches!(ss.sketch.curves[0].kind, solidcraft_sketch::CurveKind::Arc { .. }), "{:?}", ss.sketch.curves[0].kind);
+    let pts: Vec<_> = ss.sketch.polyline(0).iter().map(|p| ss.plane.to_world(*p)).collect();
+    assert!(pts.iter().all(|p| p.x > -1e-3), "{pts:?}");
+    assert!((length(&pts) - std::f64::consts::PI * 5.0).abs() < 0.1);
+    let _ = src;
+}
+
+#[test]
+fn project_curve_of_a_round_edge_onto_its_own_flat_face_is_not_cut_up() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"base": [0, 0, 0], "radius": 10, "height": 5, "body_name": "Disc"}));
+    run(&mut s, "solid.cylinder", json!({"base": [0, 0, 30], "radius": 10, "height": 5, "operation": "new", "body_name": "Upper"}));
+    run(&mut s, "sketch.create", json!({"plane": {"face": [0, 0, 5]}, "project_edges": false}));
+    run(
+        &mut s,
+        "sketch.project_to_surface",
+        json!({"edges": [{"edge": [0, 10, 30], "body": "Upper"}, {"edge": [0, -10, 30], "body": "Upper"}], "face": [0, 0, 5], "body": "Disc", "direction": "normal"}),
+    );
+    let st = s.model.state();
+    let ss = st.sketch(s.active_sketch.unwrap()).unwrap();
+    let total: f64 =
+        (0..ss.sketch.curves.len()).map(|i| length(&ss.sketch.polyline(i).iter().map(|p| ss.plane.to_world(*p)).collect::<Vec<_>>())).sum();
+    assert!(ss.sketch.curves.len() <= 2 && (total - 62.83).abs() < 0.5, "{} curves, {total}", ss.sketch.curves.len());
+}
+
+#[test]
+fn project_curve_normal_to_a_round_face_stops_at_its_ends() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"base": [0, 0, 0], "axis": [1, 0, 0], "radius": 10, "height": 40, "body_name": "Bar"}));
+    // Along the bar and past both ends, and across it.
+    let (_, along) = above(&mut s, 30.0, "sketch.line", json!({"points": [[-25, 3], [70, 3]]}));
+    for p in [json!({"face": [20, 0, 10]}), json!({"all_faces": true})] {
+        for direction in ["normal", "sketch"] {
+            run(&mut s, "sketch.create", json!({"plane": "XY"}));
+            let mut q = json!({"curves": along, "body": "Bar", "direction": direction});
+            q.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
+            run(&mut s, "sketch.project_to_surface", q);
+            let w = wires(&s);
+            assert_eq!(w.len(), 1, "{p} {direction}");
+            assert!((w[0][0].x).abs() < 0.01 && (w[0].last().unwrap().x - 40.0).abs() < 0.01, "{p} {direction}: {:?} {:?}", w[0][0], w[0].last());
+            assert!((length(&w[0]) - 40.0).abs() < 0.2, "{p} {direction}: nothing runs along the end's edge ({})", length(&w[0]));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+    }
+    // A line wholly past the end lands on nothing.
+    let (_, off) = above(&mut s, 30.0, "sketch.line", json!({"points": [[50, -5], [50, 5]]}));
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    assert!(s.execute("sketch.project_to_surface", &json!({"curves": off, "face": [20, 0, 10], "body": "Bar", "direction": "normal"})).is_err());
+}
+
+#[test]
+fn project_curve_over_a_step_leaves_no_line_down_its_wall() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "body_name": "B"}));
+    run(&mut s, "solid.box", json!({"length": 20, "width": 30, "height": 25, "operation": "join"}));
+    let body = s.model.state().bodies[0].name.clone();
+    let (_, curves) = above(&mut s, 60.0, "sketch.line", json!({"points": [[-10, 15], [60, 15]]}));
+    for direction in ["normal", "sketch"] {
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.project_to_surface", json!({"curves": curves, "body": body, "all_faces": true, "direction": direction}));
+        let w = wires(&s);
+        assert!(w.iter().all(|w| w.iter().all(|p| (p.z - w[0].z).abs() < 1e-6)), "{direction}: every piece stays on its level");
+        let total: f64 = w.iter().map(|w| length(w)).sum();
+        assert!((total - 40.0).abs() < 0.05, "{direction}: {total} in {} pieces", w.len());
+        run(&mut s, "sketch.finish", json!({}));
+    }
+}
+
+#[test]
+fn project_curve_onto_chosen_faces_of_two_bodies_lands_on_those_faces_only() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "A"}));
+    run(&mut s, "solid.box", json!({"corner": [20, 0, 0], "length": 10, "width": 10, "height": 5, "operation": "new", "body_name": "C"}));
+    run(&mut s, "solid.box", json!({"corner": [40, 0, 0], "length": 10, "width": 10, "height": 5, "operation": "new", "body_name": "NotPicked"}));
+    let (_, curves) = above(&mut s, 60.0, "sketch.line", json!({"points": [[-10, 5], [60, 5]]}));
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    let faces = json!([{"face": [5, 5, 10], "body": "A"}, {"face": [25, 5, 5], "body": "C"}]);
+    run(&mut s, "sketch.project_to_surface", json!({"curves": curves, "faces": faces, "direction": "normal"}));
+    let w = wires(&s);
+    let spans: Vec<(f64, f64, f64)> = w.iter().map(|w| (w[0].x, w.last().unwrap().x, w[0].z)).collect();
+    assert_eq!(spans.len(), 2, "{spans:?}");
+    for (got, want) in spans.iter().zip([(0.0, 10.0, 10.0), (20.0, 30.0, 5.0)]) {
+        assert!((got.0 - want.0).abs() < 1e-3 && (got.1 - want.1).abs() < 1e-3 && (got.2 - want.2).abs() < 1e-6, "{spans:?}");
+    }
+}
+
+#[test]
+fn project_curve_onto_several_picked_bodies_lands_on_each_of_them_and_no_other() {
+    let mut s = Session::default();
+    for (x, name) in [(0, "A"), (20, "NotPicked"), (40, "C")] {
+        run(&mut s, "solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": 10, "operation": "new", "body_name": name}));
+    }
+    let (_, curves) = above(&mut s, 60.0, "sketch.line", json!({"points": [[-10, 5], [60, 5]]}));
+    for direction in ["normal", "sketch"] {
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.project_to_surface", json!({"curves": curves, "faces": [{"body": "A"}, {"body": "C"}], "direction": direction}));
+        let spans: Vec<(f64, f64)> = wires(&s).iter().map(|w| (w[0].x, w.last().unwrap().x)).collect();
+        assert_eq!(spans.len(), 2, "{direction}: {spans:?}");
+        for (got, want) in spans.iter().zip([(0.0, 10.0), (40.0, 50.0)]) {
+            assert!((got.0 - want.0).abs() < 1e-3 && (got.1 - want.1).abs() < 1e-3, "{direction}: {spans:?}");
+        }
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    assert!(s.execute("sketch.project_to_surface", &json!({"curves": curves, "faces": ["junk"]})).is_err());
+}

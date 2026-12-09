@@ -32,7 +32,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("sketch.project_to_surface", "Project Curve", project_to_surface)
         .at("SKETCH", "CREATE")
         .icon("project_curve")
-        .params(concat!("edges?: [{edge:[x,y,z], body}…] (model edges, projected in their true 3D shape; used instead of curves), curves: [{sketch, curve}…] (curves of other sketches), face: [x,y,z] point on the target face (or faces: [[x,y,z]…], one point on each of several faces: a curve that misses one of them is skipped), skip_missing?: bool (skip a curve that lands on nothing), body?, all_faces?: bool (with body, no face point: project onto every face of the body), associative?: bool (default true; false cuts the links so the curves stay put), direction?: sketch (default: along the active sketch's normal) | normal (normal to the surface: each point goes to the nearest point of the face): projected onto the face as linked 3D curves", created_doc!())),
+        .params(concat!("edges?: [{edge:[x,y,z], body}…] (model edges, projected in their true 3D shape), curves: [{sketch, curve}…] (curves of other sketches), face: [x,y,z] point on the target face (or faces: [[x,y,z] | {face: [x,y,z], body} | {body}…], one point on each of several faces, or whole bodies: a curve that misses one of them is skipped), skip_missing?: bool (skip a curve that lands on nothing), body?, all_faces?: bool (with body, no face point: project onto every face of the body), associative?: bool (default true; false cuts the links so the curves stay put), direction?: sketch (default: along the active sketch's normal) | normal (normal to the surface: each point goes to the foot of its perpendicular): projected onto the face as linked 3D curves (linked sketch curves when the face lies in the sketch's plane), cut off at the face's edges and holes", created_doc!())),
     CommandSpec::new("sketch.intersection_curve", "Intersection Curve", intersection_curve)
         .at("SKETCH", "CREATE")
         .icon("intersection_curve")
@@ -305,15 +305,26 @@ fn one_link(s: &mut Session, cmd: &str, kind: LinkKind, src: LinkSource) -> Resu
 fn project_to_surface(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.project_to_surface";
     let all_faces = p.get("all_faces").and_then(Value::as_bool).unwrap_or(false);
-    // `faces`: several target faces at once (a point on each); a curve that misses some of them is fine.
-    let several: Vec<Vec3> = p.get("faces").and_then(Value::as_array).map(|a| a.iter().filter_map(vec3).take(200).collect()).unwrap_or_default();
-    let at = match p.get("face").and_then(vec3).or_else(|| several.first().copied()) {
-        Some(at) => at,
-        None if all_faces => Vec3::ZERO,
-        None => return Err(bad(cmd, "`face` must be a point [x,y,z] on the target face")),
-    };
     let body = str_(p, "body").unwrap_or("").to_string();
-    if all_faces && body.is_empty() {
+    // `faces`: several targets at once (a point on each face, {face, body} for faces of several bodies, or
+    // {body} for every face of a body); a curve that misses some of them is fine.
+    let mut targets: Vec<(Vec3, String, bool)> = Vec::new();
+    for v in p.get("faces").and_then(Value::as_array).into_iter().flatten().take(200) {
+        let on = str_(v, "body").unwrap_or(&body).to_string();
+        match vec3(v).or_else(|| v.get("face").and_then(vec3)) {
+            Some(at) => targets.push((at, on, all_faces)),
+            None if v.get("face").is_none() && str_(v, "body").is_some() => targets.push((Vec3::ZERO, on, true)),
+            None => return Err(bad(cmd, "`faces` must list points [x,y,z], {face, body} or {body}")),
+        }
+    }
+    if targets.is_empty() {
+        match p.get("face").and_then(vec3) {
+            Some(at) => targets.push((at, body.clone(), all_faces)),
+            None if all_faces => targets.push((Vec3::ZERO, body.clone(), true)),
+            None => return Err(bad(cmd, "`face` must be a point [x,y,z] on the target face")),
+        }
+    }
+    if targets.iter().any(|(_, body, all)| *all && body.is_empty()) {
         return Err(bad(cmd, "`all_faces` needs the `body` to project onto"));
     }
     let normal = match str_(p, "direction").unwrap_or("sketch") {
@@ -327,40 +338,15 @@ fn project_to_surface(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_array)
         .map(|a| a.iter().take(500).filter_map(|e| Some((str_(e, "body")?.to_string(), vec3(e.get("edge")?)?))).collect())
         .unwrap_or_default();
-    if !edge_refs.is_empty() {
-        let ats: Vec<Vec3> = if several.is_empty() { vec![at] } else { several };
-        let lenient = true;
-        let mut out = Vec::new();
-        let mut missed: Option<EngineError> = None;
-        for (eb, ea) in &edge_refs {
-            for at in &ats {
-                let src = LinkSource::OnSurface { sketch: 0, curve: String::new(), body: body.clone(), at: *at, normal, all_faces, edge_at: Some(*ea), edge_body: eb.clone() };
-                match one_link(s, cmd, LinkKind::Project, src) {
-                    Ok(link) => out.push(link),
-                    Err(e) if lenient => missed = Some(e),
-                    Err(e) => return Err(e),
-                }
-            }
-        }
-        if out.is_empty() {
-            return Err(missed.unwrap_or_else(|| bad(cmd, "the edges land on none of the faces")));
-        }
-        if p.get("associative").and_then(Value::as_bool) == Some(false) {
-            let id = s.active_sketch.ok_or_else(|| EngineError::Other("no sketch is being edited".into()))?;
-            let mut doc = (*s.doc).clone();
-            let sk = doc.sketch_mut(id)?;
-            for l in out.iter().filter_map(|o| o.get("link").and_then(Value::as_str)) {
-                sk.break_link(l)?;
-            }
-            *s.doc_mut() = doc;
-        }
-        return Ok(json!({"links": out}));
-    }
-    let list = p.get("curves").and_then(Value::as_array).cloned().ok_or_else(|| bad(cmd, "`curves` must list {sketch, curve}"))?;
-    if list.is_empty() || list.len() > 500 {
+    // `curves`: curves of other sketches; `{sketch}` without `curve` means every curve of that sketch.
+    let list = match p.get("curves").and_then(Value::as_array) {
+        Some(list) => list.clone(),
+        None if !edge_refs.is_empty() => Vec::new(),
+        None => return Err(bad(cmd, "`curves` must list {sketch, curve}")),
+    };
+    if list.len() > 500 || (list.is_empty() && edge_refs.is_empty()) {
         return Err(bad(cmd, "`curves` must list 1…500 curves"));
     }
-    // `{sketch}` without `curve` means every curve of that sketch.
     let mut expanded: Vec<Value> = Vec::new();
     for v in list {
         match (v.get("sketch"), v.get("curve")) {
@@ -378,22 +364,34 @@ fn project_to_surface(s: &mut Session, p: &Value) -> Result<Value> {
             _ => expanded.push(v),
         }
     }
-    if expanded.is_empty() || expanded.len() > 500 {
+    if expanded.len() > 500 || (expanded.is_empty() && edge_refs.is_empty()) {
         return Err(bad(cmd, "`curves` must name 1…500 curves"));
     }
-    let list = expanded;
-    let mut out = Vec::new();
-    let ats: Vec<Vec3> = if several.is_empty() { vec![at] } else { several };
-    // With several faces, or `skip_missing`, a curve that lands on none of a face is skipped; only a projection
-    // that makes nothing at all is an error.
-    let lenient = ats.len() > 1 || p.get("skip_missing").and_then(Value::as_bool) == Some(true);
-    let mut missed: Option<EngineError> = None;
-    for v in list {
+    // With edges, several faces or `skip_missing`, a curve that lands on none of a face is skipped; only a
+    // projection that makes nothing at all is an error.
+    let lenient = !edge_refs.is_empty() || targets.len() > 1 || p.get("skip_missing").and_then(Value::as_bool) == Some(true);
+    let mut sources: Vec<(u64, String, Option<Vec3>, String)> = edge_refs.into_iter().map(|(b, at)| (0, String::new(), Some(at), b)).collect();
+    for v in expanded {
         let LinkSource::SketchCurve { sketch, curve } = source(s, &v, cmd)? else {
             return Err(bad(cmd, "each entry must be {sketch, curve}"));
         };
-        for at in &ats {
-            match one_link(s, cmd, LinkKind::Project, LinkSource::OnSurface { sketch, curve: curve.clone(), body: body.clone(), at: *at, normal, all_faces, edge_at: None, edge_body: String::new() }) {
+        sources.push((sketch, curve, None, String::new()));
+    }
+    let mut out = Vec::new();
+    let mut missed: Option<EngineError> = None;
+    for (sketch, curve, edge_at, edge_body) in &sources {
+        for (at, body, all_faces) in &targets {
+            let src = LinkSource::OnSurface {
+                sketch: *sketch,
+                curve: curve.clone(),
+                body: body.clone(),
+                at: *at,
+                normal,
+                all_faces: *all_faces,
+                edge_at: *edge_at,
+                edge_body: edge_body.clone(),
+            };
+            match one_link(s, cmd, LinkKind::Project, src) {
                 Ok(link) => out.push(link),
                 Err(e) if lenient => missed = Some(e),
                 Err(e) => return Err(e),
