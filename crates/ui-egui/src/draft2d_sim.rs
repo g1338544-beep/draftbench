@@ -40,6 +40,9 @@ pub struct SimState {
     texture: Option<egui::TextureHandle>,
     /// The 3D view's picture.
     tex3d: Option<egui::TextureHandle>,
+    /// How the stock is held, and the moves that would hit it (start time, line, what, where).
+    pub fixture: Option<cam_sim::Fixture>,
+    fx_alarms: Vec<(f64, usize, String, Vec2)>,
     dirty: bool,
     /// The part's outline for a lathe (drawn over the bar).
     profile: Vec<Vec2>,
@@ -90,6 +93,8 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
         diameters,
         texture: None,
         tex3d: None,
+        fixture: None,
+        fx_alarms: Vec::new(),
         dirty: true,
         profile: Vec::new(),
     };
@@ -136,9 +141,19 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
             if !lo.is_finite() {
                 return Err("the program cuts nothing".into());
             }
-            let margin = rmax + 5.0;
+            // Room round the cuts for the clamps to hold it clear of the tool.
+            let margin = if kind == SimKind::Beam { rmax + 5.0 } else { rmax * 2.0 + 25.0 };
             let deepest = cuts.iter().map(|s| s.a[2].min(s.b[2])).fold(0.0, f64::min);
-            let thick = if kind == SimKind::Beam { 1.0 } else { (-deepest).max(1.0) };
+            // A profile cut through goes half a millimetre past the stock (into the air between
+            // the parallels); else the stock is as deep as the deepest cut.
+            let through = ops.iter().filter(|o| o.kind == CamKind::Profile).map(|o| o.depth).fold(0.0, f64::max);
+            let thick = if kind == SimKind::Beam {
+                1.0
+            } else if through > 0.6 {
+                through - 0.5
+            } else {
+                (-deepest).max(1.0)
+            };
             let mut stock = Stock::new(lo - Vec2::new(margin, margin), hi + Vec2::new(margin, margin), thick);
             // The part: inside an odd count of the profiled or cut outlines, not in a pocket or a hole drilled.
             let ids_of = |k: &[CamKind]| -> Vec<String> { ops.iter().filter(|o| k.contains(&o.kind)).flat_map(|o| o.ids.clone()).collect() };
@@ -147,6 +162,18 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
             if !parts.is_empty() {
                 let inside = move |p: Vec2| parts.iter().filter(|o| o.contains(p)).count() % 2 == 1 && !pockets.iter().any(|o: &Outline| o.contains(p));
                 stock.set_keep(&inside);
+            }
+            if kind == SimKind::Mill {
+                let (slo, shi) = (stock.lo, stock.lo + Vec2::new(stock.nx as f64 * stock.cell, stock.ny as f64 * stock.cell));
+                let radius = |t: u32| st.cutter(t).r;
+                let fx = cam_sim::Fixture::place(&st.sim.segs, &radius, slo, shi, stock.bottom);
+                let tool = |t: u32| {
+                    let c = st.cutter(t);
+                    let lib = st.tools.iter().find(|x| x.number == t);
+                    (c.r, lib.map_or(40.0, |x| x.stickout), lib.map_or(25.0, |x| x.holder_diameter / 2.0))
+                };
+                st.fx_alarms = fx.check(&st.sim.segs, &tool, (slo, shi));
+                st.fixture = Some(fx);
             }
             st.stock0 = Some(stock.clone());
             st.stock = Some(stock);
@@ -225,7 +252,11 @@ impl SimState {
 
 
     fn alarms(&self) -> Vec<(usize, String, Vec2)> {
-        self.stock.as_ref().map(|s| s.alarms.clone()).or_else(|| self.bar.as_ref().map(|b| b.alarms.clone())).unwrap_or_default()
+        let mut v = self.stock.as_ref().map(|s| s.alarms.clone()).or_else(|| self.bar.as_ref().map(|b| b.alarms.clone())).unwrap_or_default();
+        // Hits on the setup, once the program has got that far.
+        v.extend(self.fx_alarms.iter().filter(|a| a.0 <= self.time + 1e-12).map(|a| (a.1, a.2.clone(), a.3)));
+        v.sort_by_key(|a| a.0);
+        v
     }
 }
 
@@ -318,6 +349,18 @@ pub fn draw(app: &mut SolveApp, painter: &egui::Painter, to_screen: &dyn Fn(Vec2
             for a in &bar.alarms {
                 painter.circle_filled(to_screen(a.2), 5.0, Color32::from_rgb(230, 40, 40));
             }
+        }
+    }
+    // The clamps and parallels, seen from above.
+    if let Some(fx) = &st.fixture {
+        for (lo, hi, what) in fx.boxes() {
+            let r = Rect::from_two_pos(to_screen(Vec2::new(lo[0], lo[1])), to_screen(Vec2::new(hi[0], hi[1])));
+            let (fill, line) = if what == "parallel" {
+                (Color32::from_rgba_unmultiplied(120, 130, 140, 30), Color32::from_gray(120))
+            } else {
+                (Color32::from_rgba_unmultiplied(60, 64, 72, 200), Color32::from_gray(170))
+            };
+            painter.rect(r, 1.0, fill, Stroke::new(1.0, line), egui::StrokeKind::Middle);
         }
     }
     // The tool where it is now, with its holder's outline.
@@ -499,13 +542,22 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                 }
             }
         } else {
-            sr::table(&mut sc, [tx0, ty0, zb - 120.0], [tx1, ty1, zb], 63.0);
-            for (cx, cy, dir) in [(x0 + 0.25 * w, y0, -1.0f32), (x0 + 0.75 * w, y0, -1.0), (x0 + 0.25 * w, y1, 1.0), (x0 + 0.75 * w, y1, 1.0)] {
-                sr::clamp(&mut sc, [cx, cy, zb], 0.0, dir);
+            // The table a parallel's height under the stock, the parallels, the clamps where
+            // they were put clear of the moves.
+            let tt = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
+            sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], 63.0);
+            if let Some(fx) = &st.fixture {
+                for y in &fx.parallels {
+                    let y = *y as f32;
+                    sc.cuboid([x0 - 5.0, y - 6.0, tt], [x1 + 5.0, y + 6.0, zb], mats::STEEL);
+                }
+                for (cx, edge, dir) in &fx.clamps {
+                    sr::clamp(&mut sc, [*cx as f32, *edge as f32, tt], 0.0, *dir as f32);
+                }
             }
             // The column behind the table.
             let cy0 = ty1 + 140.0;
-            sc.cuboid([centre[0] - 220.0, cy0, zb - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
+            sc.cuboid([centre[0] - 220.0, cy0, tt - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
             sc.cuboid([centre[0] - 221.0, cy0 - 1.0, 300.0], [centre[0] + 221.0, cy0 + 10.0, 330.0], mats::ACCENT);
             if let Some(p) = p3 {
                 let t = tool.as_ref();
@@ -566,6 +618,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             j0 = (cj - hc).clamp(0, stock.ny as i64) as usize;
             j1 = (cj + hc).clamp(0, stock.ny as i64) as usize;
         }
+        let floor_z = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
         let step = (i1.saturating_sub(i0).max(j1.saturating_sub(j0)) / 180).max(1);
         let cols: Vec<usize> = (i0..i1).step_by(step).chain(std::iter::once(i1.saturating_sub(1))).collect();
         let rows: Vec<usize> = (j0..j1).step_by(step).chain(std::iter::once(j1.saturating_sub(1))).collect();
@@ -574,7 +627,9 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         for j in &rows {
             for i in &cols {
                 let h = stock.h.get(j * stock.nx + i).copied().unwrap_or(0.0).max(stock.bottom as f32);
-                pts.push([x0 + (*i as f32 + 0.5) * stock.cell as f32, y0 + (*j as f32 + 0.5) * stock.cell as f32, h]);
+                // Cut right through: the surface drops to what is under the stock.
+                let floor = if h <= zb + 0.01 { floor_z } else { h };
+                pts.push([x0 + (*i as f32 + 0.5) * stock.cell as f32, y0 + (*j as f32 + 0.5) * stock.cell as f32, floor]);
                 ms.push(if h <= zb + 0.01 {
                     if beam { mats::IRON } else { mats::TABLE }
                 } else if h < -0.01 {
@@ -678,7 +733,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     }
     // Closeness, turn and tilt on the right.
     for (k, (value, range, tip, log)) in
-        [(&mut st.zoom, 1.0..=16.0, "Closer: follow the tool", true), (&mut st.yaw, -180.0..=180.0, "Turn", false), (&mut st.pitch, 5.0..=89.0, "Tilt", false)].into_iter().enumerate()
+        [(&mut st.zoom, 1.0..=4.0, "Closer: follow the tool", true), (&mut st.yaw, -180.0..=180.0, "Turn", false), (&mut st.pitch, 5.0..=89.0, "Tilt", false)].into_iter().enumerate()
     {
         let r = Rect::from_min_size(pos2(rect.max.x - 150.0 + 48.0 * k as f32, rect.min.y + 96.0), vec2(40.0, (rect.height() - 120.0).max(60.0)));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));

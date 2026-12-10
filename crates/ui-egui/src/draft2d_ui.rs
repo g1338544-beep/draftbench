@@ -2855,6 +2855,8 @@ mod tests {
         ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
         let st = app.draft2d.sim.as_ref().unwrap();
         assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
+        // Held by four clamps on two parallels, none of them in the tool's way (checked above).
+        assert!(st.fixture.as_ref().is_some_and(|f| f.clamps.len() == 4 && f.parallels.len() == 2));
         // The 3D view draws (the machine, the stock, the tool) without trouble, close up too.
         for zoom in [1.0, 8.0] {
             if let Some(st) = app.draft2d.sim.as_mut() {
