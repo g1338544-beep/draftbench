@@ -1076,6 +1076,17 @@ pub fn submit(app: &mut SolveApp, text: &str) {
             "CLOSE" | "QUIT" => leave(app),
             "CAM" | "AUTOCAM" => ribbon(app, "draft2d.ribbon.cam_auto"),
             "SIM" | "SIMULATE" | "VERIFY" => ribbon(app, "draft2d.ribbon.cam_sim"),
+            w if w.starts_with("FROM3D") || w.starts_with("MODEL") || w.starts_with("F3D") => {
+                let view = w.split_whitespace().nth(1).map_or("top", |v| match v {
+                    "F" | "FRONT" => "front",
+                    "R" | "RIGHT" => "right",
+                    "L" | "LEFT" => "left",
+                    "B" | "BACK" => "back",
+                    "BO" | "BOTTOM" => "bottom",
+                    _ => "top",
+                });
+                from_model(app, view);
+            }
             "DAN" | "DIMANGULAR" => {
                 start(app, ToolKind::Dim);
                 if let Some(t) = app.draft2d.tool.as_mut() {
@@ -2580,6 +2591,20 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
 }
 
 /// A ribbon button of the 2D tab.
+/// The 3D model's edges seen from one side, onto the page (round edges as circles and arcs).
+fn from_model(app: &mut SolveApp, view: &str) {
+    if let Some(r) = run(app, "draft2d.from_model", json!({"view": view})) {
+        say(
+            app,
+            format!(
+                "FROM3D  {view}: {} lines, {} circles, {} arcs from the model.  FROM3D FRONT / RIGHT / LEFT / BACK / BOTTOM for another side",
+                r["lines"], r["circles"], r["arcs"]
+            ),
+        );
+        fit(app);
+    }
+}
+
 /// Auto CAM: the whole program from the machine, material and thickness set in the panel.
 fn auto_cam(app: &mut SolveApp) {
     use solidcraft_engine::doc::cam2d::{Machine, Material};
@@ -2643,6 +2668,7 @@ pub fn ribbon(app: &mut SolveApp, id: &str) {
         }
         "dim_angular" => submit(app, "DAN"),
         "cam_auto" => auto_cam(app),
+        "from_model" => from_model(app, "top"),
         "cam_sim" => match crate::draft2d_sim::start(app) {
             Ok(()) => say(app, "SIM  playing the program: the controls are at the top of the page"),
             Err(e) => say(app, format!("SIM  {e}")),
@@ -2914,6 +2940,27 @@ mod tests {
         ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
         let st = app.draft2d.sim.as_ref().unwrap();
         assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
+    }
+
+    #[test]
+    fn a_3d_part_comes_onto_the_page_and_is_machined() {
+        let mut app = app();
+        // A plate with two holes cut through it, made in 3D.
+        app.run("solid.box", json!({"length": 120, "width": 80, "height": 10})).unwrap();
+        for x in [30, 90] {
+            app.run("solid.cylinder", json!({"diameter": 8, "height": 30, "base": [x, 40, -10], "operation": "cut"})).unwrap();
+        }
+        submit(&mut app, "FROM3D");
+        let page = &app.session.doc.draft2d;
+        let circles = page.entities.iter().filter(|e| matches!(e.shape, Shape::Circle { .. })).count();
+        assert_eq!(circles, 2, "{:?}", app.draft2d.log);
+        // Auto CAM drills the Ø8 holes and mills round the plate.
+        app.draft2d.cam_thickness = 10.0;
+        submit(&mut app, "CAM");
+        let names: Vec<String> = app.session.doc.draft2d.cam.iter().map(|o| o.name.clone()).collect();
+        assert!(names.iter().any(|n| n == "Drill Ø8") && names.iter().any(|n| n.starts_with("Profile")), "{names:?} {:?}", app.draft2d.log);
+        submit(&mut app, "FROM3D FRONT");
+        assert!(app.draft2d.log.iter().any(|l| l.contains("FROM3D  front")));
     }
 
     #[test]
