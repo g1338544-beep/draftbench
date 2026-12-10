@@ -30,6 +30,27 @@ pub struct Draft2d {
     /// CAM operations on the page's shapes (`crate::cam2d`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cam: Vec<crate::cam2d::CamOp>,
+    /// The tool library the operations take their tools from (empty: the starter library).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::cam_tools::CamTool>,
+    /// The machine the program is for (none: a 3-axis Fanuc mill).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<crate::cam_tools::CamMachine>,
+    /// What the part is cut from, for speeds and feeds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<crate::cam2d::Material>,
+}
+
+impl Draft2d {
+    /// The tool library in use: the page's own, else the starter one.
+    pub fn tool_library(&self) -> Vec<crate::cam_tools::CamTool> {
+        if self.tools.is_empty() { crate::cam_tools::starter_library() } else { self.tools.clone() }
+    }
+
+    /// The machine in use.
+    pub fn machine_or_default(&self) -> crate::cam_tools::CamMachine {
+        self.machine.clone().unwrap_or_default()
+    }
 }
 
 /// A layer: its name, colour (an AutoCAD colour number) and whether it is shown and editable.
@@ -75,6 +96,8 @@ pub enum DimKind {
     /// `a` is the centre, `b` a point on the circle.
     Radius,
     Diameter,
+    /// The angle at `o` between the rays to `a` and `b`, on the side the arc (through `at`) is.
+    Angular,
 }
 
 /// The geometry of an entity.
@@ -118,7 +141,105 @@ pub enum Shape {
         at: Vec2,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         text: String,
+        /// The corner of an angular dimension.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        o: Option<Vec2>,
     },
+    /// An area filled with a pattern: the outer boundary and any islands, each a closed list of
+    /// points (filled even-odd). `pattern` is ANSI31 (lines at 45°), ANSI37 (crossed), LINE
+    /// (lines along `angle`) or SOLID; `scale` multiplies its 3.175 mm spacing.
+    Hatch {
+        loops: Vec<Vec<Vec2>>,
+        pattern: String,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default)]
+        angle: f64,
+    },
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// Most loops in a hatch, and most points in all of them.
+pub const MAX_HATCH_LOOPS: usize = 500;
+
+/// The patterns a hatch can have.
+pub const HATCH_PATTERNS: [&str; 4] = ["ANSI31", "ANSI37", "LINE", "SOLID"];
+
+/// The lines a hatch is drawn with, `spacing` apart (the pattern's spacing when None; SOLID gives
+/// none: it is filled). Scan lines across the loops, kept where they are inside an odd count.
+pub fn hatch_lines(s: &Shape, spacing: Option<f64>) -> Vec<(Vec2, Vec2)> {
+    let Shape::Hatch { loops, pattern, scale, angle } = s else { return Vec::new() };
+    let base = 3.175 * scale.max(1e-3);
+    let gap = spacing.unwrap_or(base).max(1e-3);
+    let dirs: Vec<f64> = match pattern.as_str() {
+        "ANSI37" => vec![45.0 + angle, 135.0 + angle],
+        "LINE" => vec![*angle],
+        "SOLID" if spacing.is_some() => vec![*angle],
+        "SOLID" => vec![],
+        _ => vec![45.0 + angle],
+    };
+    let mut out = Vec::new();
+    for a in dirs {
+        let u = Vec2::from_angle(deg(a));
+        let n = u.perp();
+        // The loops' extent across the lines.
+        let all = loops.iter().flatten();
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in all {
+            let d = p.dot(n);
+            lo = lo.min(d);
+            hi = hi.max(d);
+        }
+        if !(hi > lo) {
+            continue;
+        }
+        let k0 = (lo / gap).ceil() as i64;
+        let k1 = (hi / gap).floor() as i64;
+        if k1 - k0 > 20_000 {
+            continue;
+        }
+        for k in k0..=k1 {
+            let d = k as f64 * gap;
+            // Where the line d = p·n crosses each edge, as distances along u.
+            let mut ts: Vec<f64> = Vec::new();
+            for l in loops {
+                let m = l.len();
+                for i in 0..m {
+                    let (p, q) = (l[i], l[(i + 1) % m]);
+                    let (dp, dq) = (p.dot(n) - d, q.dot(n) - d);
+                    if (dp > 0.0) != (dq > 0.0) {
+                        let t = dp / (dp - dq);
+                        ts.push(p.lerp(q, t).dot(u));
+                    }
+                }
+            }
+            ts.sort_by(f64::total_cmp);
+            for w in ts.chunks_exact(2) {
+                if w[1] - w[0] > 1e-9 {
+                    out.push((n * d + u * w[0], n * d + u * w[1]));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `p` is inside the hatch's area (even-odd over its loops).
+pub fn hatch_contains(loops: &[Vec<Vec2>], p: Vec2) -> bool {
+    let mut inside = false;
+    for l in loops {
+        let m = l.len();
+        for i in 0..m {
+            let (a, b) = (l[i], l[(i + 1) % m]);
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
 }
 
 /// A straight piece or a piece of circle (counter-clockwise from `a0`, sweeping `sweep` radians).
@@ -290,7 +411,7 @@ impl Shape {
                 }
                 v
             }
-            Shape::Text { .. } | Shape::Dim { .. } => Vec::new(),
+            Shape::Text { .. } | Shape::Dim { .. } | Shape::Hatch { .. } => Vec::new(),
         }
     }
 
@@ -303,7 +424,27 @@ impl Shape {
             Shape::Arc { c, r, start, end } => f(c) && r.is_finite() && *r > EPS && *r < 1e9 && start.is_finite() && end.is_finite(),
             Shape::Polyline { pts, .. } => pts.len() >= 2 && pts.len() <= MAX_POLY_POINTS && pts.iter().all(f),
             Shape::Text { at, height, angle, text } => f(at) && height.is_finite() && *height > EPS && angle.is_finite() && text.len() <= 2000,
-            Shape::Dim { a, b, at, text, .. } => f(a) && f(b) && f(at) && text.len() <= 200,
+            Shape::Dim { dim, a, b, at, text, o } => {
+                f(a) && f(b)
+                    && f(at)
+                    && text.len() <= 200
+                    && match (dim, o) {
+                        (DimKind::Angular, Some(o)) => f(o) && a.dist(*o) > EPS && b.dist(*o) > EPS && at.dist(*o) > EPS,
+                        (DimKind::Angular, None) => false,
+                        _ => true,
+                    }
+            }
+            Shape::Hatch { loops, pattern, scale, angle } => {
+                !loops.is_empty()
+                    && loops.len() <= MAX_HATCH_LOOPS
+                    && loops.iter().map(Vec::len).sum::<usize>() <= MAX_POLY_POINTS
+                    && loops.iter().all(|l| l.len() >= 3 && l.iter().all(f))
+                    && HATCH_PATTERNS.contains(&pattern.as_str())
+                    && scale.is_finite()
+                    && *scale > 1e-3
+                    && *scale < 1e4
+                    && angle.is_finite()
+            }
         }
     }
 
@@ -317,7 +458,8 @@ impl Shape {
                 let w = *height * 0.7 * text.chars().count() as f64;
                 vec![*at, *at + Vec2::from_angle(deg(*angle)) * w + Vec2::from_angle(deg(*angle)).perp() * *height]
             }
-            Shape::Dim { a, b, at, .. } => vec![*a, *b, *at],
+            Shape::Dim { a, b, at, o, .. } => [*a, *b, *at].into_iter().chain(*o).collect(),
+            Shape::Hatch { loops, .. } => loops.iter().flatten().copied().collect(),
         }
     }
 
@@ -337,7 +479,16 @@ impl Shape {
             }
             Shape::Polyline { pts, closed } => Shape::Polyline { pts: pts.iter().map(|p| f(*p)).collect(), closed: *closed },
             Shape::Text { at, height, angle, text } => Shape::Text { at: f(*at), height: *height, angle: angle + rot_deg, text: text.clone() },
-            Shape::Dim { dim, a, b, at, text } => Shape::Dim { dim: *dim, a: f(*a), b: f(*b), at: f(*at), text: text.clone() },
+            Shape::Dim { dim, a, b, at, text, o } => {
+                let (a2, b2) = if flip && *dim == DimKind::Angular { (f(*b), f(*a)) } else { (f(*a), f(*b)) };
+                Shape::Dim { dim: *dim, a: a2, b: b2, at: f(*at), text: text.clone(), o: o.map(f) }
+            }
+            Shape::Hatch { loops, pattern, scale, angle } => Shape::Hatch {
+                loops: loops.iter().map(|l| l.iter().map(|p| f(*p)).collect()).collect(),
+                pattern: pattern.clone(),
+                scale: *scale,
+                angle: angle + rot_deg,
+            },
         }
     }
 
@@ -360,6 +511,7 @@ impl Shape {
             DimKind::Vertical => (b.y - a.y).abs(),
             DimKind::Aligned | DimKind::Radius => a.dist(*b),
             DimKind::Diameter => 2.0 * a.dist(*b),
+            DimKind::Angular => angular(self)?.2.to_degrees(),
         })
     }
 
@@ -370,6 +522,16 @@ impl Shape {
             return prims.iter().map(|q| q.nearest(p).1.dist(p)).fold(f64::INFINITY, f64::min);
         }
         match self {
+            Shape::Hatch { loops, .. } => {
+                if hatch_contains(loops, p) {
+                    return 0.0;
+                }
+                loops
+                    .iter()
+                    .flat_map(|l| (0..l.len()).map(move |i| Prim::Seg(l[i], l[(i + 1) % l.len()])))
+                    .map(|q| q.nearest(p).1.dist(p))
+                    .fold(f64::INFINITY, f64::min)
+            }
             Shape::Dim { .. } => dim_lines(self).iter().map(|(a, b)| Prim::Seg(*a, *b).nearest(p).1.dist(p)).fold(f64::INFINITY, f64::min),
             _ => {
                 let pts = self.points();
@@ -395,9 +557,45 @@ pub struct DimLayout {
     pub text_dir: Vec2,
 }
 
+/// An angular dimension's arc: where it starts (radians), its corner and how far it sweeps
+/// counter-clockwise (radians): from ray `a` to ray `b`, or the other way round, whichever holds `at`.
+pub fn angular(s: &Shape) -> Option<(f64, Vec2, f64)> {
+    let Shape::Dim { dim: DimKind::Angular, a, b, at, o: Some(o), .. } = s else { return None };
+    let (ta, tb, tm) = ((*a - *o).angle(), (*b - *o).angle(), (*at - *o).angle());
+    let sweep = wrap(tb - ta);
+    if sweep < 1e-9 {
+        return None;
+    }
+    if wrap(tm - ta) <= sweep { Some((ta, *o, sweep)) } else { Some((tb, *o, TAU - sweep)) }
+}
+
 pub fn dim_layout(s: &Shape) -> Option<DimLayout> {
     let Shape::Dim { dim, a, b, at, .. } = s else { return None };
     let (a, b, at) = (*a, *b, *at);
+    if *dim == DimKind::Angular {
+        let (t0, o, sweep) = angular(s)?;
+        let r = o.dist(at);
+        let n = ((sweep * r / 2.0).ceil() as usize).clamp(8, 180);
+        let pts: Vec<Vec2> = (0..=n).map(|i| o + Vec2::from_angle(t0 + sweep * i as f64 / n as f64) * r).collect();
+        let mut lines: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+        // Extension lines along the rays out to the arc, when the lines stop short of it.
+        for (t, p) in [(t0, if wrap(t0 - (a - o).angle()) < 1e-9 { a } else { b }), (t0 + sweep, if wrap(t0 - (a - o).angle()) < 1e-9 { b } else { a })] {
+            let u = Vec2::from_angle(t);
+            let reach = (p - o).dot(u);
+            if reach < r - 1e-9 {
+                lines.push((o + u * (reach + 0.5_f64.min(r - reach)), o + u * (r + 1.5)));
+            }
+        }
+        let (p0, p1) = (pts.first().copied()?, pts.last().copied()?);
+        let mid = t0 + sweep / 2.0;
+        return Some(DimLayout {
+            lines,
+            arrows: vec![(p0, -Vec2::from_angle(t0).perp()), (p1, Vec2::from_angle(t0 + sweep).perp())],
+            // The value reads level, just outside the middle of the arc.
+            text_at: o + Vec2::from_angle(mid) * (r + 1.0),
+            text_dir: Vec2::X,
+        });
+    }
     match dim {
         DimKind::Radius | DimKind::Diameter => {
             let dir = (b - a).normalized()?;
@@ -468,6 +666,9 @@ impl Draft2d {
             entities: Vec::new(),
             next: 1,
             cam: Vec::new(),
+            tools: Vec::new(),
+            machine: None,
+            material: None,
         }
     }
 
@@ -906,7 +1107,9 @@ pub fn grips(s: &Shape) -> Vec<Vec2> {
         },
         Shape::Polyline { pts, .. } => pts.clone(),
         Shape::Text { at, .. } => vec![*at],
+        Shape::Dim { a, b, at, o: Some(o), .. } => vec![*a, *b, *at, *o],
         Shape::Dim { a, b, at, .. } => vec![*a, *b, *at],
+        Shape::Hatch { loops, .. } => loops.first().and_then(|l| bounds(l)).map(|(lo, hi)| vec![lo.lerp(hi, 0.5)]).unwrap_or_default(),
     }
 }
 
@@ -940,12 +1143,21 @@ pub fn move_grip(s: &Shape, i: usize, to: Vec2) -> Option<Shape> {
             *pts.get_mut(i)? = to;
             Shape::Polyline { pts, closed: *closed }
         }
-        Shape::Text { .. } => s.map(&|q| q + by, 0.0, false),
-        Shape::Dim { dim, a, b, at, text } => match i {
-            0 => Shape::Dim { dim: *dim, a: to, b: *b, at: *at, text: text.clone() },
-            1 => Shape::Dim { dim: *dim, a: *a, b: to, at: *at, text: text.clone() },
-            _ => Shape::Dim { dim: *dim, a: *a, b: *b, at: to, text: text.clone() },
-        },
+        Shape::Text { .. } | Shape::Hatch { .. } => s.map(&|q| q + by, 0.0, false),
+        Shape::Dim { dim, a, b, at, text, o } => {
+            let (mut a, mut b, mut at, mut o) = (*a, *b, *at, *o);
+            match i {
+                0 => a = to,
+                1 => b = to,
+                2 => at = to,
+                // The corner moves the whole dimension.
+                _ => {
+                    let by = to - from;
+                    (a, b, at, o) = (a + by, b + by, at + by, o.map(|q| q + by));
+                }
+            }
+            Shape::Dim { dim: *dim, a, b, at, text: text.clone(), o }
+        }
     };
     out.valid().then_some(out)
 }
@@ -982,6 +1194,11 @@ pub fn explode(s: &Shape) -> Vec<Shape> {
             })
             .collect(),
         Shape::Dim { .. } => dim_lines(s).into_iter().filter(|(a, b)| a.dist(*b) > EPS).map(|(a, b)| Shape::Line { a, b }).collect(),
+        // A hatch becomes its lines (a solid one, its boundary).
+        Shape::Hatch { loops, pattern, .. } if pattern == "SOLID" => {
+            loops.iter().map(|l| Shape::Polyline { pts: l.clone(), closed: true }).collect()
+        }
+        Shape::Hatch { .. } => hatch_lines(s, None).into_iter().filter(|(a, b)| a.dist(*b) > EPS).map(|(a, b)| Shape::Line { a, b }).collect(),
         other => vec![other.clone()],
     }
 }
@@ -990,6 +1207,21 @@ pub fn explode(s: &Shape) -> Vec<Shape> {
 pub fn area(s: &Shape) -> Option<(f64, f64)> {
     match s {
         Shape::Circle { r, .. } => Some((std::f64::consts::PI * r * r, TAU * r)),
+        // The largest loop less the islands in it.
+        Shape::Hatch { loops, .. } => {
+            let areas: Vec<(f64, f64)> = loops
+                .iter()
+                .map(|l| {
+                    let m = l.len();
+                    let a = (0..m).map(|i| l[i].cross(l[(i + 1) % m])).sum::<f64>().abs() / 2.0;
+                    let per = (0..m).map(|i| l[i].dist(l[(i + 1) % m])).sum::<f64>();
+                    (a, per)
+                })
+                .collect();
+            let big = areas.iter().map(|a| a.0).fold(0.0, f64::max);
+            let total: f64 = areas.iter().map(|a| a.0).sum::<f64>();
+            Some((big - (total - big), areas.iter().map(|a| a.1).sum()))
+        }
         Shape::Polyline { pts, closed: true } if pts.len() >= 3 => {
             let n = pts.len();
             let a: f64 = (0..n).map(|i| pts[i].cross(pts[(i + 1) % n])).sum::<f64>() / 2.0;

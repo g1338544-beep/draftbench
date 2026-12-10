@@ -1,0 +1,760 @@
+//! Simulation of a CAM program on the 2D page: the program's own G-code read back as moves in
+//! time (so what is shown is what the machine is sent), the stock cut by the tool as it goes (a
+//! height map seen from above for a mill, laser or plasma; the bar's radius along its length for
+//! a lathe), and warnings for a cut into the part or a rapid move into material.
+//!
+//! Page coordinates throughout: a mill's X, Y, Z; a lathe's Z along the page's X and its radius
+//! (half the program's X) along the page's Y.
+
+use solidcraft_geom::Vec2;
+
+use crate::cam_tools::{CamMachine, CamTool, ToolType};
+
+/// What kind of machine reads the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimKind {
+    Mill,
+    /// Laser or plasma: it cuts only with the beam on.
+    Beam,
+    Lathe,
+}
+
+/// One straight move of the program.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seg {
+    pub a: [f64; 3],
+    pub b: [f64; 3],
+    pub rapid: bool,
+    /// The program line (from 0) the move belongs to.
+    pub line: usize,
+    pub tool: u32,
+    pub rpm: f64,
+    /// mm/min
+    pub feed: f64,
+    /// When it starts and ends (minutes from the program's start).
+    pub t0: f64,
+    pub t1: f64,
+}
+
+/// A program read back as moves.
+#[derive(Clone, Debug, Default)]
+pub struct Sim {
+    pub segs: Vec<Seg>,
+    pub lines: Vec<String>,
+    pub minutes: f64,
+    /// Lines the reader did not understand (number, text).
+    pub unread: Vec<(usize, String)>,
+}
+
+/// Most moves read from one program.
+const MAX_SEGS: usize = 400_000;
+
+/// The words of a line: letter and number, comments left out.
+fn words(line: &str) -> Vec<(char, f64)> {
+    let mut out = Vec::new();
+    let mut depth = 0;
+    let mut clean = String::new();
+    for c in line.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = (depth - 1).max(0),
+            _ if depth == 0 => clean.push(c),
+            _ => {}
+        }
+    }
+    let cs: Vec<char> = clean.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i].to_ascii_uppercase();
+        if c.is_ascii_alphabetic() {
+            let mut j = i + 1;
+            while j < cs.len() && (cs[j].is_ascii_digit() || cs[j] == '.' || cs[j] == '-' || cs[j] == '+') {
+                j += 1;
+            }
+            let s: String = cs[i + 1..j].iter().collect();
+            if let Ok(v) = s.parse::<f64>() {
+                out.push((c, v));
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn get(w: &[(char, f64)], k: char) -> Option<f64> {
+    w.iter().find(|(c, _)| *c == k).map(|(_, v)| *v)
+}
+
+fn has_g(w: &[(char, f64)], g: f64) -> bool {
+    w.iter().any(|(c, v)| *c == 'G' && (v - g).abs() < 1e-9)
+}
+
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt()
+}
+
+/// Builds the moves, timing each by its feed (a rapid by the machine's rapid rate).
+struct Builder<'a> {
+    sim: Sim,
+    machine: &'a CamMachine,
+    pos: [f64; 3],
+    tool: u32,
+    rpm: f64,
+    t: f64,
+}
+
+impl Builder<'_> {
+    fn go(&mut self, to: [f64; 3], rapid: bool, feed: f64, line: usize) {
+        if self.sim.segs.len() >= MAX_SEGS || !to.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let len = dist(self.pos, to);
+        if len < 1e-9 {
+            return;
+        }
+        let f = if rapid { self.machine.rapid.max(1.0) } else { feed.clamp(1.0, self.machine.max_feed.max(1.0)) };
+        let t1 = self.t + len / f;
+        self.sim.segs.push(Seg { a: self.pos, b: to, rapid, line, tool: self.tool, rpm: self.rpm, feed: f, t0: self.t, t1 });
+        self.t = t1;
+        self.pos = to;
+    }
+
+    fn wait(&mut self, minutes: f64) {
+        self.t += minutes.max(0.0);
+    }
+
+    /// An arc in the page's XY plane from the position to `to` round `c`, as short moves.
+    fn arc(&mut self, to: [f64; 3], c: Vec2, cw: bool, feed: f64, line: usize) {
+        let a = Vec2::new(self.pos[0], self.pos[1]);
+        let b = Vec2::new(to[0], to[1]);
+        let r = c.dist(a);
+        let (t0, t1) = ((a - c).angle(), (b - c).angle());
+        let tau = std::f64::consts::TAU;
+        let mut sweep = if cw { (t0 - t1).rem_euclid(tau) } else { (t1 - t0).rem_euclid(tau) };
+        if sweep < 1e-9 {
+            sweep = tau;
+        }
+        let n = ((sweep * r / 0.5).ceil() as usize).clamp(4, 720);
+        let z0 = self.pos[2];
+        for k in 1..=n {
+            let f = k as f64 / n as f64;
+            let ang = if cw { t0 - sweep * f } else { t0 + sweep * f };
+            let p = c + Vec2::from_angle(ang) * r;
+            let q = if k == n { to } else { [p.x, p.y, z0 + (to[2] - z0) * f] };
+            self.go(q, false, feed, line);
+        }
+    }
+}
+
+/// The centre of an arc from `a` to `b` of radius `r` (the short way), clockwise or not.
+fn arc_centre(a: Vec2, b: Vec2, r: f64, cw: bool) -> Option<Vec2> {
+    let m = a.lerp(b, 0.5);
+    let half = a.dist(b) / 2.0;
+    if half < 1e-12 || r.abs() < half - 1e-6 {
+        return None;
+    }
+    let h = (r * r - half * half).max(0.0).sqrt();
+    let n = (b - a).normalized()?.perp();
+    // Clockwise the short way: the centre is on the right of a → b.
+    let c = if cw == (r > 0.0) { m - n * h } else { m + n * h };
+    Some(c)
+}
+
+/// Reads a program the 2D page made (Fanuc style) back as moves.
+pub fn read(code: &str, kind: SimKind, machine: &CamMachine) -> Sim {
+    let lines: Vec<String> = code.lines().take(200_000).map(str::to_string).collect();
+    let parsed: Vec<Vec<(char, f64)>> = lines.iter().map(|l| words(l)).collect();
+    let home_z = 50.0;
+    let mut b = Builder { sim: Sim { lines: lines.clone(), ..Sim::default() }, machine, pos: [0.0, 0.0, home_z], tool: 0, rpm: 0.0, t: 0.0 };
+    match kind {
+        SimKind::Lathe => read_lathe(&mut b, &parsed),
+        _ => read_mill(&mut b, &parsed, kind == SimKind::Beam),
+    }
+    b.sim.minutes = b.t;
+    b.sim
+}
+
+fn read_mill(b: &mut Builder, parsed: &[Vec<(char, f64)>], beam_machine: bool) {
+    let mut motion = 0;
+    let mut feed = 100.0;
+    let mut cycle: Option<(f64, f64, f64, f64, bool)> = None; // z, r, q, f, tapping
+    let mut beam = false;
+    let mut incremental = false;
+    for (n, w) in parsed.iter().enumerate() {
+        if w.is_empty() {
+            continue;
+        }
+        if has_g(w, 90.0) {
+            incremental = false;
+        }
+        if has_g(w, 91.0) {
+            incremental = true;
+        }
+        if let Some(t) = get(w, 'T') {
+            b.tool = t as u32;
+        }
+        if let Some(s) = get(w, 'S') {
+            b.rpm = s;
+        }
+        if let Some(f) = get(w, 'F') {
+            feed = f;
+        }
+        for (c, v) in w {
+            if *c == 'M' {
+                match *v as i64 {
+                    3 if beam_machine => beam = true,
+                    5 if beam_machine => beam = false,
+                    _ => {}
+                }
+            }
+        }
+        if has_g(w, 4.0) {
+            b.wait(get(w, 'P').unwrap_or(0.0) / 1000.0 / 60.0);
+            continue;
+        }
+        if has_g(w, 28.0) {
+            // Home: Z up first, then X and Y when they are named.
+            let mut to = b.pos;
+            if get(w, 'Z').is_some() {
+                to[2] = 50.0;
+            }
+            b.go(to, true, feed, n);
+            if get(w, 'X').is_some() || get(w, 'Y').is_some() {
+                b.go([0.0, 0.0, b.pos[2]], true, feed, n);
+            }
+            continue;
+        }
+        if has_g(w, 80.0) {
+            cycle = None;
+        }
+        let tapping = has_g(w, 84.0);
+        if has_g(w, 81.0) || has_g(w, 83.0) || tapping {
+            let z = get(w, 'Z').unwrap_or(b.pos[2]);
+            let r = get(w, 'R').unwrap_or(2.0);
+            cycle = Some((z, r, get(w, 'Q').unwrap_or(0.0), feed, tapping));
+        }
+        for g in [0.0, 1.0, 2.0, 3.0] {
+            if has_g(w, g) {
+                motion = g as i32;
+                cycle = if g <= 1.0 && !has_g(w, 81.0) && !has_g(w, 83.0) && !tapping { None } else { cycle };
+            }
+        }
+        let (x, y, z) = (get(w, 'X'), get(w, 'Y'), get(w, 'Z'));
+        if x.is_none() && y.is_none() && z.is_none() {
+            continue;
+        }
+        if incremental {
+            continue; // only the G91 G28 lines use it here
+        }
+        if let Some((cz, r, q, f, tap)) = cycle
+            && (x.is_some() || y.is_some())
+        {
+            // A drilling cycle at this X, Y: to it, down to R, cut to Z (in pecks), back up.
+            let start_z = b.pos[2];
+            let to = [x.unwrap_or(b.pos[0]), y.unwrap_or(b.pos[1]), start_z];
+            b.go(to, true, f, n);
+            b.go([to[0], to[1], r], true, f, n);
+            if q > 0.0 && !tap {
+                let mut depth = r;
+                while depth > cz + 1e-9 {
+                    let next = (depth - q).max(cz);
+                    b.go([to[0], to[1], next], false, f, n);
+                    b.go([to[0], to[1], r], true, f, n);
+                    depth = next;
+                    if depth > cz + 1e-9 {
+                        b.go([to[0], to[1], depth + 0.5], true, f, n);
+                    }
+                }
+            } else {
+                b.go([to[0], to[1], cz], false, f, n);
+                // A tap comes back out at its feed.
+                b.go([to[0], to[1], r], !tap, f, n);
+            }
+            b.go([to[0], to[1], start_z], true, f, n);
+            continue;
+        }
+        let to = [x.unwrap_or(b.pos[0]), y.unwrap_or(b.pos[1]), z.unwrap_or(b.pos[2])];
+        let cutting = !beam_machine || beam;
+        match motion {
+            0 => b.go(to, true, feed, n),
+            1 => b.go(to, !cutting, feed, n),
+            2 | 3 => {
+                let (ci, cj) = (get(w, 'I'), get(w, 'J'));
+                let c = if ci.is_some() || cj.is_some() {
+                    Some(Vec2::new(b.pos[0] + ci.unwrap_or(0.0), b.pos[1] + cj.unwrap_or(0.0)))
+                } else {
+                    get(w, 'R').and_then(|r| arc_centre(Vec2::new(b.pos[0], b.pos[1]), Vec2::new(to[0], to[1]), r, motion == 2))
+                };
+                match c {
+                    Some(c) if cutting => b.arc(to, c, motion == 2, feed, n),
+                    // An arc with the beam off is drawn as a move only.
+                    Some(_) => b.go(to, true, feed, n),
+                    None => {
+                        b.sim.unread.push((n, b.sim.lines.get(n).cloned().unwrap_or_default()));
+                        b.go(to, false, feed, n);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A lathe point (the program's X is a diameter) on the page.
+fn lp(x: f64, z: f64) -> [f64; 3] {
+    [z, x / 2.0, 0.0]
+}
+
+fn read_lathe(b: &mut Builder, parsed: &[Vec<(char, f64)>]) {
+    // Block numbers to lines, for G71 and G70.
+    let label = |n: f64| parsed.iter().position(|w| get(w, 'N').is_some_and(|v| (v - n).abs() < 1e-9));
+    let mut motion = 0;
+    let mut feed_rev = 0.2;
+    let mut vc = 0.0;
+    let mut limit = b.machine.max_rpm;
+    let mut depth = 1.5;
+    let mut retract = 0.5;
+    // The program's X and Z.
+    let (mut x, mut z) = (200.0, 50.0);
+    b.pos = lp(x, z);
+    let mut skip_to: Option<usize> = None;
+    let mut n = 0;
+    while let Some(w) = parsed.get(n) {
+        if let Some(stop) = skip_to {
+            if n <= stop {
+                n += 1;
+                continue;
+            }
+            skip_to = None;
+        }
+        if let Some(t) = get(w, 'T') {
+            b.tool = (t as u32) / 100;
+        }
+        if has_g(w, 50.0) {
+            limit = get(w, 'S').unwrap_or(limit);
+        } else if has_g(w, 96.0) {
+            vc = get(w, 'S').unwrap_or(vc);
+        }
+        if let Some(f) = get(w, 'F') {
+            feed_rev = f;
+        }
+        // Feed a minute at this diameter: the surface speed's rpm, held under the limit.
+        let per_min = |x: f64, f: f64| {
+            let rpm = if vc > 0.0 { (vc * 1000.0 / (std::f64::consts::PI * x.abs().max(1.0))).min(limit.max(1.0)) } else { limit };
+            (f * rpm).max(1.0)
+        };
+        if has_g(w, 28.0) {
+            x = 250.0;
+            z = 80.0;
+            b.go(lp(x, z), true, 1.0, n);
+            n += 1;
+            continue;
+        }
+        if has_g(w, 71.0) {
+            if get(w, 'P').is_none() {
+                depth = get(w, 'U').unwrap_or(depth).max(0.05);
+                retract = get(w, 'R').unwrap_or(retract);
+            } else {
+                // Roughing: passes a depth apart from where the tool stands down to the profile
+                // (with its allowance), each from the start Z to where the profile is met.
+                let (p, q) = (get(w, 'P').unwrap_or(0.0), get(w, 'Q').unwrap_or(0.0));
+                let (Some(pi), Some(qi)) = (label(p), label(q)) else {
+                    b.sim.unread.push((n, b.sim.lines.get(n).cloned().unwrap_or_default()));
+                    n += 1;
+                    continue;
+                };
+                let (ux, wz) = (get(w, 'U').unwrap_or(0.0), get(w, 'W').unwrap_or(0.0));
+                let prof = profile(parsed, pi, qi, x, z);
+                let (x0, z0) = (x, z);
+                let pts: Vec<(f64, f64)> = prof.iter().map(|(px, pz)| (px + ux, pz + wz)).collect();
+                let min_x = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let mut level = x0 - 2.0 * depth;
+                let mut count = 0;
+                while level > min_x + 1e-6 && count < 500 {
+                    // Where the profile (allowance on) reaches this diameter.
+                    let stop = pts.windows(2).find_map(|s| {
+                        let ((xa, za), (xb, zb)) = (s[0], s[1]);
+                        ((xa - level) * (xb - level) <= 0.0 && (xa - xb).abs() > 1e-12).then(|| za + (zb - za) * (level - xa) / (xb - xa))
+                    });
+                    let end_z = stop.unwrap_or_else(|| pts.last().map_or(z0, |p| p.1));
+                    b.go(lp(level, z0), false, per_min(level, feed_rev), n);
+                    b.go(lp(level, end_z), false, per_min(level, feed_rev), n);
+                    b.go(lp(level + 2.0 * retract, end_z + retract), true, 1.0, n);
+                    b.go(lp(level + 2.0 * retract, z0), true, 1.0, n);
+                    level -= 2.0 * depth;
+                    count += 1;
+                }
+                b.go(lp(x0, z0), true, 1.0, n);
+                x = x0;
+                z = z0;
+                skip_to = Some(qi);
+            }
+            n += 1;
+            continue;
+        }
+        if has_g(w, 70.0) {
+            let (p, q) = (get(w, 'P').unwrap_or(0.0), get(w, 'Q').unwrap_or(0.0));
+            if let (Some(pi), Some(qi)) = (label(p), label(q)) {
+                let (x0, z0) = (x, z);
+                let mut fr = feed_rev;
+                let mut m = 0;
+                for (k, wl) in parsed.iter().enumerate().take(qi + 1).skip(pi) {
+                    if let Some(f) = get(wl, 'F') {
+                        fr = f;
+                    }
+                    for g in [0.0, 1.0, 2.0, 3.0] {
+                        if has_g(wl, g) {
+                            m = g as i32;
+                        }
+                    }
+                    let (nx, nz) = (get(wl, 'X').unwrap_or(x), get(wl, 'Z').unwrap_or(z));
+                    if (nx - x).abs() < 1e-12 && (nz - z).abs() < 1e-12 {
+                        continue;
+                    }
+                    b.rpm = if vc > 0.0 { (vc * 1000.0 / (std::f64::consts::PI * nx.abs().max(1.0))).min(limit).round() } else { limit };
+                    lathe_move(b, m, wl, (x, z), (nx, nz), per_min(nx, fr), k);
+                    x = nx;
+                    z = nz;
+                }
+                b.go(lp(x0.max(x), z), true, 1.0, n);
+                b.go(lp(x0.max(x), z0), true, 1.0, n);
+                x = x0.max(x);
+                z = z0;
+            }
+            n += 1;
+            continue;
+        }
+        for g in [0.0, 1.0, 2.0, 3.0] {
+            if has_g(w, g) {
+                motion = g as i32;
+            }
+        }
+        let (nx, nz) = (get(w, 'X').unwrap_or(x), get(w, 'Z').unwrap_or(z));
+        if (get(w, 'X').is_some() || get(w, 'Z').is_some()) && !has_g(w, 50.0) && !has_g(w, 96.0) {
+            b.rpm = if vc > 0.0 { (vc * 1000.0 / (std::f64::consts::PI * nx.abs().max(1.0))).min(limit).round() } else { limit };
+            lathe_move(b, motion, w, (x, z), (nx, nz), per_min(nx, feed_rev), n);
+            x = nx;
+            z = nz;
+        }
+        n += 1;
+    }
+}
+
+/// The profile blocks from line `pi` to `qi` as (X, Z) points, from the point (x, z).
+fn profile(parsed: &[Vec<(char, f64)>], pi: usize, qi: usize, x: f64, z: f64) -> Vec<(f64, f64)> {
+    let (mut x, mut z) = (x, z);
+    let mut pts = Vec::new();
+    for w in parsed.iter().take(qi + 1).skip(pi) {
+        x = get(w, 'X').unwrap_or(x);
+        z = get(w, 'Z').unwrap_or(z);
+        pts.push((x, z));
+    }
+    pts
+}
+
+/// One lathe move: G00, G01, or an arc G02/G03 with R (in the page's view, X up, Z right).
+fn lathe_move(b: &mut Builder, motion: i32, w: &[(char, f64)], from: (f64, f64), to: (f64, f64), feed: f64, line: usize) {
+    let target = lp(to.0, to.1);
+    match motion {
+        0 => b.go(target, true, feed, line),
+        2 | 3 => {
+            let (a, e) = (Vec2::new(from.1, from.0 / 2.0), Vec2::new(to.1, to.0 / 2.0));
+            match get(w, 'R').and_then(|r| arc_centre(a, e, r, motion == 2)) {
+                Some(c) => b.arc(target, c, motion == 2, feed, line),
+                None => b.go(target, false, feed, line),
+            }
+        }
+        _ => b.go(target, false, feed, line),
+    }
+}
+
+impl Sim {
+    /// The tool's place at time `t` (minutes) and the move it is on.
+    pub fn at(&self, t: f64) -> Option<([f64; 3], usize)> {
+        if self.segs.is_empty() {
+            return None;
+        }
+        let i = self.segs.partition_point(|s| s.t1 < t).min(self.segs.len() - 1);
+        let s = self.segs.get(i)?;
+        let span = (s.t1 - s.t0).max(1e-12);
+        let f = ((t - s.t0) / span).clamp(0.0, 1.0);
+        Some(([s.a[0] + (s.b[0] - s.a[0]) * f, s.a[1] + (s.b[1] - s.a[1]) * f, s.a[2] + (s.b[2] - s.a[2]) * f], i))
+    }
+}
+
+/// The cutting shape of a tool: its radius, the radius of its corner (a ball's is its radius) and
+/// the half angle of a pointed one (drills), seen from the side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cutter {
+    pub r: f64,
+    pub corner: f64,
+    pub half_angle: f64,
+}
+
+impl Cutter {
+    pub fn of(tool: Option<&CamTool>, diameter: f64) -> Cutter {
+        let r = tool.map_or(diameter, |t| t.diameter).max(0.01) / 2.0;
+        match tool.map(|t| t.kind) {
+            Some(ToolType::BallMill) => Cutter { r, corner: r, half_angle: 0.0 },
+            Some(ToolType::BullMill) => Cutter { r, corner: tool.map_or(0.0, |t| t.corner_radius).min(r), half_angle: 0.0 },
+            Some(ToolType::Drill | ToolType::SpotDrill | ToolType::ChamferMill) => {
+                Cutter { r, corner: 0.0, half_angle: (tool.map_or(118.0, |t| t.tip_angle) / 2.0).to_radians() }
+            }
+            _ => Cutter { r, corner: 0.0, half_angle: 0.0 },
+        }
+    }
+
+    /// How far above its tip the cutter's bottom is at `d` from its axis (None: outside it).
+    fn lift(&self, d: f64) -> Option<f64> {
+        if d > self.r {
+            return None;
+        }
+        if self.half_angle > 1e-6 {
+            return Some(d / self.half_angle.tan());
+        }
+        let flat = self.r - self.corner;
+        if d <= flat || self.corner <= 1e-9 {
+            return Some(0.0);
+        }
+        let e = d - flat;
+        Some(self.corner - (self.corner * self.corner - e * e).max(0.0).sqrt())
+    }
+}
+
+/// The stock seen from above: the height of its top in each cell (0 the top, `bottom` the
+/// underside; at or below it the cell is cut through).
+#[derive(Clone, Debug)]
+pub struct Stock {
+    pub lo: Vec2,
+    pub cell: f64,
+    pub nx: usize,
+    pub ny: usize,
+    pub bottom: f64,
+    pub h: Vec<f32>,
+    /// Cells the tool may not go below the top in (the part), else empty.
+    pub keep: Vec<bool>,
+    /// Problems found: (program line, what, where).
+    pub alarms: Vec<(usize, String, Vec2)>,
+}
+
+/// Most cells of a stock.
+const MAX_CELLS: usize = 360_000;
+
+impl Stock {
+    /// A block from `lo` to `hi`, `thickness` deep, in square cells (as fine as the size allows).
+    pub fn new(lo: Vec2, hi: Vec2, thickness: f64) -> Stock {
+        let (w, h) = ((hi.x - lo.x).max(1.0), (hi.y - lo.y).max(1.0));
+        let cell = ((w * h / MAX_CELLS as f64).sqrt()).max(0.05);
+        let nx = ((w / cell).ceil() as usize).max(1);
+        let ny = ((h / cell).ceil() as usize).max(1);
+        Stock { lo, cell, nx, ny, bottom: -thickness.abs().max(0.1), h: vec![0.0; nx * ny], keep: Vec::new(), alarms: Vec::new() }
+    }
+
+    pub fn centre(&self, i: usize, j: usize) -> Vec2 {
+        Vec2::new(self.lo.x + (i as f64 + 0.5) * self.cell, self.lo.y + (j as f64 + 0.5) * self.cell)
+    }
+
+    /// Marks the part: `inside(p)` is true where the tool may not cut into the top.
+    pub fn set_keep(&mut self, inside: &dyn Fn(Vec2) -> bool) {
+        self.keep = (0..self.ny).flat_map(|j| (0..self.nx).map(move |i| (i, j))).map(|(i, j)| inside(self.centre(i, j))).collect();
+    }
+
+    /// The tool along a move: a cut lowers the cells under it; a rapid that would cut raises an alarm.
+    pub fn apply(&mut self, s: &Seg, c: &Cutter) {
+        // Long moves in pieces, so each looks only at the cells near it.
+        let len = ((s.b[0] - s.a[0]).powi(2) + (s.b[1] - s.a[1]).powi(2)).sqrt();
+        let pieces = ((len / (4.0 * c.r).max(2.0)).ceil() as usize).clamp(1, 100_000);
+        for k in 0..pieces {
+            let f0 = k as f64 / pieces as f64;
+            let f1 = (k + 1) as f64 / pieces as f64;
+            let at = |f: f64| [s.a[0] + (s.b[0] - s.a[0]) * f, s.a[1] + (s.b[1] - s.a[1]) * f, s.a[2] + (s.b[2] - s.a[2]) * f];
+            self.sweep(at(f0), at(f1), s, c);
+        }
+    }
+
+    fn sweep(&mut self, a: [f64; 3], b: [f64; 3], s: &Seg, c: &Cutter) {
+        if a[2].min(b[2]) > 0.0 {
+            return;
+        }
+        let (pa, pb) = (Vec2::new(a[0], a[1]), Vec2::new(b[0], b[1]));
+        let r = c.r;
+        let i0 = (((pa.x.min(pb.x) - r - self.lo.x) / self.cell).floor().max(0.0)) as usize;
+        let i1 = ((((pa.x.max(pb.x) + r - self.lo.x) / self.cell).ceil()).max(0.0) as usize).min(self.nx);
+        let j0 = (((pa.y.min(pb.y) - r - self.lo.y) / self.cell).floor().max(0.0)) as usize;
+        let j1 = ((((pa.y.max(pb.y) + r - self.lo.y) / self.cell).ceil()).max(0.0) as usize).min(self.ny);
+        let ab = pb - pa;
+        let l2 = ab.dot(ab);
+        let mut alarm: Option<(String, Vec2)> = None;
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let p = self.centre(i, j);
+                let t = if l2 > 1e-18 { ((p - pa).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let q = pa + ab * t;
+                let Some(lift) = c.lift(p.dist(q)) else { continue };
+                // The lowest the tip gets while this cell is under the cutter (a plunge goes
+                // all the way down where it is).
+                let dt = if l2 > 1e-18 { r / l2.sqrt() } else { 1.0 };
+                let (ta, tb) = ((t - dt).max(0.0), (t + dt).min(1.0));
+                let zmin = (a[2] + (b[2] - a[2]) * ta).min(a[2] + (b[2] - a[2]) * tb);
+                let z = (zmin + lift) as f32;
+                let k = j * self.nx + i;
+                let Some(cur) = self.h.get(k).copied() else { continue };
+                if z < cur - 0.01 {
+                    if s.rapid {
+                        alarm.get_or_insert_with(|| ("rapid move into the material".into(), p));
+                        continue;
+                    }
+                    if self.keep.get(k).copied().unwrap_or(false) && z < -0.02 {
+                        alarm.get_or_insert_with(|| ("cut into the part".into(), p));
+                    }
+                    if let Some(h) = self.h.get_mut(k) {
+                        *h = z.max(self.bottom as f32 - 0.001);
+                    }
+                }
+            }
+        }
+        if let Some((what, at)) = alarm
+            && self.alarms.len() < 200
+            && !self.alarms.iter().any(|x| x.0 == s.line && x.1 == what)
+        {
+            self.alarms.push((s.line, what, at));
+        }
+    }
+}
+
+/// A lathe bar: its radius at each step along its length (page X).
+#[derive(Clone, Debug)]
+pub struct Bar {
+    pub x0: f64,
+    pub cell: f64,
+    pub r: Vec<f64>,
+    pub alarms: Vec<(usize, String, Vec2)>,
+    /// The finished radius the part must keep, at each step (None: no part there).
+    pub keep: Vec<Option<f64>>,
+}
+
+impl Bar {
+    pub fn new(x0: f64, x1: f64, radius: f64) -> Bar {
+        let n = 2000usize;
+        let cell = ((x1 - x0).max(1.0)) / n as f64;
+        Bar { x0, cell, r: vec![radius; n], alarms: Vec::new(), keep: vec![None; n] }
+    }
+
+    /// The tool's nose along a move: the bar is turned down to it.
+    pub fn apply(&mut self, s: &Seg) {
+        let steps = ((((s.b[0] - s.a[0]).abs()) / self.cell * 2.0).ceil() as usize).clamp(1, 100_000);
+        for k in 0..=steps {
+            let f = k as f64 / steps as f64;
+            let x = s.a[0] + (s.b[0] - s.a[0]) * f;
+            let y = (s.a[1] + (s.b[1] - s.a[1]) * f).max(0.0);
+            let i = ((x - self.x0) / self.cell).floor();
+            if i < 0.0 || i as usize >= self.r.len() {
+                continue;
+            }
+            let i = i as usize;
+            let Some(cur) = self.r.get(i).copied() else { continue };
+            if y < cur - 1e-6 {
+                if s.rapid {
+                    if self.alarms.len() < 200 && !self.alarms.iter().any(|a| a.0 == s.line) {
+                        self.alarms.push((s.line, "rapid move into the material".into(), Vec2::new(x, y)));
+                    }
+                    continue;
+                }
+                if let Some(Some(min)) = self.keep.get(i)
+                    && y < min - 0.02
+                    && self.alarms.len() < 200
+                    && !self.alarms.iter().any(|a| a.0 == s.line)
+                {
+                    self.alarms.push((s.line, "cut into the part".into(), Vec2::new(x, y)));
+                }
+                if let Some(r) = self.r.get_mut(i) {
+                    *r = y;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine() -> CamMachine {
+        CamMachine::default()
+    }
+
+    #[test]
+    fn a_mill_program_reads_back_as_timed_moves() {
+        let code = "%\nO1000\nG21 G17 G40 G49 G80 G90\nG91 G28 Z0.\nG90\nT01 M06\nG54\nS3000 M03\nG43 H01 Z10.\nG00 X0. Y-5.\nG00 Z2.\nG01 Z-2. F200\nG01 X100. F600\nG03 X105. Y0. I0. J5.\nG00 Z10.\nG98 G81 X20. Y20. Z-10. R2. F100\nX40. Y20.\nG80\nM30\n%\n";
+        let sim = read(code, SimKind::Mill, &machine());
+        assert!(sim.unread.is_empty(), "{:?}", sim.unread);
+        // The arc ends where it should, the drilling goes down to Z-10 at both holes.
+        assert!(sim.segs.iter().any(|s| (s.b[0] - 105.0).abs() < 1e-9 && s.b[1].abs() < 1e-9));
+        let bottoms = sim.segs.iter().filter(|s| !s.rapid && (s.b[2] + 10.0).abs() < 1e-9).count();
+        assert_eq!(bottoms, 2);
+        // 100 mm at 600 mm/min is 10 s of the time.
+        assert!(sim.minutes > 100.0 / 600.0);
+        let (p, i) = sim.at(sim.minutes / 2.0).unwrap();
+        assert!(p.iter().all(|v| v.is_finite()) && i < sim.segs.len());
+        // The stock is cut where the tool went, not elsewhere.
+        let mut st = Stock::new(Vec2::new(-10.0, -20.0), Vec2::new(120.0, 30.0), 10.0);
+        let c = Cutter { r: 5.0, corner: 0.0, half_angle: 0.0 };
+        for s in &sim.segs {
+            st.apply(s, &c);
+        }
+        let h = |x: f64, y: f64| st.h[((y - st.lo.y) / st.cell) as usize * st.nx + ((x - st.lo.x) / st.cell) as usize];
+        assert!((h(50.0, -5.0) + 2.0).abs() < 0.05);
+        assert_eq!(h(50.0, 15.0), 0.0);
+        assert!(h(20.0, 20.0) <= -9.9);
+        assert!(st.alarms.is_empty(), "{:?}", st.alarms);
+        // Marking the part makes the profile's cut (at Y-5, radius 5) touch it: no alarm there,
+        // but a part over the drilled hole is cut into.
+        let mut st2 = Stock::new(Vec2::new(-10.0, -20.0), Vec2::new(120.0, 30.0), 10.0);
+        st2.set_keep(&|p| p.dist(Vec2::new(20.0, 20.0)) < 10.0);
+        for s in &sim.segs {
+            st2.apply(s, &c);
+        }
+        assert!(st2.alarms.iter().any(|a| a.1 == "cut into the part"), "{:?}", st2.alarms);
+    }
+
+    #[test]
+    fn a_rapid_through_material_is_an_alarm() {
+        let code = "T01 M06\nS1000 M03\nG00 X0. Y0. Z5.\nG01 Z-3. F100\nG00 X50.\n";
+        let sim = read(code, SimKind::Mill, &machine());
+        let mut st = Stock::new(Vec2::new(-10.0, -10.0), Vec2::new(60.0, 10.0), 5.0);
+        let c = Cutter { r: 3.0, corner: 0.0, half_angle: 0.0 };
+        for s in &sim.segs {
+            st.apply(s, &c);
+        }
+        assert_eq!(st.alarms.first().map(|a| (a.0, a.1.as_str())), Some((4, "rapid move into the material")));
+    }
+
+    #[test]
+    fn a_lathe_program_turns_the_bar_to_its_profile() {
+        let code = "G21 G18 G40 G99\nG28 U0. W0.\nT0101\nG50 S2500\nG96 S180 M03\nG00 X34. Z2.\nG71 U1.5 R0.5\nG71 P100 Q200 U0.4 W0.1 F0.25\nN100 G00 X16.\nG01 Z0. F0.1\nG01 X20. Z-2.\nG01 Z-30.\nG01 X30.\nG01 Z-60.\nN200 G01 X34.\nG70 P100 Q200\nG00 X60. Z2.\nM30\n";
+        let sim = read(code, SimKind::Lathe, &machine());
+        assert!(sim.unread.is_empty(), "{:?}", sim.unread);
+        let mut bar = Bar::new(-70.0, 0.0, 16.0);
+        for s in &sim.segs {
+            bar.apply(s);
+        }
+        let r = |x: f64| bar.r[((x - bar.x0) / bar.cell) as usize];
+        assert!((r(-15.0) - 10.0).abs() < 0.05, "{}", r(-15.0));
+        assert!((r(-45.0) - 15.0).abs() < 0.05, "{}", r(-45.0));
+        // Roughing passes are there: several cuts at Z0 going down.
+        assert!(sim.segs.iter().filter(|s| !s.rapid && (s.a[0] - 2.0).abs() < 1e-9).count() >= 3);
+        assert!(bar.alarms.is_empty(), "{:?}", bar.alarms);
+    }
+
+    #[test]
+    fn cutters_lift_as_their_shape() {
+        let ball = Cutter { r: 5.0, corner: 5.0, half_angle: 0.0 };
+        assert_eq!(ball.lift(0.0), Some(0.0));
+        assert!((ball.lift(5.0).unwrap() - 5.0).abs() < 1e-9);
+        let drill = Cutter { r: 4.0, corner: 0.0, half_angle: 59f64.to_radians() };
+        assert!((drill.lift(4.0).unwrap() - 4.0 / 59f64.to_radians().tan()).abs() < 1e-9);
+        assert_eq!(drill.lift(4.1), None);
+    }
+}
