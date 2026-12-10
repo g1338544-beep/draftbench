@@ -689,9 +689,26 @@ pub struct Fixture {
     pub parallels: Vec<f64>,
     pub x0: f64,
     pub x1: f64,
-    /// The stock's underside; the table is a parallel's height below it.
+    /// The stock's underside; the table is a parallel's height below it (and a vise's base).
     pub bottom: f64,
+    /// Held in a vise instead of by clamps.
+    pub vise: Option<Vise>,
 }
+
+/// A machine vise across the stock: its jaws on the two long sides (at `y0` and `y1`), `width`
+/// along X round `xc`, their tops at `jaw_top`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vise {
+    pub xc: f64,
+    pub width: f64,
+    pub y0: f64,
+    pub y1: f64,
+    pub jaw_top: f64,
+}
+
+/// A vise's jaw thickness and the height of its base under the parallels.
+pub const JAW_T: f64 = 25.0;
+pub const VISE_BASE: f64 = 70.0;
 
 /// A parallel's height and half width.
 pub const PARALLEL_H: f64 = 25.0;
@@ -728,7 +745,7 @@ fn seg_rect(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> f64 {
 impl Fixture {
     /// The table's top.
     pub fn table_top(&self) -> f64 {
-        self.bottom - PARALLEL_H
+        self.bottom - PARALLEL_H - if self.vise.is_some() { VISE_BASE } else { 0.0 }
     }
 
     /// The parts of the setup as boxes (low and high corners) with what they are.
@@ -743,8 +760,59 @@ impl Fixture {
             let by = edge + dir * 48.0;
             out.push(([x - 12.0, by - 8.0, tt], [x + 12.0, by + 8.0, 0.5], "clamp block"));
         }
+        let pb = self.bottom - PARALLEL_H;
         for y in &self.parallels {
-            out.push(([self.x0, y - PARALLEL_W, tt], [self.x1, y + PARALLEL_W, self.bottom], "parallel"));
+            out.push(([self.x0, y - PARALLEL_W, pb], [self.x1, y + PARALLEL_W, self.bottom], "parallel"));
+        }
+        if let Some(v) = &self.vise {
+            let (xa, xb) = (v.xc - v.width / 2.0, v.xc + v.width / 2.0);
+            out.push(([xa, v.y0 - JAW_T, pb], [xb, v.y0, v.jaw_top], "vise jaw"));
+            out.push(([xa, v.y1, pb], [xb, v.y1 + JAW_T, v.jaw_top], "vise jaw"));
+            out.push(([xa - 10.0, v.y0 - JAW_T - 20.0, tt], [xb + 10.0, v.y1 + JAW_T + 120.0, pb], "vise body"));
+        }
+        out
+    }
+
+    /// The stock held in a vise: the jaws on its long sides, low enough that the deepest cut
+    /// near them clears them by 3 mm (holding at least 6 mm of the stock), on parallels clear
+    /// of what is cut through.
+    pub fn in_vise(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64) -> Fixture {
+        let mut f = Fixture { clamps: Vec::new(), parallels: Vec::new(), x0: lo.x, x1: hi.x, bottom, vise: None };
+        f.parallels = Fixture::parallels_for(segs, radius, lo, hi, bottom);
+        let near = |s: &&Seg| {
+            let r = radius(s.tool) + 15.0;
+            [s.a[1], s.b[1]].iter().any(|y| *y < lo.y + r || *y > hi.y - r)
+        };
+        let deepest = segs.iter().filter(|s| !s.rapid).filter(near).map(|s| s.a[2].min(s.b[2])).fold(0.0, f64::min);
+        let jaw_top = (deepest - 3.0).max(bottom + 6.0).min(-1.0);
+        let width = (hi.x - lo.x).min(200.0);
+        f.vise = Some(Vise { xc: (lo.x + hi.x) / 2.0, width, y0: lo.y, y1: hi.y, jaw_top });
+        f
+    }
+
+    /// Parallels under the stock, clear of what is cut through it.
+    fn parallels_for(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        let through: Vec<&Seg> = segs.iter().filter(|s| !s.rapid && s.a[2].min(s.b[2]) < bottom + 1e-6).take(200_000).collect();
+        let h = hi.y - lo.y;
+        for (from, to) in [(lo.y + 10.0, lo.y + h / 2.0), (lo.y + h / 2.0, hi.y - 10.0)] {
+            let mut best: Option<(f64, f64)> = None;
+            let mut y = from;
+            while y <= to + 1e-9 {
+                let mut c = f64::INFINITY;
+                for s in &through {
+                    let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
+                    c = c.min(seg_rect(a, b, Vec2::new(lo.x, y - PARALLEL_W), Vec2::new(hi.x, y + PARALLEL_W)) - radius(s.tool));
+                }
+                let score = c.min(10.0) - (y - (from + to) / 2.0).abs() * 0.001;
+                if best.is_none_or(|b| score > b.1) {
+                    best = Some((y, score));
+                }
+                y += 2.0;
+            }
+            if let Some((y, _)) = best {
+                out.push(y);
+            }
         }
         out
     }
@@ -752,7 +820,7 @@ impl Fixture {
     /// A setup for stock from `lo` to `hi` (`bottom` deep) that keeps clear of the moves: two
     /// clamps on each long edge where no move comes near, and parallels where nothing is cut through.
     pub fn place(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64) -> Fixture {
-        let mut f = Fixture { clamps: Vec::new(), parallels: Vec::new(), x0: lo.x, x1: hi.x, bottom };
+        let mut f = Fixture { clamps: Vec::new(), parallels: Vec::new(), x0: lo.x, x1: hi.x, bottom, vise: None };
         // Moves low enough to meet a clamp (its nut is 28 high).
         let low: Vec<&Seg> = segs.iter().filter(|s| s.a[2].min(s.b[2]) < 30.0).take(200_000).collect();
         let clearance = |boxes: &[([f64; 3], [f64; 3], &str)]| {
@@ -792,27 +860,7 @@ impl Fixture {
             }
         }
         // Parallels: under the stock, clear of what is cut through it.
-        let through: Vec<&Seg> = segs.iter().filter(|s| !s.rapid && s.a[2].min(s.b[2]) < bottom + 1e-6).take(200_000).collect();
-        let h = hi.y - lo.y;
-        for (from, to) in [(lo.y + 10.0, lo.y + h / 2.0), (lo.y + h / 2.0, hi.y - 10.0)] {
-            let mut best: Option<(f64, f64)> = None;
-            let mut y = from;
-            while y <= to + 1e-9 {
-                let mut c = f64::INFINITY;
-                for s in &through {
-                    let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
-                    c = c.min(seg_rect(a, b, Vec2::new(lo.x, y - PARALLEL_W), Vec2::new(hi.x, y + PARALLEL_W)) - radius(s.tool));
-                }
-                let score = c.min(10.0) - (y - (from + to) / 2.0).abs() * 0.001;
-                if best.is_none_or(|b| score > b.1) {
-                    best = Some((y, score));
-                }
-                y += 2.0;
-            }
-            if let Some((y, _)) = best {
-                f.parallels.push(y);
-            }
-        }
+        f.parallels = Fixture::parallels_for(segs, radius, lo, hi, bottom);
         f
     }
 
@@ -948,6 +996,15 @@ mod tests {
         let a2 = bad.check(&sim2.segs, &|_| (5.0, 40.0, 25.0), (lo, hi));
         assert!(a2.iter().any(|a| a.2 == "tool hits the clamp"), "{a2:?}");
         assert!(a2.iter().any(|a| a.2 == "tool cuts into the table"), "{a2:?}");
+        // In a vise the jaws sit low enough for the cut near them; a cut through near a jaw hits it.
+        let v = Fixture::in_vise(&sim.segs, &|_| 5.0, lo, hi, -12.0);
+        let jaw = v.vise.map_or(0.0, |j| j.jaw_top);
+        // Nothing is cut near the jaws here: they come up to 3 mm under the top.
+        assert!((jaw + 3.0).abs() < 1e-9, "{jaw}");
+        assert!(v.check(&sim.segs, &|_| (5.0, 40.0, 25.0), (lo, hi)).is_empty());
+        let close = Fixture::in_vise(&sim.segs, &|_| 5.0, Vec2::new(-40.0, -8.0), Vec2::new(140.0, 68.0), -12.0);
+        let a4 = close.check(&sim.segs, &|_| (5.0, 40.0, 25.0), (lo, hi));
+        assert!(a4.iter().any(|a| a.2 == "tool hits the vise jaw"), "{a4:?}");
         // A short tool down a deep cut: its holder goes below the top.
         let a3 = f.check(&sim.segs, &|_| (5.0, 8.0, 25.0), (lo, hi));
         assert!(a3.iter().any(|a| a.2.starts_with("holder below")), "{a3:?}");
