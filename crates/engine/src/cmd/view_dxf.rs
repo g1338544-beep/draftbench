@@ -29,7 +29,7 @@ pub static COMMANDS: &[CommandSpec] = &[sheet::SPEC, sheet::PREVIEW_SPEC, Comman
     .noundo()
     .params("camera: Camera (current view); hidden?: omit|dashed (default omit); tolerance?: 0.0001..1 mm (curve chord tolerance, default 0.01); path?: .dxf file (else returns dxf text). Visible placed bodies and shown sketches' profile curves (no construction geometry, points, dimensions or constraints); 2D LINE/LWPOLYLINE entities on VISIBLE/HIDDEN layers (sketch curves on SKETCH), mm; finished sketches are hidden behind bodies, the active sketch is drawn on top; perspective projected onto the camera target plane; no viewport crop or overlays.")];
 
-fn export(s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let cam: Camera =
         serde_json::from_value(p.get("camera").cloned().ok_or_else(|| bad(CMD, "camera is required"))?).map_err(|_| bad(CMD, "invalid camera"))?;
     if !cam.is_valid()

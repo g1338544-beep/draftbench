@@ -173,3 +173,28 @@ fn a_hatch_fills_the_area_round_the_point_and_leaves_islands_clear() {
     let (_, ents) = crate::cmd::draft2d::to_dxf(&s.doc.draft2d);
     assert!(ents.len() > 10);
 }
+
+#[test]
+fn the_3d_model_comes_onto_the_page_as_lines_circles_and_arcs() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 60, "height": 10}));
+    let r = run(&mut s, "draft2d.from_model", json!({"view": "top"}));
+    assert_eq!(r["lines"], 4, "{r}");
+    let (lo, hi) = s.doc.draft2d.extents().unwrap();
+    // The box from the corner at the origin, 100 along X, 60 along Y, flat on the page as it sits.
+    assert!((hi.x - lo.x - 100.0).abs() < 0.05 && (hi.y - lo.y - 60.0).abs() < 0.05, "{lo:?} {hi:?}");
+    let front = run(&mut s, "draft2d.from_model", json!({"view": "front", "at": [0, -50]}));
+    assert_eq!(front["lines"], 4, "{front}");
+    assert!(s.execute("draft2d.from_model", &json!({"view": "sideways"})).is_err());
+    // A round part: its outline from above is a circle, ready for CAM.
+    let mut s2 = Session::default();
+    run(&mut s2, "solid.cylinder", json!({"diameter": 40, "height": 10}));
+    let r = run(&mut s2, "draft2d.from_model", json!({}));
+    let shapes: Vec<_> = s2.doc.draft2d.entities.iter().map(|e| e.shape.clone()).collect();
+    assert_eq!(r["circles"], 1, "{r} {shapes:?}");
+    let Some(Shape::Circle { r: rad, .. }) = s2.doc.draft2d.entities.first().map(|e| e.shape.clone()) else { panic!() };
+    assert!((rad - 20.0).abs() < 0.05, "{rad}");
+    // One undo step takes it back.
+    run(&mut s2, "edit.undo", json!({}));
+    assert!(s2.doc.draft2d.entities.is_empty());
+}

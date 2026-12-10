@@ -47,6 +47,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     ),
     CommandSpec::new("draft2d.clear", "Clear 2D Page", clear).icon("delete").doc_only().params("No parameters: erases every entity (the layers stay)."),
     CommandSpec::new("draft2d.export_dxf", "Export 2D DXF", export_dxf).icon("dxf").noundo().doc_only().params("path: the .dxf file to write (every shown entity, on its layer) → path, entities"),
+    CommandSpec::new("draft2d.from_model", "2D From 3D Model", from_model).icon("import").doc_only().params(
+        "view?: top|front|right|left|back|bottom (default top), layer?, at?: [x, y]: the visible edges of the shown bodies seen from that side, flat on the page in the model's millimetres (top: X and Y; front: X and Z; right: Y and Z), round edges as circles and arcs → ids, circles, arcs, lines",
+    ),
     CommandSpec::new("draft2d.import_dxf", "Import DXF to 2D", import_dxf).icon("import").doc_only().params(
         "path: a .dxf file (or text: its contents), layer?: the layer to put it on (default the current one), at?: [x, y] to move it by → ids",
     ),
@@ -90,6 +93,7 @@ pub static RIBBON: &[CommandSpec] = &[
     CommandSpec::new("draft2d.ribbon.cam_show", "Show Tool Paths", ui_only).noundo().doc_only().at("2D", "CAM").icon("eye").params("No parameters. UI only (the 2D page): shows or hides the tool paths on the page."),
     CommandSpec::new("draft2d.ribbon.cam_nc", "Save NC", ui_only).noundo().doc_only().at("2D", "CAM").icon("export").params("No parameters. UI only (the 2D page): saves the operations as a Fanuc-style NC program."),
     CommandSpec::new("draft2d.ribbon.layers", "Layers", ui_only).noundo().doc_only().at("2D", "PAGE").icon("eye").params("No parameters. UI only (the 2D page): Shows or hides the Layers panel."),
+    CommandSpec::new("draft2d.ribbon.from_model", "From 3D Model", ui_only).noundo().doc_only().at("2D", "PAGE").icon("import").params("No parameters. UI only (the 2D page): FROM3D: the 3D model's visible edges seen from above onto the page (round edges as circles and arcs), ready for CAM; FROM3D FRONT, RIGHT, LEFT, BACK or BOTTOM for another side."),
     CommandSpec::new("draft2d.ribbon.import", "Import DXF", ui_only).noundo().doc_only().at("2D", "PAGE").icon("import").params("No parameters. UI only (the 2D page): Adds the entities of a DXF file to the page."),
     CommandSpec::new("draft2d.ribbon.export", "Export DXF", ui_only).noundo().doc_only().at("2D", "PAGE").icon("dxf").params("No parameters. UI only (the 2D page): Saves the page as a DXF file."),
     CommandSpec::new("draft2d.ribbon.fit", "Zoom Extents", ui_only).noundo().doc_only().at("2D", "PAGE").icon("fit").params("No parameters. UI only (the 2D page): Frames everything on the page."),
@@ -822,6 +826,181 @@ fn from_geom(g: &Geom2) -> Option<Shape> {
         Geom2::Text { text, at, height, angle } => Shape::Text { at: *at, height: *height, angle: angle.to_degrees(), text: text.clone() },
     };
     s.valid().then_some(s)
+}
+
+/// Points joined end to end into runs (closed when they come back to their start).
+fn chain_segments(segs: &[(Vec2, Vec2)]) -> Vec<(Vec<Vec2>, bool)> {
+    let tol = 1e-3;
+    // The same edge drawn twice (as along a seam) counts once.
+    let key = |p: Vec2| ((p.x / tol).round() as i64, (p.y / tol).round() as i64);
+    let mut seen = std::collections::HashSet::new();
+    let mut left: Vec<(Vec2, Vec2)> = Vec::new();
+    for (a, b) in segs.iter().copied().filter(|(a, b)| a.dist(*b) > 1e-9) {
+        let (ka, kb) = (key(a), key(b));
+        if seen.insert(if ka <= kb { (ka, kb) } else { (kb, ka) }) {
+            left.push((a, b));
+        }
+    }
+    let mut out = Vec::new();
+    while let Some((a, b)) = left.pop() {
+        let mut run = vec![a, b];
+        while let (Some(end), Some(start)) = (run.last().copied(), run.first().copied()) {
+            if run.len() > 2 && end.dist(start) < tol {
+                break;
+            }
+            if let Some(i) = left.iter().position(|(p, q)| p.dist(end) < tol || q.dist(end) < tol) {
+                let (p, q) = left.swap_remove(i);
+                run.push(if p.dist(end) < tol { q } else { p });
+            } else if let Some(i) = left.iter().position(|(p, q)| p.dist(start) < tol || q.dist(start) < tol) {
+                let (p, q) = left.swap_remove(i);
+                run.insert(0, if p.dist(start) < tol { q } else { p });
+            } else {
+                break;
+            }
+            if run.len() > 100_000 {
+                break;
+            }
+        }
+        let closed = run.len() > 3 && run.first().zip(run.last()).is_some_and(|(f, l)| f.dist(*l) < tol);
+        if closed {
+            run.pop();
+        }
+        out.push((run, closed));
+    }
+    out
+}
+
+/// The circle through three points.
+fn circle3(a: Vec2, b: Vec2, c: Vec2) -> Option<(Vec2, f64)> {
+    let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let (a2, b2, c2) = (a.dot(a), b.dot(b), c.dot(c));
+    let o = Vec2::new((a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d, (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d);
+    Some((o, o.dist(a)))
+}
+
+/// A run of points (from a drawing of the model, where round edges come as many short lines)
+/// as shapes again: a closed run on a circle is a circle; else straight runs are lines and
+/// runs that turn steadily on a circle are arcs.
+fn shapes_of_run(pts: &[Vec2], closed: bool) -> Vec<Shape> {
+    let n = pts.len();
+    let mut out = Vec::new();
+    if n < 2 {
+        return out;
+    }
+    let tol = |r: f64| (r * 0.004).max(0.02);
+    if closed && n >= 8 {
+        let c = pts.iter().fold(Vec2::ZERO, |s, p| s + *p) * (1.0 / n as f64);
+        let r = pts.iter().map(|p| p.dist(c)).sum::<f64>() / n as f64;
+        if r > 1e-6 && pts.iter().all(|p| (p.dist(c) - r).abs() < tol(r)) {
+            out.push(Shape::Circle { c, r });
+            return out;
+        }
+    }
+    let mut pts = pts.to_vec();
+    if closed && let Some(f) = pts.first().copied() {
+        pts.push(f);
+    }
+    let n = pts.len();
+    let mut i = 0;
+    while i + 1 < n {
+        // The longest arc from here: at least four steps, every point on the circle, turning one way.
+        let mut arc_end = None;
+        let mut j = i + 4;
+        while j < n {
+            let Some((c, r)) = circle3(pts[i], pts[(i + j) / 2], pts[j]) else { break };
+            let turn = (pts[i + 1] - pts[i]).cross(pts[i + 2] - pts[i + 1]).signum();
+            let fits = r < 1e5
+                && (i..=j).all(|k| (pts[k].dist(c) - r).abs() < tol(r))
+                && (i + 1..j).all(|k| (pts[k] - pts[k - 1]).cross(pts[k + 1] - pts[k]).signum() == turn);
+            if !fits {
+                break;
+            }
+            arc_end = Some((j, c, r, turn));
+            j += 1;
+        }
+        if let Some((j, c, r, turn)) = arc_end {
+            let (a0, a1) = ((pts[i] - c).angle().to_degrees(), (pts[j] - c).angle().to_degrees());
+            let arc = if turn > 0.0 { Shape::Arc { c, r, start: a0, end: a1 } } else { Shape::Arc { c, r, start: a1, end: a0 } };
+            if arc.valid() {
+                out.push(arc);
+                i = j;
+                continue;
+            }
+        }
+        // The longest straight run from here.
+        let mut k = i + 1;
+        while k + 1 < n {
+            let (a, b) = (pts[i], pts[k + 1]);
+            let Some(u) = (b - a).normalized() else { break };
+            if (i + 1..=k).all(|m| (pts[m] - a).cross(u).abs() < 0.01) {
+                k += 1;
+            } else {
+                break;
+            }
+        }
+        let line = Shape::Line { a: pts[i], b: pts[k] };
+        if line.valid() {
+            out.push(line);
+        }
+        i = k;
+    }
+    out
+}
+
+fn from_model(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "draft2d.from_model";
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let (yaw, pitch) = match str_(p, "view").unwrap_or("top") {
+        "top" => (0.0, FRAC_PI_2),
+        "bottom" => (0.0, -FRAC_PI_2),
+        "front" => (0.0, 0.0),
+        "back" => (PI, 0.0),
+        "right" => (-FRAC_PI_2, 0.0),
+        "left" => (FRAC_PI_2, 0.0),
+        _ => return Err(bad(cmd, "`view` must be top, front, right, left, back or bottom")),
+    };
+    let cam = solidcraft_render::Camera { target: solidcraft_geom::Vec3::ZERO, yaw, pitch, roll: 0.0, distance: 2000.0, fov: 0.0, ..Default::default() };
+    let r = super::view_dxf::export(s, &json!({"camera": cam, "hidden": "omit", "tolerance": 0.01})).map_err(|e| bad(cmd, format!("the model cannot be drawn: {e}")))?;
+    let text = r["dxf"].as_str().unwrap_or_default();
+    let geom = solidcraft_io::read_dxf(text).map_err(|e| bad(cmd, e.to_string()))?;
+    let mut segs = Vec::new();
+    let mut other = Vec::new();
+    for g in &geom {
+        match g {
+            Geom2::Line(a, b) => segs.push((*a, *b)),
+            g => other.extend(from_geom(g)),
+        }
+    }
+    if segs.len() > 400_000 {
+        return Err(bad(cmd, "the model is too detailed to draw on the page"));
+    }
+    let mut shapes = other;
+    for (run, closed) in chain_segments(&segs) {
+        shapes.extend(shapes_of_run(&run, closed));
+    }
+    if shapes.is_empty() {
+        return Err(bad(cmd, "no edges seen from that side: show a body first"));
+    }
+    let by = p.get("at").and_then(vec2).unwrap_or(Vec2::ZERO);
+    let mut d = page(s);
+    let keep = on_layer(cmd, &mut d, p)?;
+    let (mut circles, mut arcs, mut lines) = (0, 0, 0);
+    let mut out = Vec::new();
+    for sh in shapes {
+        match sh {
+            Shape::Circle { .. } => circles += 1,
+            Shape::Arc { .. } => arcs += 1,
+            _ => lines += 1,
+        }
+        let sh = if by == Vec2::ZERO { sh } else { sh.map(&|q| q + by, 0.0, false) };
+        out.push(d.add(sh).map_err(|m| bad(cmd, m))?);
+    }
+    d.current = keep;
+    commit(s, d);
+    Ok(json!({"ids": out, "circles": circles, "arcs": arcs, "lines": lines}))
 }
 
 fn import_dxf(s: &mut Session, p: &Value) -> Result<Value> {
