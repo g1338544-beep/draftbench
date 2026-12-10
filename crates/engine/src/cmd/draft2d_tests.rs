@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
 use crate::Session;
+use solidcraft_doc::draft2d::{self, Shape};
+use solidcraft_geom::Vec2;
 
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
     match s.execute(id, &p) {
@@ -121,4 +123,53 @@ fn the_2d_page_goes_to_dxf_and_comes_back() {
         .collect();
     assert!(kinds.contains(&"circle") && kinds.contains(&"arc") && kinds.contains(&"text"), "{kinds:?} {got}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn arrays_copy_in_rows_and_round_a_centre() {
+    let mut s = Session::default();
+    let c = ids(&run(&mut s, "draft2d.add", json!({"shape": {"kind": "circle", "c": [0, 0], "r": 2}})));
+    let r = run(&mut s, "draft2d.array", json!({"ids": c, "rows": 2, "cols": 3, "row_spacing": 10, "col_spacing": 20}));
+    assert_eq!(ids(&r).len(), 5);
+    let page = &s.doc.draft2d;
+    let far = page.entities.iter().filter_map(|e| if let Shape::Circle { c, .. } = e.shape { Some(c) } else { None }).fold(Vec2::ZERO, |a, b| if b.len() > a.len() { b } else { a });
+    assert!((far - Vec2::new(40.0, 10.0)).len() < 1e-9, "{far:?}");
+    // Six round a centre, a full turn: 60° apart.
+    let l = ids(&run(&mut s, "draft2d.add", json!({"shape": {"kind": "line", "a": [100, 0], "b": [110, 0]}})));
+    let r = run(&mut s, "draft2d.array", json!({"ids": l, "polar": {"center": [0, 0], "count": 6}}));
+    let first = s.doc.draft2d.entity(&ids(&r)[0]).unwrap().shape.clone();
+    let Shape::Line { a, .. } = first else { panic!() };
+    assert!((a - Vec2::from_angle(60f64.to_radians()) * 100.0).len() < 1e-9, "{a:?}");
+    assert!(s.execute("draft2d.array", &json!({"ids": l, "rows": 1, "cols": 1})).is_err());
+    // One undo step takes the whole array back.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.draft2d.entities.len(), 7);
+}
+
+#[test]
+fn a_hatch_fills_the_area_round_the_point_and_leaves_islands_clear() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "draft2d.add",
+        json!({"shapes": [{"kind": "rectangle", "p0": [0, 0], "p1": [100, 60]}, {"kind": "circle", "c": [50, 30], "r": 10}]}),
+    );
+    let h = ids(&run(&mut s, "draft2d.hatch", json!({"points": [[10, 10]], "pattern": "ansi31", "scale": 2})));
+    let Shape::Hatch { loops, pattern, .. } = s.doc.draft2d.entity(&h[0]).unwrap().shape.clone() else { panic!() };
+    assert_eq!((loops.len(), pattern.as_str()), (2, "ANSI31"), "the rectangle and the hole");
+    let shape = s.doc.draft2d.entity(&h[0]).unwrap().shape.clone();
+    let lines = draft2d::hatch_lines(&shape, None);
+    assert!(!lines.is_empty());
+    // No hatch line passes through the middle of the hole.
+    assert!(lines.iter().all(|(a, b)| a.lerp(*b, 0.5).dist(Vec2::new(50.0, 30.0)) > 9.9), "a line crosses the hole");
+    let (area, _) = draft2d::area(&shape).unwrap();
+    assert!((area - (6000.0 - std::f64::consts::PI * 100.0)).abs() < 5.0, "{area}");
+    // Inside the hole the circle is the boundary; outside everything there is none.
+    let h2 = ids(&run(&mut s, "draft2d.hatch", json!({"at": [50, 30], "pattern": "SOLID"})));
+    let Shape::Hatch { loops, .. } = s.doc.draft2d.entity(&h2[0]).unwrap().shape.clone() else { panic!() };
+    assert_eq!(loops.len(), 1);
+    assert!(s.execute("draft2d.hatch", &json!({"at": [500, 500]})).is_err());
+    // It goes to DXF as lines.
+    let (_, ents) = crate::cmd::draft2d::to_dxf(&s.doc.draft2d);
+    assert!(ents.len() > 10);
 }
