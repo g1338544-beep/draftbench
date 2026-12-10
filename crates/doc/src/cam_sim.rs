@@ -601,7 +601,8 @@ impl Stock {
                 let z = (zmin + lift) as f32;
                 let k = j * self.nx + i;
                 let Some(cur) = self.h.get(k).copied() else { continue };
-                if z < cur - 0.01 {
+                // A cell cut right through is air: nothing to hit there.
+                if z < cur - 0.01 && f64::from(cur) > self.bottom + 0.005 {
                     if s.rapid {
                         alarm.get_or_insert_with(|| ("rapid move into the material".into(), p));
                         continue;
@@ -677,6 +678,184 @@ impl Bar {
     }
 }
 
+/// How the stock is held on a mill: on two parallels, clamped down at its edges by strap
+/// clamps (strap, stud and nut, step block), the parallels on the table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fixture {
+    /// Clamps: along X at, the stock's edge they hold (its Y), and which way they point (-1 at
+    /// the near edge, +1 at the far one).
+    pub clamps: Vec<(f64, f64, f64)>,
+    /// Parallels under the stock: the Y of each one's middle (12 wide, the length of the stock).
+    pub parallels: Vec<f64>,
+    pub x0: f64,
+    pub x1: f64,
+    /// The stock's underside; the table is a parallel's height below it.
+    pub bottom: f64,
+}
+
+/// A parallel's height and half width.
+pub const PARALLEL_H: f64 = 25.0;
+const PARALLEL_W: f64 = 6.0;
+
+/// The shortest distance from the segment a–b to the rectangle lo–hi (0 when they touch), in X, Y.
+fn seg_rect(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> f64 {
+    let inside = |p: Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+    if inside(a) || inside(b) {
+        return 0.0;
+    }
+    let corners = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+    let seg_pt = |p: Vec2, a: Vec2, b: Vec2| {
+        let ab = b - a;
+        let l2 = ab.dot(ab);
+        let t = if l2 > 1e-18 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        p.dist(a + ab * t)
+    };
+    let cross_ = |p: Vec2, q: Vec2, r: Vec2, s: Vec2| {
+        let d = |a: Vec2, b: Vec2, c: Vec2| (b - a).cross(c - a);
+        (d(p, q, r) > 0.0) != (d(p, q, s) > 0.0) && (d(r, s, p) > 0.0) != (d(r, s, q) > 0.0)
+    };
+    let mut best = f64::INFINITY;
+    for k in 0..4 {
+        let (c, e) = (corners[k], corners[(k + 1) % 4]);
+        if cross_(a, b, c, e) {
+            return 0.0;
+        }
+        best = best.min(seg_pt(c, a, b)).min(seg_pt(a, c, e)).min(seg_pt(b, c, e));
+    }
+    best
+}
+
+impl Fixture {
+    /// The table's top.
+    pub fn table_top(&self) -> f64 {
+        self.bottom - PARALLEL_H
+    }
+
+    /// The parts of the setup as boxes (low and high corners) with what they are.
+    pub fn boxes(&self) -> Vec<([f64; 3], [f64; 3], &'static str)> {
+        let mut out = Vec::new();
+        let tt = self.table_top();
+        for (x, edge, dir) in &self.clamps {
+            let (ya, yb) = if *dir > 0.0 { (edge - 18.0, edge + 55.0) } else { (edge - 55.0, edge + 18.0) };
+            out.push(([x - 11.0, ya, 0.5], [x + 11.0, yb, 10.0], "clamp"));
+            let sy = edge + dir * 22.0;
+            out.push(([x - 9.0, sy - 9.0, tt], [x + 9.0, sy + 9.0, 28.0], "clamp stud and nut"));
+            let by = edge + dir * 48.0;
+            out.push(([x - 12.0, by - 8.0, tt], [x + 12.0, by + 8.0, 0.5], "clamp block"));
+        }
+        for y in &self.parallels {
+            out.push(([self.x0, y - PARALLEL_W, tt], [self.x1, y + PARALLEL_W, self.bottom], "parallel"));
+        }
+        out
+    }
+
+    /// A setup for stock from `lo` to `hi` (`bottom` deep) that keeps clear of the moves: two
+    /// clamps on each long edge where no move comes near, and parallels where nothing is cut through.
+    pub fn place(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64) -> Fixture {
+        let mut f = Fixture { clamps: Vec::new(), parallels: Vec::new(), x0: lo.x, x1: hi.x, bottom };
+        // Moves low enough to meet a clamp (its nut is 28 high).
+        let low: Vec<&Seg> = segs.iter().filter(|s| s.a[2].min(s.b[2]) < 30.0).take(200_000).collect();
+        let clearance = |boxes: &[([f64; 3], [f64; 3], &str)]| {
+            let mut best = f64::INFINITY;
+            for s in &low {
+                let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
+                let zmin = s.a[2].min(s.b[2]);
+                for (blo, bhi, _) in boxes {
+                    if zmin >= bhi[2] {
+                        continue;
+                    }
+                    let d = seg_rect(a, b, Vec2::new(blo[0], blo[1]), Vec2::new(bhi[0], bhi[1])) - radius(s.tool);
+                    best = best.min(d);
+                }
+            }
+            best
+        };
+        let (w, step) = (hi.x - lo.x, ((hi.x - lo.x) / 60.0).max(2.0));
+        for (edge, dir) in [(lo.y, -1.0), (hi.y, 1.0)] {
+            // The clearest place in each half of the edge.
+            for (from, to) in [(lo.x + 20.0, lo.x + w / 2.0), (lo.x + w / 2.0, hi.x - 20.0)] {
+                let mut best: Option<(f64, f64)> = None;
+                let mut x = from;
+                while x <= to + 1e-9 {
+                    let one = Fixture { clamps: vec![(x, edge, dir)], parallels: Vec::new(), ..f.clone() };
+                    let c = clearance(&one.boxes());
+                    // Prefer clear, then near the middle of the half.
+                    let score = c.min(15.0) - (x - (from + to) / 2.0).abs() * 0.001;
+                    if best.is_none_or(|b| score > b.1) {
+                        best = Some((x, score));
+                    }
+                    x += step;
+                }
+                if let Some((x, _)) = best {
+                    f.clamps.push((x, edge, dir));
+                }
+            }
+        }
+        // Parallels: under the stock, clear of what is cut through it.
+        let through: Vec<&Seg> = segs.iter().filter(|s| !s.rapid && s.a[2].min(s.b[2]) < bottom + 1e-6).take(200_000).collect();
+        let h = hi.y - lo.y;
+        for (from, to) in [(lo.y + 10.0, lo.y + h / 2.0), (lo.y + h / 2.0, hi.y - 10.0)] {
+            let mut best: Option<(f64, f64)> = None;
+            let mut y = from;
+            while y <= to + 1e-9 {
+                let mut c = f64::INFINITY;
+                for s in &through {
+                    let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
+                    c = c.min(seg_rect(a, b, Vec2::new(lo.x, y - PARALLEL_W), Vec2::new(hi.x, y + PARALLEL_W)) - radius(s.tool));
+                }
+                let score = c.min(10.0) - (y - (from + to) / 2.0).abs() * 0.001;
+                if best.is_none_or(|b| score > b.1) {
+                    best = Some((y, score));
+                }
+                y += 2.0;
+            }
+            if let Some((y, _)) = best {
+                f.parallels.push(y);
+            }
+        }
+        f
+    }
+
+    /// Every move that would hit the setup: the tool (`r`, `stick` out of its holder) or its
+    /// holder (`hr`) against a clamp or a parallel, the tool into the table, the holder below the
+    /// stock's top. (start time, program line, what, where)
+    pub fn check(&self, segs: &[Seg], tool: &dyn Fn(u32) -> (f64, f64, f64), stock: (Vec2, Vec2)) -> Vec<(f64, usize, String, Vec2)> {
+        let boxes = self.boxes();
+        let mut out: Vec<(f64, usize, String, Vec2)> = Vec::new();
+        let mut push = |s: &Seg, what: String, at: Vec2| {
+            if out.len() < 200 && !out.iter().any(|o| o.1 == s.line && o.2 == what) {
+                out.push((s.t0, s.line, what, at));
+            }
+        };
+        let tt = self.table_top();
+        for s in segs {
+            let (r, stick, hr) = tool(s.tool);
+            let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
+            let zmin = s.a[2].min(s.b[2]);
+            let low = if s.a[2] <= s.b[2] { a } else { b };
+            if zmin > 40.0 {
+                continue;
+            }
+            for (blo, bhi, what) in &boxes {
+                let d = seg_rect(a, b, Vec2::new(blo[0], blo[1]), Vec2::new(bhi[0], bhi[1]));
+                if zmin < bhi[2] && d < r - 1e-6 {
+                    push(s, format!("tool hits the {what}"), low);
+                } else if zmin + stick < bhi[2] && d < hr - 1e-6 {
+                    push(s, format!("holder hits the {what}"), low);
+                }
+            }
+            if zmin < tt {
+                push(s, "tool cuts into the table".into(), low);
+            }
+            let over = |p: Vec2| p.x > stock.0.x && p.x < stock.1.x && p.y > stock.0.y && p.y < stock.1.y;
+            if zmin + stick < -0.01 && (over(a) || over(b)) {
+                push(s, "holder below the top of the stock: the tool is too short".into(), low);
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -746,6 +925,32 @@ mod tests {
         // Roughing passes are there: several cuts at Z0 going down.
         assert!(sim.segs.iter().filter(|s| !s.rapid && (s.a[0] - 2.0).abs() < 1e-9).count() >= 3);
         assert!(bar.alarms.is_empty(), "{:?}", bar.alarms);
+    }
+
+    #[test]
+    fn the_setup_keeps_clear_of_the_moves_and_catches_a_bad_one() {
+        // A profile round a 100 × 60 plate (tool Ø10, the path 5 out), 12.5 deep through 12 mm stock.
+        let mut code = String::from("T01 M06\nS3000 M03\nG00 X-5. Y-5. Z10.\nG01 Z-12.5 F300\n");
+        code.push_str("G01 X105. F600\nG01 Y65.\nG01 X-5.\nG01 Y-5.\nG00 Z10.\n");
+        let sim = read(&code, SimKind::Mill, &machine());
+        let (lo, hi) = (Vec2::new(-40.0, -40.0), Vec2::new(140.0, 100.0));
+        let f = Fixture::place(&sim.segs, &|_| 5.0, lo, hi, -12.0);
+        assert_eq!((f.clamps.len(), f.parallels.len()), (4, 2));
+        let alarms = f.check(&sim.segs, &|_| (5.0, 40.0, 25.0), (lo, hi));
+        assert!(alarms.is_empty(), "{alarms:?} {f:?}");
+        // The path 0.5 below the stock is over the table's top by the parallels' height.
+        assert!(f.table_top() < -12.5);
+        // A clamp put on the path is hit; a tool that runs into the table is caught.
+        let bad = Fixture { clamps: vec![(50.0, -40.0, -1.0)], parallels: vec![], ..f.clone() };
+        let mut code2 = code.clone();
+        code2.push_str("G00 X50. Y-30.\nG01 Z-50. F100\n");
+        let sim2 = read(&code2, SimKind::Mill, &machine());
+        let a2 = bad.check(&sim2.segs, &|_| (5.0, 40.0, 25.0), (lo, hi));
+        assert!(a2.iter().any(|a| a.2 == "tool hits the clamp"), "{a2:?}");
+        assert!(a2.iter().any(|a| a.2 == "tool cuts into the table"), "{a2:?}");
+        // A short tool down a deep cut: its holder goes below the top.
+        let a3 = f.check(&sim.segs, &|_| (5.0, 8.0, 25.0), (lo, hi));
+        assert!(a3.iter().any(|a| a.2.starts_with("holder below")), "{a3:?}");
     }
 
     #[test]
