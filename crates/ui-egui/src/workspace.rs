@@ -409,9 +409,9 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section { tab: "2D", panel: "DRAW", promoted: 6, ids: &["draft2d.ribbon.line", "draft2d.ribbon.polyline", "draft2d.ribbon.rectangle", "draft2d.ribbon.polygon", "draft2d.ribbon.circle", "draft2d.ribbon.arc"] },
-    Section { tab: "2D", panel: "ANNOTATE", promoted: 2, ids: &["draft2d.ribbon.text", "draft2d.ribbon.dim"] },
-    Section { tab: "2D", panel: "MODIFY", promoted: 12, ids: &["draft2d.ribbon.offset", "draft2d.ribbon.trim", "draft2d.ribbon.extend", "draft2d.ribbon.fillet", "draft2d.ribbon.chamfer", "draft2d.ribbon.move", "draft2d.ribbon.copy", "draft2d.ribbon.rotate", "draft2d.ribbon.mirror", "draft2d.ribbon.scale", "draft2d.ribbon.explode", "draft2d.ribbon.erase"] },
-    Section { tab: "2D", panel: "CAM", promoted: 7, ids: &["draft2d.ribbon.cam_profile", "draft2d.ribbon.cam_pocket", "draft2d.ribbon.cam_drill", "draft2d.ribbon.cam_laser", "draft2d.ribbon.cam_plasma", "draft2d.ribbon.cam_show", "draft2d.ribbon.cam_nc"] },
+    Section { tab: "2D", panel: "ANNOTATE", promoted: 4, ids: &["draft2d.ribbon.text", "draft2d.ribbon.dim", "draft2d.ribbon.dim_angular", "draft2d.ribbon.hatch"] },
+    Section { tab: "2D", panel: "MODIFY", promoted: 13, ids: &["draft2d.ribbon.offset", "draft2d.ribbon.trim", "draft2d.ribbon.extend", "draft2d.ribbon.fillet", "draft2d.ribbon.chamfer", "draft2d.ribbon.move", "draft2d.ribbon.copy", "draft2d.ribbon.rotate", "draft2d.ribbon.mirror", "draft2d.ribbon.scale", "draft2d.ribbon.array", "draft2d.ribbon.explode", "draft2d.ribbon.erase"] },
+    Section { tab: "2D", panel: "CAM", promoted: 10, ids: &["draft2d.ribbon.cam_auto", "draft2d.ribbon.cam_profile", "draft2d.ribbon.cam_pocket", "draft2d.ribbon.cam_drill", "draft2d.ribbon.cam_laser", "draft2d.ribbon.cam_plasma", "draft2d.ribbon.cam_turn", "draft2d.ribbon.cam_sim", "draft2d.ribbon.cam_show", "draft2d.ribbon.cam_nc"] },
     Section { tab: "2D", panel: "PAGE", promoted: 6, ids: &["draft2d.ribbon.distance", "draft2d.ribbon.layers", "draft2d.ribbon.import", "draft2d.ribbon.export", "draft2d.ribbon.fit", "draft2d.ribbon.close"] },
 ];
 

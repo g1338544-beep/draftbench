@@ -31,6 +31,7 @@ pub mod crash_ui;
 pub mod deferred;
 pub mod delete;
 pub mod design_properties;
+pub mod draft2d_sim;
 pub mod draft2d_ui;
 mod dialog_descriptor;
 pub mod dialogs;
