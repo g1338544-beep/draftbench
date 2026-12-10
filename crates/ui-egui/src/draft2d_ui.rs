@@ -2842,6 +2842,50 @@ mod tests {
     }
 
     #[test]
+    fn the_simulation_cuts_the_stock_without_alarms() {
+        let mut app = app();
+        lines(&mut app, &["REC", "0,0", "@160,100", "C", "80,50", "22", "C", "20,20", "4", "C", "140,80", "4"]);
+        app.draft2d.cam_thickness = 10.0;
+        submit(&mut app, "CAM");
+        submit(&mut app, "SIM");
+        let ctx = egui::Context::default();
+        let st = app.draft2d.sim.as_mut().expect("the simulation runs");
+        assert!(st.sim.unread.is_empty(), "{:?}", st.sim.unread);
+        st.time = st.sim.minutes;
+        ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
+        let st = app.draft2d.sim.as_ref().unwrap();
+        assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
+        // The 3D view draws (the machine, the stock, the tool) without trouble, close up too.
+        for zoom in [1.0, 8.0] {
+            if let Some(st) = app.draft2d.sim.as_mut() {
+                st.view3d = true;
+                st.zoom = zoom;
+                st.time = st.sim.minutes / 2.0;
+            }
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let r = ui.max_rect();
+                crate::draft2d_sim::draw_3d(&mut app, ui, r);
+            })
+            .textures_delta
+            .clear();
+        }
+        // A lathe part too.
+        app.draft2d.sim = None;
+        app.draft2d.selection = selectable(&app);
+        submit(&mut app, "E");
+        lines(&mut app, &["L", "0,0", "0,8", "-2,10", "-35,10", "-35,14", "-70,14", "-70,20", "-100,20", ""]);
+        app.draft2d.cam_machine = solidcraft_engine::doc::cam2d::Machine::Lathe;
+        app.draft2d.cam_bar = 45.0;
+        submit(&mut app, "CAM");
+        submit(&mut app, "SIM");
+        let st = app.draft2d.sim.as_mut().expect("the lathe simulation runs");
+        st.time = st.sim.minutes;
+        ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
+        let st = app.draft2d.sim.as_ref().unwrap();
+        assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
+    }
+
+    #[test]
     fn keys_typed_in_one_frame_run_every_line() {
         // Typing "REC⏎0,0⏎@100,50⏎C⏎200,0⏎25⏎" fast (or pasting it) arrives in one frame.
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
