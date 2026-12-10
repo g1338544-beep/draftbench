@@ -196,6 +196,8 @@ pub struct State {
     pub cam_thickness: f64,
     /// The lathe's bar diameter (0: worked out from the part).
     pub cam_bar: f64,
+    /// How the simulation holds the stock on a mill.
+    pub cam_hold: crate::draft2d_sim::Hold,
     /// The library tool open for changes, and the kind and size of the next one added.
     pub cam_tool_sel: Option<u32>,
     pub cam_new_kind: solidcraft_engine::doc::cam_tools::ToolType,
@@ -255,6 +257,7 @@ impl Default for State {
             cam_material: Default::default(),
             cam_thickness: 10.0,
             cam_bar: 0.0,
+            cam_hold: Default::default(),
             cam_tool_sel: None,
             cam_new_kind: Default::default(),
             cam_new_dia: 8.0,
@@ -2192,6 +2195,22 @@ fn library_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
     egui::CollapsingHeader::new(format!("Machine: {}  ({}, {} rpm)", mach.name, mach.spindle, trim_num(mach.max_rpm))).id_salt("cam_machine").show(ui, |ui| {
         let mut change: Option<Value> = None;
         egui::Grid::new("cam_machine_grid").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
+            ui.label("Hold with");
+            {
+                use crate::draft2d_sim::Hold;
+                let now = app.draft2d.cam_hold;
+                let name = |h: Hold| match h {
+                    Hold::Auto => "Auto (vise, or clamps for a cut through)",
+                    Hold::Vise => "Vise",
+                    Hold::Clamps => "Strap clamps",
+                };
+                egui::ComboBox::from_id_salt("cam_hold").selected_text(name(now)).show_ui(ui, |ui| {
+                    for h in [Hold::Auto, Hold::Vise, Hold::Clamps] {
+                        ui.selectable_value(&mut app.draft2d.cam_hold, h, name(h));
+                    }
+                });
+            }
+            ui.end_row();
             ui.label("Spindle");
             egui::ComboBox::from_id_salt("cam_spindle").selected_text(&mach.spindle).show_ui(ui, |ui| {
                 for sp in SPINDLES {
@@ -2857,6 +2876,16 @@ mod tests {
         assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
         // Held by four clamps on two parallels, none of them in the tool's way (checked above).
         assert!(st.fixture.as_ref().is_some_and(|f| f.clamps.len() == 4 && f.parallels.len() == 2));
+        // In a vise instead: its jaws are clear of the tool too.
+        app.draft2d.sim = None;
+        app.draft2d.cam_hold = crate::draft2d_sim::Hold::Vise;
+        submit(&mut app, "SIM");
+        let st = app.draft2d.sim.as_mut().expect("the simulation runs");
+        assert!(st.fixture.as_ref().is_some_and(|f| f.vise.is_some() && f.clamps.is_empty()));
+        st.time = st.sim.minutes;
+        ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
+        let st = app.draft2d.sim.as_ref().unwrap();
+        assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
         // The 3D view draws (the machine, the stock, the tool) without trouble, close up too.
         for zoom in [1.0, 8.0] {
             if let Some(st) = app.draft2d.sim.as_mut() {

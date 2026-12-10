@@ -561,6 +561,27 @@ pub fn clamp(s: &mut Scene, at: V3, top: f32, dir: f32) {
     s.revolve([x, sy, top + 10.0], [0.0, 0.0, 1.0], &[(9.0, 0.0), (9.0, 8.0)], 6, mats::STEEL, None, None);
 }
 
+/// A machine vise round the stock: its base on the table at `tt`, the fixed jaw at `y0` and
+/// the moving jaw at `y1` (their tops at `top`), the screw and handle out past the moving jaw.
+#[allow(clippy::too_many_arguments)]
+pub fn vise(s: &mut Scene, xc: f32, w: f32, y0: f32, y1: f32, top: f32, pb: f32, tt: f32) {
+    let (xa, xb) = (xc - w / 2.0, xc + w / 2.0);
+    let body = Mat::new(0.16, 0.30, 0.52, 0.35, 30.0);
+    // The base and its bed, the slide the moving jaw runs on.
+    s.cuboid([xa - 12.0, y0 - 70.0, tt], [xb + 12.0, y1 + 150.0, tt + 28.0], body);
+    s.cuboid([xa + 10.0, y0 - 40.0, tt + 28.0], [xb - 10.0, y1 + 140.0, pb], mats::STEEL);
+    // The fixed jaw body and the moving one, with hardened jaw plates facing the stock.
+    s.cuboid([xa, y0 - 70.0, tt + 28.0], [xb, y0 - 8.0, top], body);
+    s.cuboid([xa, y0 - 8.0, pb], [xb, y0, top], mats::STEEL);
+    s.cuboid([xa, y1 + 8.0, pb], [xb, y1 + 70.0, top], body);
+    s.cuboid([xa, y1, pb], [xb, y1 + 8.0, top], mats::STEEL);
+    // The screw and its handle.
+    let zc = (tt + 28.0 + top) / 2.0;
+    s.revolve([xc, y1 + 70.0, zc], [0.0, 1.0, 0.0], &[(9.0, 0.0), (9.0, 90.0)], 20, mats::STEEL, None, None);
+    s.revolve([xc, y1 + 160.0, zc], [0.0, 1.0, 0.0], &[(16.0, 0.0), (16.0, 22.0)], 6, mats::STEEL, None, None);
+    s.revolve([xc - 70.0, y1 + 171.0, zc], [1.0, 0.0, 0.0], &[(6.0, 0.0), (6.0, 140.0)], 16, mats::STEEL, None, None);
+}
+
 /// A three-jaw chuck facing +X at `x` (the axis is the X axis), turned by `turn`, its jaws
 /// gripping a bar of radius `grip`.
 pub fn chuck(s: &mut Scene, x: f32, r: f32, grip: f32, turn: f32) {

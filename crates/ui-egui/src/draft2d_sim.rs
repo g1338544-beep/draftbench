@@ -48,6 +48,16 @@ pub struct SimState {
     profile: Vec<Vec2>,
 }
 
+/// How the stock is held on a mill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hold {
+    /// A vise, or clamps when a profile is cut right through.
+    #[default]
+    Auto,
+    Vise,
+    Clamps,
+}
+
 pub fn active(app: &SolveApp) -> bool {
     app.draft2d.sim.is_some()
 }
@@ -166,7 +176,18 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
             if kind == SimKind::Mill {
                 let (slo, shi) = (stock.lo, stock.lo + Vec2::new(stock.nx as f64 * stock.cell, stock.ny as f64 * stock.cell));
                 let radius = |t: u32| st.cutter(t).r;
-                let fx = cam_sim::Fixture::place(&st.sim.segs, &radius, slo, shi, stock.bottom);
+                // A vise unless asked for clamps (or, left to itself, when a profile is cut right
+                // through: then the part must be held from above).
+                let vise = match app.draft2d.cam_hold {
+                    Hold::Vise => true,
+                    Hold::Clamps => false,
+                    Hold::Auto => through <= 0.6,
+                };
+                let fx = if vise {
+                    cam_sim::Fixture::in_vise(&st.sim.segs, &radius, slo, shi, stock.bottom)
+                } else {
+                    cam_sim::Fixture::place(&st.sim.segs, &radius, slo, shi, stock.bottom)
+                };
                 let tool = |t: u32| {
                     let c = st.cutter(t);
                     let lib = st.tools.iter().find(|x| x.number == t);
@@ -353,7 +374,7 @@ pub fn draw(app: &mut SolveApp, painter: &egui::Painter, to_screen: &dyn Fn(Vec2
     }
     // The clamps and parallels, seen from above.
     if let Some(fx) = &st.fixture {
-        for (lo, hi, what) in fx.boxes() {
+        for (lo, hi, what) in fx.boxes().into_iter().filter(|b| b.2 != "vise body") {
             let r = Rect::from_two_pos(to_screen(Vec2::new(lo[0], lo[1])), to_screen(Vec2::new(hi[0], hi[1])));
             let (fill, line) = if what == "parallel" {
                 (Color32::from_rgba_unmultiplied(120, 130, 140, 30), Color32::from_gray(120))
@@ -547,9 +568,13 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             let tt = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
             sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], 63.0);
             if let Some(fx) = &st.fixture {
+                let pb = zb - cam_sim::PARALLEL_H as f32;
                 for y in &fx.parallels {
                     let y = *y as f32;
-                    sc.cuboid([x0 - 5.0, y - 6.0, tt], [x1 + 5.0, y + 6.0, zb], mats::STEEL);
+                    sc.cuboid([x0 - 5.0, y - 6.0, pb], [x1 + 5.0, y + 6.0, zb], mats::STEEL);
+                }
+                if let Some(v) = &fx.vise {
+                    sr::vise(&mut sc, v.xc as f32, v.width as f32, v.y0 as f32, v.y1 as f32, v.jaw_top as f32, pb, tt);
                 }
                 for (cx, edge, dir) in &fx.clamps {
                     sr::clamp(&mut sc, [*cx as f32, *edge as f32, tt], 0.0, *dir as f32);
