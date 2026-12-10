@@ -38,6 +38,8 @@ pub struct SimState {
     tools: Vec<CamTool>,
     diameters: Vec<(u32, f64)>,
     texture: Option<egui::TextureHandle>,
+    /// The 3D view's picture.
+    tex3d: Option<egui::TextureHandle>,
     dirty: bool,
     /// The part's outline for a lathe (drawn over the bar).
     profile: Vec<Vec2>,
@@ -87,6 +89,7 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
         tools,
         diameters,
         texture: None,
+        tex3d: None,
         dirty: true,
         profile: Vec::new(),
     };
@@ -148,6 +151,11 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
             st.stock0 = Some(stock.clone());
             st.stock = Some(stock);
         }
+    }
+    if kind == SimKind::Lathe {
+        // From in front, the chuck to the left.
+        st.yaw = 12.0;
+        st.pitch = 22.0;
     }
     app.draft2d.sim = Some(st);
     app.draft2d.panel_open = true;
@@ -423,105 +431,252 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, canvas: Rect) {
     }
 }
 
-/// A triangle to draw: corners and colour.
-type Tri = ([[f64; 3]; 3], Color32);
-
-const LIGHT: [f64; 3] = [0.35, -0.55, 0.76];
-
-/// The colour of a face lit from above and in front.
-fn shade(a: [f64; 3], b: [f64; 3], c: [f64; 3], base: [f32; 3]) -> Color32 {
-    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    let nl = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
-    let ll = (LIGHT[0] * LIGHT[0] + LIGHT[1] * LIGHT[1] + LIGHT[2] * LIGHT[2]).sqrt();
-    let k = ((n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / (nl * ll)).abs() as f32 * 0.7 + 0.3;
-    Color32::from_rgb((base[0] * k).min(255.0) as u8, (base[1] * k).min(255.0) as u8, (base[2] * k).min(255.0) as u8)
-}
-
-fn quad(out: &mut Vec<Tri>, a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3], base: [f32; 3]) {
-    out.push(([a, b, c], shade(a, b, c, base)));
-    out.push(([a, c, d], shade(a, c, d, base)));
-}
-
-/// A box from `lo` to `hi`.
-fn cuboid(out: &mut Vec<Tri>, lo: [f64; 3], hi: [f64; 3], base: [f32; 3]) {
-    let p = |x: usize, y: usize, z: usize| [if x == 0 { lo[0] } else { hi[0] }, if y == 0 { lo[1] } else { hi[1] }, if z == 0 { lo[2] } else { hi[2] }];
-    for (a, b, c, d) in [
-        (p(0, 0, 0), p(1, 0, 0), p(1, 1, 0), p(0, 1, 0)),
-        (p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)),
-        (p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)),
-        (p(0, 1, 0), p(1, 1, 0), p(1, 1, 1), p(0, 1, 1)),
-        (p(0, 0, 0), p(0, 1, 0), p(0, 1, 1), p(0, 0, 1)),
-        (p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)),
-    ] {
-        quad(out, a, b, c, d, base);
-    }
-}
-
-/// A cylinder along `axis` (0 X, 2 Z) from `base`, `len` long; `stripes`: (count, turn, helix
-/// angle) paints that many flutes darker, turned by `turn` radians.
-fn cylinder(out: &mut Vec<Tri>, base: [f64; 3], axis: usize, r0: f64, r1: f64, len: f64, colour: [f32; 3], stripes: Option<(u32, f64, f64)>) {
-    let n = 28;
-    let rings = if stripes.is_some() { 8 } else { 1 };
-    let point = |a: f64, t: f64| {
-        let r = r0 + (r1 - r0) * t;
-        let (c, s) = (a.cos() * r, a.sin() * r);
-        if axis == 0 { [base[0] + len * t, base[1] + c, base[2] + s] } else { [base[0] + c, base[1] + s, base[2] + len * t] }
-    };
-    let tau = std::f64::consts::TAU;
-    for ring in 0..rings {
-        let (t0, t1) = (ring as f64 / rings as f64, (ring + 1) as f64 / rings as f64);
-        for k in 0..n {
-            let (a0, a1) = (tau * k as f64 / n as f64, tau * (k + 1) as f64 / n as f64);
-            let mut col = colour;
-            if let Some((flutes, turn, helix)) = stripes
-                && flutes > 0
-            {
-                // Where this facet sits round the tool, twisted up the flute length.
-                let twist = len * (t0 + t1) / 2.0 * helix.tan() / r0.max(0.1);
-                let pitch = tau / f64::from(flutes);
-                let at = ((a0 + a1) / 2.0 + turn + twist).rem_euclid(pitch) / pitch;
-                if at < 0.38 {
-                    col = [colour[0] * 0.45, colour[1] * 0.45, colour[2] * 0.5];
-                }
-            }
-            quad(out, point(a0, t0), point(a1, t0), point(a1, t1), point(a0, t1), col);
-        }
-    }
-    // The ends.
-    let c0 = base;
-    let c1 = if axis == 0 { [base[0] + len, base[1], base[2]] } else { [base[0], base[1], base[2] + len] };
-    for k in 0..n {
-        let (a0, a1) = (tau * k as f64 / n as f64, tau * (k + 1) as f64 / n as f64);
-        let (p0, p1) = (point(a0, 0.0), point(a1, 0.0));
-        out.push(([c0, p0, p1], shade(c0, p0, p1, colour)));
-        let (q0, q1) = (point(a0, 1.0), point(a1, 1.0));
-        out.push(([c1, q0, q1], shade(c1, q0, q1, colour)));
-    }
-}
-
-/// A little pseudo-random number in [0, 1) from a seed.
-fn hash(n: u64) -> f64 {
+fn hash(n: u64) -> f32 {
     let mut x = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x ^= x >> 29;
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^= x >> 32;
-    (x % 10_000) as f64 / 10_000.0
+    (x % 10_000) as f32 / 10_000.0
 }
 
-/// The 3D view: the machine (table, column and head; a lathe's chuck and turret; a cutting
-/// table's gantry), the stock as it is being cut, the tool turning in its holder, and chips
-/// flying where it cuts, seen from the angles and closeness set on the controls.
+/// The 3D view: the machine, the stock as it is being cut and the tool in its holder, drawn with
+/// depth and light (see `sim_render`), from the angles and closeness on the controls.
 pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
+    use crate::sim_render::{self as sr, CutterLook, mats};
+    use solidcraft_engine::doc::cam_tools::ToolType;
     let Some(st) = app.draft2d.sim.as_mut() else { return };
     if !st.view3d {
         return;
     }
     let wall = ui.input(|i| i.time);
+    let pos = st.sim.at(st.time);
+    let seg = pos.and_then(|(_, i)| st.sim.segs.get(i).copied());
+    let tool_no = seg.map_or(0, |s| s.tool);
+    let tool = st.tools.iter().find(|t| t.number == tool_no).cloned();
+    let cutter = st.cutter(tool_no);
+    let rpm = seg.map_or(0.0, |s| s.rpm);
+    let cutting = seg.is_some_and(|s| !s.rapid);
+    // Shown turning slower than it does (once a second for each 3000 rpm), or it would only flicker.
+    let turn = (wall * std::f64::consts::TAU * (rpm / 3000.0)).rem_euclid(std::f64::consts::TAU) as f32;
+    let mut sc = sr::Scene::default();
+    // What the camera looks at, and how big the scene is.
+    let mut centre = [0.0f32; 3];
+    let mut size = 200.0f32;
+    let p3 = pos.map(|(p, _)| [p[0] as f32, p[1] as f32, p[2] as f32]);
+    if let Some(stock) = &st.stock {
+        let (x0, y0) = (stock.lo.x as f32, stock.lo.y as f32);
+        let (x1, y1) = (x0 + (stock.nx as f64 * stock.cell) as f32, y0 + (stock.ny as f64 * stock.cell) as f32);
+        let zb = stock.bottom as f32;
+        let (w, d) = (x1 - x0, y1 - y0);
+        size = w.max(d).max(60.0);
+        centre = [(x0 + x1) / 2.0, (y0 + y1) / 2.0, zb / 2.0];
+        let (tx0, tx1, ty0, ty1) = (x0 - 0.3 * w - 60.0, x1 + 0.3 * w + 60.0, y0 - 0.25 * d - 50.0, y1 + 0.25 * d + 50.0);
+        let beam = st.kind == SimKind::Beam;
+        if beam {
+            // A cutting table: slats under the sheet, side rails, the gantry and the head.
+            sc.cuboid([tx0, ty0, zb - 120.0], [tx1, ty1, zb - 60.0], mats::PAINT_DARK);
+            let n = ((tx1 - tx0) / 25.0) as usize;
+            for k in 0..=n.min(200) {
+                let x = tx0 + 25.0 * k as f32;
+                sc.cuboid([x - 1.0, ty0, zb - 60.0], [x + 1.0, ty1, zb - 0.2], mats::IRON);
+            }
+            for y in [ty0 - 40.0, ty1 + 10.0] {
+                sc.cuboid([tx0, y, zb - 120.0], [tx1, y + 30.0, zb + 40.0], mats::PAINT);
+            }
+            if let Some(p) = p3 {
+                sc.cuboid([p[0] - 40.0, ty0 - 40.0, 140.0], [p[0] + 40.0, ty1 + 40.0, 210.0], mats::PAINT);
+                sc.cuboid([p[0] - 45.0, ty0 - 40.0, 140.0], [p[0] + 45.0, ty1 + 40.0, 146.0], mats::ACCENT);
+                sc.revolve([p[0], p[1], 3.0], [0.0, 0.0, 1.0], &[(2.0, 0.0), (8.0, 14.0), (14.0, 24.0), (22.0, 30.0), (22.0, 140.0)], 32, mats::STEEL, None, None);
+                if cutting {
+                    for k in 0..40u64 {
+                        let seed = (wall * 30.0) as u64 * 97 + k;
+                        let a = hash(seed) * std::f32::consts::TAU;
+                        let r = 1.0 + hash(seed + 7) * 14.0;
+                        let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, zb - 1.0 - hash(seed + 13) * 40.0];
+                        sc.glow_tri(c, [c[0] + 0.8, c[1], c[2] - 3.0], [c[0], c[1] + 0.8, c[2] - 3.0], mats::HOT);
+                    }
+                    sc.glow_tri([p[0] - 0.8, p[1], 3.0], [p[0] + 0.8, p[1], 3.0], [p[0], p[1], zb], mats::HOT);
+                }
+            }
+        } else {
+            sr::table(&mut sc, [tx0, ty0, zb - 120.0], [tx1, ty1, zb], 63.0);
+            for (cx, cy, dir) in [(x0 + 0.25 * w, y0, -1.0f32), (x0 + 0.75 * w, y0, -1.0), (x0 + 0.25 * w, y1, 1.0), (x0 + 0.75 * w, y1, 1.0)] {
+                sr::clamp(&mut sc, [cx, cy, zb], 0.0, dir);
+            }
+            // The column behind the table.
+            let cy0 = ty1 + 140.0;
+            sc.cuboid([centre[0] - 220.0, cy0, zb - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
+            sc.cuboid([centre[0] - 221.0, cy0 - 1.0, 300.0], [centre[0] + 221.0, cy0 + 10.0, 330.0], mats::ACCENT);
+            if let Some(p) = p3 {
+                let t = tool.as_ref();
+                let stick = t.map_or(30.0, |t| t.stickout) as f32;
+                let look = match t.map(|t| t.kind) {
+                    Some(ToolType::BallMill) => CutterLook::Ball,
+                    Some(ToolType::BullMill) => CutterLook::Bull,
+                    Some(ToolType::Drill) => CutterLook::Drill,
+                    Some(ToolType::SpotDrill) => CutterLook::Spot,
+                    Some(ToolType::Tap) => CutterLook::Tap,
+                    Some(ToolType::ChamferMill) => CutterLook::Chamfer,
+                    Some(ToolType::FaceMill) => CutterLook::FaceMill,
+                    _ => CutterLook::EndMill,
+                };
+                let d = (cutter.r * 2.0) as f32;
+                sr::cutter(
+                    &mut sc,
+                    p,
+                    look,
+                    d,
+                    cutter.corner as f32,
+                    t.map_or(3, |t| t.flutes),
+                    t.map_or(stick, |t| t.flute_length as f32),
+                    stick,
+                    t.map_or(1.0, |t| t.pitch as f32),
+                    turn,
+                );
+                let (hd, hl) = t.map_or((50.0, 60.0), |t| (t.holder_diameter as f32, t.holder_length as f32));
+                let top = sr::holder(&mut sc, [p[0], p[1], p[2] + stick], d, hd, hl, turn);
+                if st.zoom < 4.0 {
+                    sr::spindle_head(&mut sc, [p[0], p[1], p[2] + stick + top - 40.0], hd, cy0);
+                }
+                if cutting && p[2] < 0.3 {
+                    // Chips: little curls thrown off the edges.
+                    for k in 0..36u64 {
+                        let seed = (wall * 24.0) as u64 * 131 + k;
+                        let a = hash(seed) * std::f32::consts::TAU;
+                        let r = d / 2.0 + 1.0 + hash(seed + 5) * (8.0 + d);
+                        let z = p[2].max(-1.0) + hash(seed + 11) * 10.0;
+                        let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, z];
+                        let s = 0.4 + hash(seed + 17) * 0.8;
+                        sc.flat(c, [c[0] + s, c[1] + s * 0.4, c[2] + s * 0.3], [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], mats::CHIP);
+                        sc.flat(c, [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], [c[0] - s, c[1] + s * 0.2, c[2] + s * 0.2], mats::CHIP);
+                    }
+                }
+            }
+        }
+        // The stock: close up only the cells round the tool, as fine as they are; else at most
+        // about 180 cells a side.
+        let (mut i0, mut i1, mut j0, mut j1) = (0usize, stock.nx, 0usize, stock.ny);
+        if st.zoom > 1.5
+            && let Some(p) = p3
+        {
+            let half = size / st.zoom as f32 * 0.9;
+            let (ci, cj, hc) = (((p[0] - x0) / stock.cell as f32) as i64, ((p[1] - y0) / stock.cell as f32) as i64, (half / stock.cell as f32) as i64);
+            i0 = (ci - hc).clamp(0, stock.nx as i64) as usize;
+            i1 = (ci + hc).clamp(0, stock.nx as i64) as usize;
+            j0 = (cj - hc).clamp(0, stock.ny as i64) as usize;
+            j1 = (cj + hc).clamp(0, stock.ny as i64) as usize;
+        }
+        let step = (i1.saturating_sub(i0).max(j1.saturating_sub(j0)) / 180).max(1);
+        let cols: Vec<usize> = (i0..i1).step_by(step).chain(std::iter::once(i1.saturating_sub(1))).collect();
+        let rows: Vec<usize> = (j0..j1).step_by(step).chain(std::iter::once(j1.saturating_sub(1))).collect();
+        let mut pts = Vec::with_capacity(rows.len() * cols.len());
+        let mut ms = Vec::with_capacity(rows.len() * cols.len());
+        for j in &rows {
+            for i in &cols {
+                let h = stock.h.get(j * stock.nx + i).copied().unwrap_or(0.0).max(stock.bottom as f32);
+                pts.push([x0 + (*i as f32 + 0.5) * stock.cell as f32, y0 + (*j as f32 + 0.5) * stock.cell as f32, h]);
+                ms.push(if h <= zb + 0.01 {
+                    if beam { mats::IRON } else { mats::TABLE }
+                } else if h < -0.01 {
+                    // Machined faces, a shade darker the deeper they are.
+                    let f = 1.0 - 0.25 * (h / zb).clamp(0.0, 1.0);
+                    sr::Mat { col: [mats::CUT.col[0] * f, mats::CUT.col[1] * f, mats::CUT.col[2] * f], ..mats::CUT }
+                } else {
+                    mats::STOCK
+                });
+            }
+        }
+        sc.grid(&pts, &ms, rows.len(), cols.len(), false);
+        if st.zoom <= 1.5 {
+            // The block's sides, following its edge.
+            let edge = |a: usize, b: usize| (pts[a], pts[b]);
+            let (nr, nc) = (rows.len(), cols.len());
+            let mut sides = Vec::new();
+            for c in 0..nc - 1 {
+                sides.push(edge(c, c + 1));
+                sides.push(edge((nr - 1) * nc + c + 1, (nr - 1) * nc + c));
+            }
+            for r in 0..nr - 1 {
+                sides.push(edge((r + 1) * nc, r * nc));
+                sides.push(edge(r * nc + nc - 1, (r + 1) * nc + nc - 1));
+            }
+            for (a, b) in sides {
+                if a[2].max(b[2]) > zb + 0.01 {
+                    sc.quad([a[0], a[1], zb], [b[0], b[1], zb], b, a, mats::STOCK);
+                }
+            }
+        }
+    }
+    if let Some(bar) = &st.bar {
+        let x0 = bar.x0 as f32;
+        let x1 = x0 + (bar.r.len() as f64 * bar.cell) as f32;
+        let r_bar = bar.r.iter().copied().fold(1.0, f64::max) as f32;
+        size = (x1 - x0).max(r_bar * 4.0) * 0.75 + 40.0;
+        centre = [(x0 + x1) / 2.0 - 20.0, r_bar * 0.5, 0.0];
+        // The bed, headstock and chuck.
+        let bed_z = -r_bar * 2.5 - 90.0;
+        sc.cuboid([x0 - 260.0, -r_bar * 3.0 - 120.0, bed_z - 80.0], [x1 + 220.0, r_bar * 3.0 + 260.0, bed_z], mats::PAINT_DARK);
+        sc.cuboid([x0 - 260.0, -r_bar * 3.0 - 100.0, bed_z], [x0 - 130.0, r_bar * 3.0 + 100.0, r_bar * 3.0 + 120.0], mats::PAINT);
+        sc.cuboid([x0 - 262.0, -r_bar * 3.0 - 102.0, r_bar * 1.5], [x0 - 128.0, r_bar * 3.0 + 102.0, r_bar * 1.5 + 14.0], mats::ACCENT);
+        let spin = (wall * std::f64::consts::TAU * (rpm / 3000.0)).rem_euclid(std::f64::consts::TAU) as f32;
+        sr::chuck(&mut sc, x0 - 10.0, r_bar * 1.9 + 45.0, r_bar.min(bar.r.first().copied().unwrap_or(10.0) as f32), spin);
+        // The bar as it is now, turned round its axis.
+        let step = (bar.r.len() / 220).max(1);
+        let mut prof: Vec<(f32, f32)> = Vec::new();
+        let mut last = -1.0f32;
+        for (i, r) in bar.r.iter().enumerate().step_by(step) {
+            let r = *r as f32;
+            let x = (i as f64 * bar.cell) as f32;
+            if (r - last).abs() > 1e-3 && last >= 0.0 {
+                prof.push((last, x));
+            }
+            prof.push((r, x));
+            last = r;
+        }
+        prof.push((last.max(0.0), x1 - x0));
+        let streak = move |t: f32, _h: f32| if ((t + spin) * 9.0).sin() > 0.97 { mats::CUT } else { mats::STEEL };
+        sc.revolve([x0 - 10.0, 0.0, 0.0], [1.0, 0.0, 0.0], &prof.iter().map(|(r, x)| (*r, x + 10.0)).collect::<Vec<_>>(), 56, mats::STEEL, None, Some(&streak));
+        if let Some(p) = p3 {
+            sr::turning_tool(&mut sc, [p[0], p[1], 0.0]);
+            if cutting {
+                for k in 0..30u64 {
+                    let seed = (wall * 24.0) as u64 * 131 + k;
+                    let a = hash(seed) * std::f32::consts::TAU;
+                    let r = 2.0 + hash(seed + 5) * 18.0;
+                    let c = [p[0] + 3.0 + a.cos() * r * 0.4, p[1] + 3.0 + hash(seed + 9) * 16.0, a.sin() * r];
+                    let s = 0.6 + hash(seed + 17) * 1.4;
+                    sc.flat(c, [c[0] + s, c[1] + s * 0.5, c[2]], [c[0], c[1] + s, c[2] + s * 0.7], sr::Mat::new(0.45, 0.50, 0.70, 0.9, 60.0));
+                }
+            }
+        }
+    }
+    if sc.tri.is_empty() {
+        return;
+    }
+    // The camera: round the work, or close round the tool.
+    let (yaw, pitch) = (st.yaw.to_radians() as f32, st.pitch.to_radians() as f32);
+    let target = match p3 {
+        Some(p) if st.zoom > 1.5 => p,
+        _ => centre,
+    };
+    let dist = size * 2.1 / st.zoom as f32 + 40.0;
+    let dir = [pitch.cos() * yaw.sin(), -pitch.cos() * yaw.cos(), pitch.sin()];
+    let cam = sr::Camera { eye: [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist], target, fov: 38f32.to_radians() };
+    let ppp = ui.ctx().pixels_per_point();
+    let (w, h) = (((rect.width() * ppp) as usize).clamp(16, 1400), ((rect.height() * ppp) as usize).clamp(16, 900));
+    // Sharper (four samples a pixel) when standing still.
+    let ss = if st.playing { 1 } else { 2 };
+    let img = sr::render(&sc, &cam, w, h, ss);
+    let opts = egui::TextureOptions::LINEAR;
+    match st.tex3d.as_mut() {
+        Some(t) => t.set(img, opts),
+        None => st.tex3d = Some(ui.ctx().load_texture("draft2d_sim_3d", img, opts)),
+    }
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(30, 35, 43));
-    // Turn, tilt and closeness on the right.
+    if let Some(t) = &st.tex3d {
+        painter.image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    // Closeness, turn and tilt on the right.
     for (k, (value, range, tip, log)) in
         [(&mut st.zoom, 1.0..=16.0, "Closer: follow the tool", true), (&mut st.yaw, -180.0..=180.0, "Turn", false), (&mut st.pitch, 5.0..=89.0, "Tilt", false)].into_iter().enumerate()
     {
@@ -530,279 +685,18 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         child.spacing_mut().slider_width = (r.height() - 30.0).max(40.0);
         child.add(egui::Slider::new(value, range).vertical().logarithmic(log).show_value(false)).on_hover_text(tip);
     }
-    let (yaw, pitch) = (st.yaw.to_radians(), st.pitch.to_radians());
-    let view = |p: [f64; 3]| {
-        let (s, c) = yaw.sin_cos();
-        let (x, y) = (p[0] * c - p[1] * s, p[0] * s + p[1] * c);
-        let (sp, cp) = pitch.sin_cos();
-        (x, y * cp + p[2] * sp, -y * sp + p[2] * cp)
-    };
-    let pos = st.sim.at(st.time);
-    let seg = pos.and_then(|(_, i)| st.sim.segs.get(i).copied());
-    let tool_no = seg.map_or(0, |s| s.tool);
-    let tool = st.tools.iter().find(|t| t.number == tool_no).cloned();
-    let cutter = st.cutter(tool_no);
-    let rpm = seg.map_or(0.0, |s| s.rpm);
-    // Drawn in layers: the machine behind, then the stock, then the tool and head, then chips.
-    let (mut back, mut work, mut front, mut chips): (Vec<Tri>, Vec<Tri>, Vec<Tri>, Vec<Tri>) = Default::default();
-    let metal = [178.0f32, 188.0, 200.0];
-    let cut = [120.0f32, 172.0, 236.0];
-    let paint = [62.0f32, 120.0, 98.0];
-    let iron = [92.0f32, 98.0, 108.0];
-    let tool_col = [236.0f32, 186.0, 70.0];
-    // What the view is fitted round.
-    let (mut flo, mut fhi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
-    let mut grow = |p: [f64; 3]| {
-        let (x, y, _) = view(p);
-        flo = (flo.0.min(x), flo.1.min(y));
-        fhi = (fhi.0.max(x), fhi.1.max(y));
-    };
-    // The spin shown: the real speed is far too fast to see, so it turns once a second for
-    // every 3000 rpm (the real speed is written on the controls).
-    let turn = wall * std::f64::consts::TAU * (rpm / 3000.0);
-    let cutting = seg.is_some_and(|s| !s.rapid);
-    if let Some(stock) = &st.stock {
-        let (x0, y0) = (stock.lo.x, stock.lo.y);
-        let (x1, y1) = (x0 + stock.nx as f64 * stock.cell, y0 + stock.ny as f64 * stock.cell);
-        let zb = stock.bottom;
-        let (w, d) = (x1 - x0, y1 - y0);
-        // The machine: a table under the stock with T-slots, a column behind, the head on it.
-        let (tx0, tx1, ty0, ty1) = (x0 - 0.35 * w - 40.0, x1 + 0.35 * w + 40.0, y0 - 0.2 * d - 30.0, y1 + 0.2 * d + 30.0);
-        let tz = zb - 35.0;
-        if st.kind == SimKind::Beam {
-            // A cutting table: slats under the sheet, rails and a gantry across.
-            cuboid(&mut back, [tx0, ty0, tz - 60.0], [tx1, ty1, tz], iron);
-            let slats = 14;
-            for k in 0..=slats {
-                let x = tx0 + (tx1 - tx0) * k as f64 / slats as f64;
-                cuboid(&mut back, [x - 1.5, ty0, tz], [x + 1.5, ty1, zb], [70.0, 74.0, 80.0]);
-            }
-            for y in [ty0 - 25.0, ty1 + 5.0] {
-                cuboid(&mut back, [tx0, y, tz], [tx1, y + 20.0, tz + 40.0], paint);
-            }
-            if let Some((p, _)) = pos {
-                cuboid(&mut front, [p[0] - 30.0, ty0 - 25.0, 90.0], [p[0] + 30.0, ty1 + 25.0, 130.0], paint);
-                cuboid(&mut front, [p[0] - 22.0, p[1] - 22.0, 20.0], [p[0] + 22.0, p[1] + 22.0, 90.0], [220.0, 225.0, 230.0]);
-                cylinder(&mut front, [p[0], p[1], 2.0], 2, 3.0, 9.0, 18.0, [190.0, 150.0, 70.0], None);
-                if cutting {
-                    // The beam and sparks under the sheet.
-                    for k in 0..18u64 {
-                        let seed = (wall * 30.0) as u64 * 97 + k;
-                        let (a, r, z) = (hash(seed) * std::f64::consts::TAU, 2.0 + hash(seed + 7) * 10.0, zb - 2.0 - hash(seed + 13) * 25.0);
-                        let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, z];
-                        chips.push(([c, [c[0] + 1.2, c[1], c[2] - 2.5], [c[0], c[1] + 1.2, c[2] - 2.5]], Color32::from_rgb(255, 170 + (hash(seed + 3) * 80.0) as u8, 60)));
-                    }
-                }
-            }
-        } else {
-            cuboid(&mut back, [tx0, ty0, tz - 60.0], [tx1, ty1, tz], iron);
-            cuboid(&mut back, [tx0, ty0, tz], [tx1, ty1, tz + 1.0], [150.0, 156.0, 166.0]);
-            let slots = 5;
-            for k in 1..slots {
-                let y = ty0 + (ty1 - ty0) * k as f64 / slots as f64;
-                cuboid(&mut back, [tx0, y - 6.0, tz + 1.0], [tx1, y + 6.0, tz + 1.2], [40.0, 44.0, 50.0]);
-            }
-            // Clamps holding the block down on two sides.
-            for (cx, sy) in [(x0 + 0.25 * w, y0 - 14.0), (x0 + 0.75 * w, y0 - 14.0), (x0 + 0.25 * w, y1 + 2.0), (x0 + 0.75 * w, y1 + 2.0)] {
-                cuboid(&mut back, [cx - 12.0, sy, tz + 1.0], [cx + 12.0, sy + 12.0, 6.0], [60.0, 64.0, 72.0]);
-            }
-            // The column behind and the head on it, at the tool.
-            let cy0 = ty1 + 40.0;
-            // See-through, so the work under them stays in view.
-            let mut column = Vec::new();
-            cuboid(&mut column, [(tx0 + tx1) / 2.0 - 160.0, cy0, tz - 60.0], [(tx0 + tx1) / 2.0 + 160.0, cy0 + 220.0, 520.0], paint);
-            back.extend(column.into_iter().map(|(t, c)| (t, c.gamma_multiply(0.55))));
-            if let Some((p, _)) = pos {
-                let stick = tool.as_ref().map_or(30.0, |t| t.stickout);
-                let (hd, hl) = tool.as_ref().map_or((50.0, 60.0), |t| (t.holder_diameter, t.holder_length));
-                // The tool, its flutes turning, and the holder with its taper and flange.
-                let flutes = tool.as_ref().map_or(2, |t| t.flutes);
-                let flute_len = tool.as_ref().map_or(stick, |t| t.flute_length.min(stick));
-                cylinder(&mut front, [p[0], p[1], p[2]], 2, cutter.r, cutter.r, flute_len, tool_col, Some((flutes, turn, 30f64.to_radians())));
-                cylinder(&mut front, [p[0], p[1], p[2] + flute_len], 2, cutter.r * 0.92, cutter.r * 0.92, stick - flute_len, [205.0, 208.0, 214.0], None);
-                let hz = p[2] + stick;
-                cylinder(&mut front, [p[0], p[1], hz], 2, cutter.r + 6.0, hd / 2.0, hl * 0.6, [120.0, 125.0, 135.0], None);
-                cylinder(&mut front, [p[0], p[1], hz + hl * 0.6], 2, hd / 2.0 + 8.0, hd / 2.0 + 8.0, 14.0, [85.0, 90.0, 100.0], None);
-                // The spindle nose and the head reaching from the column.
-                let nz = hz + hl * 0.6 + 14.0;
-                cylinder(&mut front, [p[0], p[1], nz], 2, hd / 2.0 + 18.0, hd / 2.0 + 18.0, 60.0, [215.0, 218.0, 224.0], None);
-                if st.zoom < 3.0 {
-                    let mut head = Vec::new();
-                    cuboid(&mut head, [p[0] - 95.0, p[1] - 85.0, nz + 60.0], [p[0] + 95.0, cy0, nz + 300.0], paint);
-                    front.extend(head.into_iter().map(|(t, c)| (t, c.gamma_multiply(0.45))));
-                }
-                if cutting && p[2] < 0.3 {
-                    // Chips thrown off the cutting edges.
-                    for k in 0..26u64 {
-                        let seed = (wall * 24.0) as u64 * 131 + k;
-                        let a = hash(seed) * std::f64::consts::TAU;
-                        let r = cutter.r + 1.0 + hash(seed + 5) * (6.0 + cutter.r);
-                        let z = p[2].max(-1.0) + hash(seed + 11) * 8.0;
-                        let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, z];
-                        let s = 0.3 + hash(seed + 17) * 0.6;
-                        let col = if hash(seed + 23) < 0.5 { Color32::from_rgb(220, 226, 236) } else { Color32::from_rgb(200, 160, 90) };
-                        chips.push(([c, [c[0] + s, c[1] + s * 0.4, c[2] + s * 0.3], [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.6]], col));
-                    }
-                }
-            }
-        }
-        // The fit: the table (whole) or round the tool (close).
-        for p in [[tx0, ty0, tz], [tx1, ty0, tz], [tx1, ty1, tz], [tx0, ty1, tz], [tx0, ty0, 60.0], [tx1, ty1, 60.0]] {
-            grow(p);
-        }
-        // The stock: close up only the cells round the tool, as fine as they are; else at most
-        // about 150 cells a side.
-        let (mut i0, mut i1, mut j0, mut j1) = (0usize, stock.nx, 0usize, stock.ny);
-        if st.zoom > 1.5
-            && let Some((p, _)) = pos
-        {
-            let half = (tx1 - tx0).max(ty1 - ty0) / st.zoom * 0.7;
-            let (ci, cj, hc) = (((p[0] - x0) / stock.cell) as i64, ((p[1] - y0) / stock.cell) as i64, (half / stock.cell) as i64);
-            i0 = (ci - hc).clamp(0, stock.nx as i64) as usize;
-            i1 = (ci + hc).clamp(0, stock.nx as i64) as usize;
-            j0 = (cj - hc).clamp(0, stock.ny as i64) as usize;
-            j1 = (cj + hc).clamp(0, stock.ny as i64) as usize;
-        }
-        let step = ((i1.saturating_sub(i0)).max(j1.saturating_sub(j0)) / 150).max(1);
-        let (gx, gy) = ((i1.saturating_sub(i0)).div_ceil(step) + 1, (j1.saturating_sub(j0)).div_ceil(step) + 1);
-        let cell_at = |gi: usize, gj: usize| ((i0 + gi * step).min(stock.nx - 1), (j0 + gj * step).min(stock.ny - 1));
-        let at = |gi: usize, gj: usize| -> [f64; 3] {
-            let (i, j) = cell_at(gi, gj);
-            let h = f64::from(stock.h.get(j * stock.nx + i).copied().unwrap_or(0.0)).max(zb);
-            [stock.lo.x + (i as f64 + 0.5) * stock.cell, stock.lo.y + (j as f64 + 0.5) * stock.cell, h]
-        };
-        for gj in 0..gy.saturating_sub(1) {
-            for gi in 0..gx.saturating_sub(1) {
-                let (a, b, c, dd) = (at(gi, gj), at(gi + 1, gj), at(gi + 1, gj + 1), at(gi, gj + 1));
-                let lowest = a[2].min(b[2]).min(c[2]).min(dd[2]);
-                if a[2].max(b[2]).max(c[2]).max(dd[2]) <= zb + 0.01 {
-                    continue;
-                }
-                let base = if lowest < -0.01 {
-                    let f = (lowest / zb).clamp(0.0, 1.0) as f32;
-                    [cut[0] - 50.0 * f, cut[1] - 40.0 * f, cut[2] - 10.0 * f]
-                } else {
-                    metal
-                };
-                quad(&mut work, a, b, c, dd, base);
-            }
-        }
-        if st.zoom <= 1.5 {
-            for (a, b) in [([x0, y0], [x1, y0]), ([x1, y0], [x1, y1]), ([x1, y1], [x0, y1]), ([x0, y1], [x0, y0])] {
-                quad(&mut work, [a[0], a[1], zb], [b[0], b[1], zb], [b[0], b[1], 0.0], [a[0], a[1], 0.0], metal);
-            }
-        }
-    }
-    if let Some(bar) = &st.bar {
-        let r_max = bar.r.iter().copied().fold(1.0, f64::max);
-        let x0 = bar.x0;
-        let x1 = x0 + bar.r.len() as f64 * bar.cell;
-        // The lathe: bed, headstock, the chuck and its jaws gripping the bar, the turret.
-        let bed_z = -r_max * 2.2 - 40.0;
-        cuboid(&mut back, [x0 - 160.0, -r_max * 2.5 - 60.0, bed_z - 50.0], [x1 + 140.0, r_max * 3.0 + 80.0, bed_z], iron);
-        cuboid(&mut back, [x0 - 160.0, -r_max * 2.5 - 40.0, bed_z], [x0 - 60.0, r_max * 2.5 + 40.0, r_max * 2.5 + 40.0], paint);
-        let spin = wall * std::f64::consts::TAU * (rpm / 3000.0);
-        cylinder(&mut back, [x0 - 60.0, 0.0, 0.0], 0, r_max * 1.9 + 10.0, r_max * 1.9 + 10.0, 50.0, [120.0, 126.0, 136.0], Some((3, spin, 0.0)));
-        for k in 0..3 {
-            let a = spin + std::f64::consts::TAU * f64::from(k) / 3.0;
-            let (c, s) = (a.cos(), a.sin());
-            let mid = [x0 - 5.0, c * (r_max + 8.0), s * (r_max + 8.0)];
-            cuboid(&mut back, [mid[0] - 15.0, mid[1] - 7.0, mid[2] - 7.0], [mid[0] + 15.0, mid[1] + 7.0, mid[2] + 7.0], [70.0, 74.0, 82.0]);
-        }
-        for p in [[x0 - 160.0, -r_max * 2.5 - 60.0, bed_z], [x1 + 140.0, r_max * 3.0 + 80.0, bed_z], [x0, 0.0, r_max * 2.5 + 40.0]] {
-            grow(p);
-        }
-        // The bar turned round its axis, its surface streaked as it spins.
-        let n_round = 40;
-        let step = (bar.r.len() / 180).max(1);
-        let idx: Vec<usize> = (0..bar.r.len()).step_by(step).chain(std::iter::once(bar.r.len() - 1)).collect();
-        let ring = |x: f64, r: f64, k: usize| {
-            let a = std::f64::consts::TAU * k as f64 / n_round as f64;
-            [x, r * a.cos(), r * a.sin()]
-        };
-        for w in idx.windows(2) {
-            let (i, j) = (w[0], w[1]);
-            let (xa, xb) = (x0 + i as f64 * bar.cell, x0 + (j + 1) as f64 * bar.cell);
-            let (ra, rb) = (bar.r.get(i).copied().unwrap_or(0.0), bar.r.get(j).copied().unwrap_or(0.0));
-            for k in 0..n_round {
-                let shine = if (k + (spin * 6.0) as usize).is_multiple_of(10) { 1.12 } else { 1.0 };
-                let col = [metal[0] * shine, metal[1] * shine, metal[2] * shine];
-                quad(&mut work, ring(xa, ra, k), ring(xb, rb, k), ring(xb, rb, k + 1), ring(xa, ra, k + 1), col);
-                // Steps between radii as flat rings.
-                if (ra - rb).abs() > 1e-6 {
-                    quad(&mut work, ring(xb, ra, k), ring(xb, rb, k), ring(xb, rb, k + 1), ring(xb, ra, k + 1), col);
-                }
-            }
-        }
-        if let Some((p, _)) = pos {
-            // The insert at the point, its holder and the turret above (on the radius side).
-            let tip = [p[0], p[1], 0.0];
-            let s = 8.0;
-            front.push(([tip, [tip[0] + s * 0.4, tip[1] + s, -2.0], [tip[0] + s * 1.2, tip[1] + s * 0.4, -2.0]], Color32::from_rgb(240, 200, 80)));
-            front.push(([tip, [tip[0] + s * 0.4, tip[1] + s, 2.0], [tip[0] + s * 1.2, tip[1] + s * 0.4, 2.0]], Color32::from_rgb(210, 170, 60)));
-            cuboid(&mut front, [tip[0] + 2.0, tip[1] + 5.0, -10.0], [tip[0] + 22.0, tip[1] + 90.0, 10.0], [90.0, 95.0, 105.0]);
-            cuboid(&mut front, [tip[0] - 40.0, tip[1] + 90.0, -60.0], [tip[0] + 80.0, tip[1] + 170.0, 60.0], paint);
-            if cutting {
-                for k in 0..22u64 {
-                    let seed = (wall * 24.0) as u64 * 131 + k;
-                    let a = hash(seed) * std::f64::consts::TAU;
-                    let r = 2.0 + hash(seed + 5) * 14.0;
-                    let c = [p[0] + 3.0 + a.cos() * r * 0.5, p[1] + 2.0 + hash(seed + 9) * 12.0, a.sin() * r];
-                    let sz = 0.8 + hash(seed + 17) * 1.6;
-                    chips.push(([c, [c[0] + sz, c[1] + sz * 0.5, c[2]], [c[0], c[1] + sz, c[2] + sz * 0.7]], Color32::from_rgb(120, 150, 210)));
-                }
-            }
-        }
-    }
-    let total = back.len() + work.len() + front.len() + chips.len();
-    if total == 0 || !flo.0.is_finite() {
-        return;
-    }
-    // Scale to fit (fixed by the machine, so it does not jump), closer by the zoom, and close up
-    // centred on the tool.
-    let inner = rect.shrink2(vec2(90.0, 100.0));
-    let base_scale = (f64::from(inner.width()) / (fhi.0 - flo.0).max(1e-6)).min(f64::from(inner.height()) / (fhi.1 - flo.1).max(1e-6));
-    let scale = (base_scale * st.zoom) as f32;
-    let mid = match pos {
-        Some((p, _)) if st.zoom > 1.5 => {
-            let (x, y, _) = view(p);
-            (x, y)
-        }
-        _ => ((flo.0 + fhi.0) / 2.0, (flo.1 + fhi.1) / 2.0),
-    };
-    let to = |p: (f64, f64)| pos2(inner.center().x + ((p.0 - mid.0) as f32) * scale, inner.center().y + 40.0 - ((p.1 - mid.1) as f32) * scale);
-    let mut mesh = egui::Mesh::default();
-    let add = |list: &Vec<Tri>, mesh: &mut egui::Mesh| {
-        let mut keyed: Vec<(f64, [(f64, f64); 3], Color32)> = list
-            .iter()
-            .map(|(t, c)| {
-                let v = [view(t[0]), view(t[1]), view(t[2])];
-                ((v[0].2 + v[1].2 + v[2].2) / 3.0, [(v[0].0, v[0].1), (v[1].0, v[1].1), (v[2].0, v[2].1)], *c)
-            })
-            .collect();
-        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, t, colour) in keyed.iter().take(400_000) {
-            let b = mesh.vertices.len() as u32;
-            for p in t {
-                mesh.colored_vertex(to(*p), *colour);
-            }
-            mesh.add_triangle(b, b + 1, b + 2);
-        }
-    };
-    add(&back, &mut mesh);
-    add(&work, &mut mesh);
-    add(&front, &mut mesh);
-    add(&chips, &mut mesh);
-    painter.add(egui::Shape::mesh(mesh));
-    // What the spindle really does.
     if rpm > 0.0 {
         painter.text(
             pos2(rect.min.x + 14.0, rect.max.y - 14.0),
             egui::Align2::LEFT_BOTTOM,
             format!("Spindle {rpm:.0} rpm (shown slowed)   {}", if cutting { "cutting" } else { "rapid" }),
             egui::FontId::monospace(13.0),
-            Color32::from_gray(210),
+            Color32::from_gray(225),
         );
     }
-    ui.ctx().request_repaint();
+    if st.playing {
+        ui.ctx().request_repaint();
+    } else {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    }
 }

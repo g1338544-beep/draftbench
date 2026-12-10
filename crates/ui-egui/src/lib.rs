@@ -98,6 +98,7 @@ mod material_cost;
 pub mod relation_bar;
 pub mod reveal;
 pub mod script_panel;
+pub mod sim_render;
 pub mod wcs_rotate;
 
 #[cfg(test)]
