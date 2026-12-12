@@ -2000,7 +2000,11 @@ impl SolveApp {
             let cards = shell::Cards::new(
                 full,
                 self.ui.layout,
-                toolbar::ribbon_height_rows(self.preferences.ribbon_labels, self.preferences.ribbon_icon_rows),
+                if crate::draft2d_ui::active(self) {
+                    toolbar::ribbon_height_rows(true, 1)
+                } else {
+                    toolbar::ribbon_height_rows(self.preferences.ribbon_labels, self.preferences.ribbon_icon_rows)
+                },
             );
             self.shell.cards = vec![cards.workspace, cards.ribbon];
             self.shell.history = if left_timeline {

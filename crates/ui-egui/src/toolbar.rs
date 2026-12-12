@@ -1080,8 +1080,10 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     crate::workspace::sync_context(app);
     let floating = Container::for_layout(app.ui.layout, Surface::Panel).floating();
-    let icon_rows = icon_rows(app.preferences.ribbon_icon_rows);
-    let labels = app.preferences.ribbon_labels && icon_rows == 1;
+    // The 2D page names its buttons under them, as drafting programs do.
+    let page2d_labels = crate::draft2d_ui::active(app);
+    let icon_rows = if page2d_labels { 1 } else { icon_rows(app.preferences.ribbon_icon_rows) };
+    let labels = page2d_labels || (app.preferences.ribbon_labels && icon_rows == 1);
     let button_height = if labels {
         BUTTON_HEIGHT
     } else if icon_rows > 1 {
@@ -1137,7 +1139,9 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         let render = crate::render_workspace::active(app);
         let drawing = crate::drawing_workspace::active(app);
         let page2d = crate::draft2d_ui::active(app);
-        let workspace_icon = if page2d {
+        let workspace_icon = if crate::draft2d_ui::cam_mode(app) {
+            "cam"
+        } else if page2d {
             "sketch"
         } else if render {
             "ws_render"
@@ -1155,7 +1159,9 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         ribbon_text(
             ui,
             pos2(ws.center().x, ws.top() + if labels { 69.0 } else { 50.0 }),
-            if page2d {
+            if crate::draft2d_ui::cam_mode(app) {
+                app.tr("ui.manufacture")
+            } else if page2d {
                 "2D Drafting"
             } else if drawing {
                 "Drawing"

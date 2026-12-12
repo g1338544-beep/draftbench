@@ -407,13 +407,21 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
                     .on(app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy()),
             );
             let page = crate::draft2d_ui::active(app);
+            let cam = crate::draft2d_ui::cam_mode(app);
             v.push(
                 act("ui.workspace.draft2d", "2D Drafting", "sketch")
                     .with(json!({"workspace":"draft2d"}))
-                    .key(if page { "current" } else { "" })
+                    .key(if page && !cam { "current" } else { "" })
                     .on(app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy()),
             );
-            for (w, icon) in [("Animation", "ws_animate"), ("Simulation", ""), ("Manufacture", "")] {
+            // CNC: the 2D page with its CAM side open (stock, steps, tools, check, simulation).
+            v.push(
+                act("ui.workspace.manufacture", "Manufacture", "cam")
+                    .with(json!({"workspace":"manufacture"}))
+                    .key(if cam { "current" } else { "" })
+                    .on(app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy()),
+            );
+            for (w, icon) in [("Animation", "ws_animate"), ("Simulation", "")] {
                 v.push(act("ui.workspace", w, icon).key("coming later").on(false));
             }
             v
@@ -1257,13 +1265,16 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         "ui.toolbarPin" | "ui.toolbarRemove" | "ui.toolbarReset" | "ui.toolbarCustomize" | "ui.shortcutPin" => {
             crate::toolbar_custom::run(app, &item.id, &p)
         }
-        "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.drawing" | "ui.workspace.draft2d" => {
+        "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.drawing" | "ui.workspace.draft2d" | "ui.workspace.manufacture" => {
             if let Some(workspace) = p.get("workspace").and_then(Value::as_str) {
-                if workspace != "draft2d" {
+                let page = workspace == "draft2d" || workspace == "manufacture";
+                if !page {
                     crate::draft2d_ui::leave(app);
                 }
-                let r = if workspace == "draft2d" {
-                    crate::draft2d_ui::enter(app)
+                let r = if workspace == "manufacture" {
+                    crate::draft2d_ui::enter_cam(app)
+                } else if page {
+                    crate::draft2d_ui::enter_drafting(app)
                 } else if workspace == "drawing" {
                     crate::drawing_workspace::enter(app)
                 } else {
@@ -2165,6 +2176,24 @@ mod tests {
 mod workspace_menu_tests {
     use super::*;
     use crate::scenario::{Harness, rect_of};
+
+    #[test]
+    fn manufacture_opens_the_2d_page_with_its_cam_side() {
+        let mut app = SolveApp::new(Default::default(), Default::default());
+        let list = items(&app, &Target::Workspace);
+        let m = list.iter().find(|i| i.id == "ui.workspace.manufacture").cloned().expect("Manufacture is offered");
+        assert!(m.enabled);
+        run_item(&mut app, &m, Pos2::ZERO);
+        assert!(crate::draft2d_ui::cam_mode(&app) && app.draft2d.panel_open);
+        assert_eq!(crate::workspace::visible_tabs(&app), vec!["CAM"]);
+        let list = items(&app, &Target::Workspace);
+        assert_eq!(list.iter().find(|i| i.id == "ui.workspace.manufacture").map(|i| i.shortcut.as_str()), Some("current"));
+        // 2D Drafting from there keeps the page, with its drawing ribbon and layers.
+        let d = list.iter().find(|i| i.id == "ui.workspace.draft2d").cloned().expect("2D Drafting is offered");
+        run_item(&mut app, &d, Pos2::ZERO);
+        assert!(crate::draft2d_ui::active(&app) && !crate::draft2d_ui::cam_mode(&app));
+        assert_eq!(crate::workspace::visible_tabs(&app), vec!["2D"]);
+    }
 
     #[test]
     fn workspace_titles_use_one_semibold_text_run() {

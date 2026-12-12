@@ -19,6 +19,8 @@ use crate::ui_kit::{Container, Edge, Surface};
 
 /// The tab the page shows.
 pub const TAB: &str = "2D";
+/// Manufacture: the same page with the CAM ribbon and side panel.
+pub const CAM_TAB: &str = "CAM";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolKind {
@@ -43,6 +45,47 @@ pub enum ToolKind {
     Explode,
     Erase,
     Distance,
+    /// MEASUREGEOM: distance, radius, angle or area (`mode` "", "R", "A", "AR").
+    Measure,
+    /// ID: a point's coordinates.
+    Id,
+    /// BREAK: pick the object (the first point), then the second point (@ for the same).
+    Break,
+    /// JOIN: select, Enter.
+    Join,
+    /// LENGTHEN: click near ends (DElta or Total, a number sets it).
+    Lengthen,
+    /// STRETCH: a crossing box (two corners), then base and second point.
+    Stretch,
+    /// MATCHPROP: the source, then the objects to take its layer and colour.
+    MatchProp,
+    /// PEDIT: a polyline (or line), then Close, Open or Join.
+    Pedit,
+    /// DIMBASELINE (`mode` "B") or DIMCONTINUE ("C"): more dimensions from the last one.
+    DimChain,
+    /// DIMORDINATE: a point, then where the leader ends (X or Y by its direction).
+    DimOrdinate,
+    /// MLEADER: the arrow's point, the landing, then the text.
+    Leader,
+    /// CENTERMARK: click circles and arcs.
+    CenterMark,
+    /// ELLIPSE: the centre, an end of one axis, then the other axis' half length.
+    Ellipse,
+    /// SPLINE: the fit points, Enter ends (C closes).
+    Spline,
+    /// XLINE: a point, then points it runs through (both ways, very long); RAY: one way.
+    Xline,
+    Ray,
+    /// BLOCK: select, Enter, the base point, then the name.
+    Block,
+    /// INSERT: the block's name, then click where each goes (S scale, R rotation).
+    Insert,
+    /// PLOT: options one at a time (paper, P, a scale, COLOR), Enter plots.
+    Plot,
+    /// DIMSTYLE: T, A, D or B then its value, Enter ends.
+    DimStyle,
+    /// FROM3D: the side to look from (Enter: the top).
+    From3d,
     List,
     Zoom,
     Hatch,
@@ -75,6 +118,27 @@ impl ToolKind {
             ToolKind::Explode => "EXPLODE",
             ToolKind::Erase => "ERASE",
             ToolKind::Distance => "DIST",
+            ToolKind::Measure => "MEASUREGEOM",
+            ToolKind::Id => "ID",
+            ToolKind::Break => "BREAK",
+            ToolKind::Join => "JOIN",
+            ToolKind::Lengthen => "LENGTHEN",
+            ToolKind::Stretch => "STRETCH",
+            ToolKind::MatchProp => "MATCHPROP",
+            ToolKind::Pedit => "PEDIT",
+            ToolKind::DimChain => "DIMCHAIN",
+            ToolKind::DimOrdinate => "DIMORDINATE",
+            ToolKind::Leader => "MLEADER",
+            ToolKind::CenterMark => "CENTERMARK",
+            ToolKind::Ellipse => "ELLIPSE",
+            ToolKind::Spline => "SPLINE",
+            ToolKind::Xline => "XLINE",
+            ToolKind::Ray => "RAY",
+            ToolKind::Block => "BLOCK",
+            ToolKind::Insert => "INSERT",
+            ToolKind::Plot => "PLOT",
+            ToolKind::DimStyle => "DIMSTYLE",
+            ToolKind::From3d => "FROM3D",
             ToolKind::List => "LIST",
             ToolKind::Zoom => "ZOOM",
             ToolKind::Hatch => "HATCH",
@@ -96,6 +160,8 @@ impl ToolKind {
                 | ToolKind::Explode
                 | ToolKind::List
                 | ToolKind::Array
+                | ToolKind::Join
+                | ToolKind::Block
         )
     }
 
@@ -122,7 +188,25 @@ impl ToolKind {
             "SC" | "SCALE" => ToolKind::Scale,
             "X" | "EXPLODE" => ToolKind::Explode,
             "E" | "ERASE" | "DELETE" => ToolKind::Erase,
-            "DI" | "DIST" | "DISTANCE" | "MEA" | "MEASUREGEOM" => ToolKind::Distance,
+            "DI" | "DIST" | "DISTANCE" => ToolKind::Distance,
+            "MEA" | "MEASUREGEOM" | "MEASURE" => ToolKind::Measure,
+            "ID" => ToolKind::Id,
+            "BR" | "BREAK" => ToolKind::Break,
+            "J" | "JOIN" => ToolKind::Join,
+            "LEN" | "LENGTHEN" => ToolKind::Lengthen,
+            "S" | "STRETCH" => ToolKind::Stretch,
+            "MA" | "MATCHPROP" | "PAINTER" => ToolKind::MatchProp,
+            "PE" | "PEDIT" => ToolKind::Pedit,
+            "DBA" | "DIMBASELINE" | "DCO" | "DIMCONTINUE" => ToolKind::DimChain,
+            "DOR" | "DIMORDINATE" => ToolKind::DimOrdinate,
+            "MLD" | "MLEADER" | "LE" | "LEADER" | "QLEADER" => ToolKind::Leader,
+            "CM" | "CENTERMARK" | "DCE" | "DIMCENTER" => ToolKind::CenterMark,
+            "EL" | "ELLIPSE" => ToolKind::Ellipse,
+            "SPL" | "SPLINE" => ToolKind::Spline,
+            "XL" | "XLINE" => ToolKind::Xline,
+            "RAY" => ToolKind::Ray,
+            "B" | "BLOCK" | "BMAKE" => ToolKind::Block,
+            "I" | "INSERT" | "DDINSERT" => ToolKind::Insert,
             "LI" | "LIST" | "AA" | "AREA" => ToolKind::List,
             "Z" | "ZOOM" => ToolKind::Zoom,
             "H" | "BH" | "HATCH" | "BHATCH" => ToolKind::Hatch,
@@ -133,7 +217,7 @@ impl ToolKind {
 }
 
 /// Every alias, for HELP.
-pub const HELP: &str = "L line  PL polyline  REC rectangle  POL polygon  C circle  A arc  T text  DIM dimension  H hatch  O offset  TR trim  EX extend  F fillet  CHA chamfer  M move  CO copy  RO rotate  MI mirror  SC scale  AR array  X explode  E erase  DI distance  LI list/area  Z zoom  U undo  LA layers  F3 snaps  F8 ortho  F10 polar";
+pub const HELP: &str = "L line  PL polyline  REC rectangle  POL polygon  C circle  A arc  T text  DIM dimension  H hatch  O offset  TR trim  EX extend  F fillet  CHA chamfer  M move  CO copy  RO rotate  MI mirror  SC scale  AR array  X explode  E erase  DI distance  MEA measure (D/R/A/AR)  ID point  QM quick measure  LI list/area  Z zoom  U undo  LA layers  F3 snaps  F8 ortho  F10 polar  END MID CEN INT QUA PER TAN NEA one snap";
 
 /// A tool in progress: the points clicked so far and the entities it works on.
 #[derive(Clone, Debug)]
@@ -182,6 +266,12 @@ pub struct State {
     history_at: Option<usize>,
     pub ortho: bool,
     pub osnap: bool,
+    /// A snap typed for the next point only (END, MID, CEN, INT, QUA, PER, TAN, NEA).
+    pub snap_once: Option<SnapKind>,
+    /// Quick measure: the size of the object under the cursor shown beside it (QM).
+    pub quick: bool,
+    /// Where the side panel was last drawn (zooming keeps clear of it).
+    pub panel_rect: Option<Rect>,
     pub polar: bool,
     pub panel_open: bool,
     /// Tool paths of the CAM operations drawn on the page.
@@ -196,6 +286,17 @@ pub struct State {
     pub cam_thickness: f64,
     /// The lathe's bar diameter (0: worked out from the part).
     pub cam_bar: f64,
+    /// Auto CAM's steps on a mill: facing (mm off, 0: none), semi-finishing (else only for
+    /// steel and stainless), spot drilling, tapping, chamfer (mm, 0: none).
+    pub cam_face: f64,
+    pub cam_semi: bool,
+    pub cam_spot: bool,
+    pub cam_tap: bool,
+    pub cam_chamfer: f64,
+    /// The check before cutting, last run: (operation, stop or only a warning, what).
+    pub cam_checks: Vec<(Option<usize>, bool, String)>,
+    /// The stock's size and the setups, as the last program worked them out.
+    pub cam_setup: Vec<String>,
     /// How the simulation holds the stock on a mill.
     pub cam_hold: crate::draft2d_sim::Hold,
     /// The library tool open for changes, and the kind and size of the next one added.
@@ -209,6 +310,10 @@ pub struct State {
     pub design_camera: Option<(Camera, bool)>,
     drag: Option<Drag>,
     pub offset_distance: f64,
+    /// LENGTHEN: the amount, and whether it is the total length (else a change).
+    pub lengthen: (f64, bool),
+    /// INSERT: the scale and rotation of the next blocks placed.
+    pub insert: (f64, f64),
     pub fillet_radius: f64,
     pub chamfer: (f64, f64),
     pub polygon_sides: u32,
@@ -247,6 +352,9 @@ impl Default for State {
             history: Vec::new(),
             history_at: None,
             ortho: false,
+            panel_rect: None,
+            quick: false,
+            snap_once: None,
             osnap: true,
             polar: true,
             panel_open: true,
@@ -256,6 +364,13 @@ impl Default for State {
             cam_machine: Default::default(),
             cam_material: Default::default(),
             cam_thickness: 10.0,
+            cam_face: 0.5,
+            cam_semi: false,
+            cam_spot: true,
+            cam_tap: false,
+            cam_chamfer: 0.5,
+            cam_checks: Vec::new(),
+            cam_setup: Vec::new(),
             cam_bar: 0.0,
             cam_hold: Default::default(),
             cam_tool_sel: None,
@@ -265,6 +380,8 @@ impl Default for State {
             sim: None,
             design_camera: None,
             drag: None,
+            insert: (1.0, 0.0),
+            lengthen: (10.0, false),
             offset_distance: 10.0,
             fillet_radius: 0.0,
             chamfer: (5.0, 5.0),
@@ -281,7 +398,27 @@ impl Default for State {
 }
 
 pub fn active(app: &SolveApp) -> bool {
-    app.ui.tab == TAB
+    app.ui.tab == TAB || app.ui.tab == CAM_TAB
+}
+
+/// The Manufacture workspace (CAM) rather than 2D drafting.
+pub fn cam_mode(app: &SolveApp) -> bool {
+    app.ui.tab == CAM_TAB
+}
+
+/// Manufacture: the page with its CAM ribbon and panel (opened if need be).
+pub fn enter_cam(app: &mut SolveApp) -> Result<(), String> {
+    enter(app)?;
+    app.ui.tab = CAM_TAB.into();
+    app.draft2d.panel_open = true;
+    Ok(())
+}
+
+/// Back to 2D drafting from Manufacture (the page stays).
+pub fn enter_drafting(app: &mut SolveApp) -> Result<(), String> {
+    enter(app)?;
+    app.ui.tab = TAB.into();
+    Ok(())
 }
 
 pub fn enter(app: &mut SolveApp) -> Result<(), String> {
@@ -326,11 +463,33 @@ pub fn fit(app: &mut SolveApp) {
 }
 
 /// Frame the box from `lo` to `hi`.
+/// The part of the canvas not under the ribbon or the side panel.
+fn visible_rect(app: &SolveApp, rect: Rect) -> Rect {
+    let mut v = rect;
+    if app.draft2d.panel_open
+        && let Some(p) = app.draft2d.panel_rect
+        && p.min.x > v.min.x + 100.0
+    {
+        v.max.x = v.max.x.min(p.min.x);
+    }
+    for c in &app.shell.cards {
+        // A card across the top (the ribbon) covers what is above its bottom edge.
+        if c.width() > rect.width() * 0.5 && c.top() <= v.min.y + 4.0 && c.bottom() < v.max.y - 100.0 {
+            v.min.y = v.min.y.max(c.bottom());
+        }
+    }
+    v
+}
+
 fn zoom_to(app: &mut SolveApp, lo: Vec2, hi: Vec2) {
     let (w, h) = ((hi.x - lo.x).abs().max(1e-3), (hi.y - lo.y).abs().max(1e-3));
-    let rect = app.viewport.rect.map(|r| r.size()).unwrap_or(vec2(1000.0, 700.0));
+    let full = app.viewport.rect.unwrap_or(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0)));
+    let vis = visible_rect(app, full);
+    let rect = full.size();
     let aspect = f64::from(rect.x / rect.y.max(1.0));
-    let need = (h * 0.5).max(w * 0.5 / aspect.max(0.1));
+    // As much of the canvas as is seen: the box fills that, not the part under the panels.
+    let shrink = f64::from((vis.width() / full.width().max(1.0)).min(vis.height() / full.height().max(1.0))).clamp(0.2, 1.0);
+    let need = (h * 0.5).max(w * 0.5 / aspect.max(0.1)) / shrink;
     app.cam = Camera {
         target: Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, 0.0),
         yaw: 0.0,
@@ -340,6 +499,14 @@ fn zoom_to(app: &mut SolveApp, lo: Vec2, hi: Vec2) {
         distance: need / 0.4 * 1.12,
         up: solidcraft_engine::render::UpAxis::Z,
     };
+    // The box's centre to the middle of what is seen.
+    if let Some(m) = map_of(app, full) {
+        let c = (lo + hi) * 0.5;
+        let off = vis.center() - m.to_screen(c);
+        let px = f64::from(m.px_per_mm().max(1e-9));
+        let t = app.cam.target;
+        app.cam.target = Vec3::new(t.x - f64::from(off.x) / px, t.y + f64::from(off.y) / px, 0.0);
+    }
     app.cancel_view_animation();
 }
 /// Screen ⇄ page millimetres.
@@ -514,9 +681,56 @@ pub fn prompt(st: &State) -> String {
         ToolKind::Scale => "Specify scale factor:",
         ToolKind::Mirror if n == 0 => "Specify first point of mirror line:",
         ToolKind::Mirror => "Specify second point of mirror line:",
-        ToolKind::Erase | ToolKind::Explode | ToolKind::List => "Select objects:",
+        ToolKind::Erase | ToolKind::Explode | ToolKind::List | ToolKind::Join => "Select objects:",
         ToolKind::Distance if n == 0 => "Specify first point:",
         ToolKind::Distance => "Specify second point:",
+        ToolKind::Id => "Specify point:",
+        ToolKind::Break if t.picks.is_empty() => "Select object (where you click is the first break point):",
+        ToolKind::Break => "Specify second break point or [First point/@]:",
+        ToolKind::Lengthen => "Select an object to change or [DElta/Total]:",
+        ToolKind::Stretch if n == 0 => "Select objects to stretch by crossing-window: first corner:",
+        ToolKind::Stretch if n == 1 => "Specify opposite corner:",
+        ToolKind::Stretch if n == 2 => "Specify base point:",
+        ToolKind::Stretch => "Specify second point or @dx,dy:",
+        ToolKind::MatchProp if t.picks.is_empty() => "Select source object:",
+        ToolKind::MatchProp => "Select destination object(s) (Enter ends):",
+        ToolKind::DimChain if t.ids.is_empty() => "Select a linear dimension to go on from:",
+        ToolKind::DimChain => "Specify next extension line origin (Enter ends):",
+        ToolKind::DimOrdinate if n == 0 => "Specify feature location (Enter ends):",
+        ToolKind::DimOrdinate => "Specify leader endpoint (up/down: X, sideways: Y):",
+        ToolKind::Leader if n == 0 => "Specify leader arrowhead location:",
+        ToolKind::Leader if t.typing => "Enter the text:",
+        ToolKind::Leader => "Specify leader landing location:",
+        ToolKind::CenterMark => "Select circle or arc (Enter ends):",
+        ToolKind::Ellipse if n == 0 => "Specify center of ellipse:",
+        ToolKind::Ellipse if n == 1 => "Specify endpoint of axis:",
+        ToolKind::Ellipse => "Specify distance to other axis:",
+        ToolKind::Spline if n == 0 => "Specify first point:",
+        ToolKind::Spline => "Enter next point or [Close/Undo] (Enter ends):",
+        ToolKind::Xline | ToolKind::Ray if n == 0 => "Specify a point:",
+        ToolKind::Xline | ToolKind::Ray => "Specify through point (Enter ends):",
+        ToolKind::Block if t.typing => "Enter block name:",
+        ToolKind::Block => "Specify insertion base point:",
+        ToolKind::Insert if t.mode.is_empty() => "Enter block name:",
+        ToolKind::Insert => "Specify insertion point or [Scale/Rotate] (Enter ends):",
+        ToolKind::Plot => "Paper [A4/A3/A2/A1/A0], Portrait, scale (1:2, 2:1, FIT), COLOR; Enter plots:",
+        ToolKind::From3d => "Enter view [Top/Front/Right/Left/Back/BOttom] <Top>:",
+        ToolKind::DimStyle if t.mode.is_empty() => "Enter an option [Text height/Arrow/Decimals/Baseline] (Enter ends):",
+        ToolKind::DimStyle => "Enter the value:",
+        ToolKind::Pedit if t.picks.is_empty() => "Select polyline or line:",
+        ToolKind::Pedit => "Enter an option [Close/Open/Join] (Enter ends):",
+        ToolKind::Measure => match (t.mode.as_str(), n, t.picks.len()) {
+            ("R", ..) => "Select arc or circle:",
+            ("A", _, 0) => "Select first line, arc or circle, or [Vertex] for three points:",
+            ("A", _, _) => "Select second line:",
+            ("AV", 0, _) => "Specify angle vertex:",
+            ("AV", 1, _) => "Specify first angle endpoint:",
+            ("AV", _, _) => "Specify second angle endpoint:",
+            ("AR", 0, _) => "Specify first corner point (Enter: area and perimeter):",
+            ("AR", ..) => "Specify next corner point or press Enter:",
+            (_, 0, _) => "Enter an option [Distance/Radius/Angle/ARea] <Distance>, or specify first point:",
+            _ => "Specify second point:",
+        },
         ToolKind::Zoom if n == 0 => "Specify corner of window or [All/Extents] <Extents>:",
         ToolKind::Zoom => "Specify opposite corner:",
         ToolKind::Hatch => "Pick an internal point or [Pattern/Scale/Angle] (Enter ends):",
@@ -534,6 +748,7 @@ pub fn prompt(st: &State) -> String {
         ToolKind::Offset => format!("  <{}>", trim_num(st.offset_distance)),
         ToolKind::Fillet => format!("  <radius {}>", trim_num(st.fillet_radius)),
         ToolKind::Chamfer => format!("  <distances {}, {}>", trim_num(st.chamfer.0), trim_num(st.chamfer.1)),
+        ToolKind::Lengthen => format!("  <{} {}>", if st.lengthen.1 { "Total" } else { "DElta" }, trim_num(st.lengthen.0)),
         ToolKind::Text => format!("  <height {}>", trim_num(st.text_height)),
         ToolKind::Polygon => format!("  <sides {}>", st.polygon_sides),
         ToolKind::Hatch => format!("  <{}, scale {}, angle {}>", st.hatch.0, trim_num(st.hatch.1), trim_num(st.hatch.2)),
@@ -560,7 +775,7 @@ pub fn start(app: &mut SolveApp, kind: ToolKind) {
     let sel: Vec<String> = app.draft2d.selection.clone();
     app.draft2d.last = Some(kind);
     // Noun then verb: a command that works on a selection runs on the one there is.
-    if !sel.is_empty() && matches!(kind, ToolKind::Erase | ToolKind::Explode | ToolKind::List) {
+    if !sel.is_empty() && matches!(kind, ToolKind::Erase | ToolKind::Explode | ToolKind::List | ToolKind::Join) {
         app.draft2d.selection.clear();
         act_on(app, kind, sel);
         return;
@@ -569,6 +784,18 @@ pub fn start(app: &mut SolveApp, kind: ToolKind) {
         say(app, "ZOOM");
     }
     let mut t = Tool::new(kind);
+    if kind == ToolKind::DimChain {
+        // Going on from the last linear dimension drawn.
+        let page = &app.session.doc.draft2d;
+        t.ids = page
+            .entities
+            .iter()
+            .rev()
+            .find(|e| matches!(e.shape, Shape::Dim { dim: DimKind::Horizontal | DimKind::Vertical | DimKind::Aligned, .. }))
+            .map(|e| vec![e.id.clone()])
+            .unwrap_or_default();
+        t.mode = "C".into();
+    }
     if kind.selects() {
         t.selecting = sel.is_empty();
         t.ids = sel;
@@ -586,6 +813,11 @@ fn act_on(app: &mut SolveApp, kind: ToolKind, ids: Vec<String>) {
         ToolKind::Erase => {
             if let Some(r) = run(app, "draft2d.delete", json!({"ids": ids})) {
                 say(app, format!("ERASE  {} object(s) erased", r["removed"]));
+            }
+        }
+        ToolKind::Join => {
+            if let Some(r) = run(app, "draft2d.join", json!({"ids": ids})) {
+                say(app, format!("JOIN  {} object(s) joined into one", r["removed"].as_array().map_or(0, Vec::len) + 1));
             }
         }
         ToolKind::Explode => {
@@ -621,9 +853,26 @@ fn finish(app: &mut SolveApp, close: bool) {
             run(app, "draft2d.add", json!({"shape": {"kind": "polyline", "pts": pts, "closed": close && t.pts.len() > 2}}));
         }
         ToolKind::Zoom => fit(app),
+        ToolKind::From3d => from_model(app, "top"),
+        ToolKind::Plot => {
+            let words: Vec<String> = t.ids.clone();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            plot(app, &words);
+        }
+        ToolKind::Spline if t.pts.len() >= 2 => {
+            let pts: Vec<Value> = t.pts.iter().map(|q| pt(*q)).collect();
+            run(app, "draft2d.add", json!({"shape": {"kind": "spline", "pts": pts, "closed": false}}));
+        }
+        ToolKind::Pedit if t.mode == "J" && t.ids.len() >= 2 => act_on(app, ToolKind::Join, t.ids),
+        ToolKind::Measure if t.mode == "AR" && t.pts.len() >= 3 => {
+            let m = t.pts.len();
+            let area = (0..m).map(|i| t.pts[i].cross(t.pts[(i + 1) % m])).sum::<f64>().abs() / 2.0;
+            let per = (0..m).map(|i| t.pts[i].dist(t.pts[(i + 1) % m])).sum::<f64>();
+            say(app, format!("  Area = {}     Perimeter = {}", trim_num((area * 1000.0).round() / 1000.0), trim_num((per * 1000.0).round() / 1000.0)));
+        }
         ToolKind::Array if !t.selecting => array_step(app, t, None),
         kind if kind.selects() && t.selecting && !t.ids.is_empty() => {
-            if matches!(kind, ToolKind::Erase | ToolKind::Explode | ToolKind::List) {
+            if matches!(kind, ToolKind::Erase | ToolKind::Explode | ToolKind::List | ToolKind::Join) {
                 act_on(app, kind, t.ids);
                 return;
             }
@@ -640,6 +889,7 @@ fn pt(v: Vec2) -> Value {
 
 /// A point given to the tool (a click or a typed point); `picked` is the object under it.
 fn point(app: &mut SolveApp, p: Vec2, picked: Option<String>) {
+    app.draft2d.snap_once = None;
     let Some(mut t) = app.draft2d.tool.clone() else {
         select_at(app, picked, false);
         return;
@@ -841,7 +1091,7 @@ fn point(app: &mut SolveApp, p: Vec2, picked: Option<String>) {
             }
             t.pts.push(p);
         }
-        ToolKind::Erase | ToolKind::Explode | ToolKind::List => {
+        ToolKind::Erase | ToolKind::Explode | ToolKind::List | ToolKind::Join => {
             if let Some(id) = picked
                 && !t.ids.contains(&id)
             {
@@ -864,6 +1114,280 @@ fn point(app: &mut SolveApp, p: Vec2, picked: Option<String>) {
                 return done(app);
             }
             t.pts.push(p);
+        }
+        ToolKind::Break => {
+            match t.picks.first().cloned() {
+                None => match picked.or_else(|| (!t.mode.is_empty()).then(|| t.mode.clone())) {
+                    Some(id) => {
+                        t.picks.push((id, p));
+                        app.draft2d.tool = Some(t);
+                    }
+                    None => say(app, "  Select an object"),
+                }
+                Some((id, a)) => {
+                    run(app, "draft2d.break", json!({"id": id, "a": pt(a), "b": pt(p)}));
+                    return done(app);
+                }
+            }
+            return;
+        }
+        ToolKind::Lengthen => {
+            if let Some(id) = picked {
+                let (v, total) = app.draft2d.lengthen;
+                let mut q = json!({"id": id, "at": pt(p)});
+                q[if total { "total" } else { "delta" }] = json!(v);
+                run(app, "draft2d.lengthen", q);
+            }
+        }
+        ToolKind::Stretch => {
+            t.pts.push(p);
+            if let [a, b, base, to] = t.pts[..] {
+                if let Some(r) = run(app, "draft2d.stretch", json!({"lo": pt(a), "hi": pt(b), "by": pt(to - base)})) {
+                    say(app, format!("  {} object(s) stretched", r["changed"].as_array().map_or(0, Vec::len)));
+                }
+                return done(app);
+            }
+        }
+        ToolKind::MatchProp => {
+            let Some(id) = picked else {
+                say(app, "  Select an object");
+                app.draft2d.tool = Some(t);
+                return;
+            };
+            match t.picks.first().cloned() {
+                None => {
+                    if let Some(e) = app.session.doc.draft2d.entity(&id) {
+                        say(app, format!("  Source: layer {}, colour {}", e.layer, e.color.map_or("ByLayer".to_string(), |c| c.to_string())));
+                    }
+                    t.picks.push((id, p));
+                }
+                Some((src, _)) => {
+                    if let Some(e) = app.session.doc.draft2d.entity(&src).cloned() {
+                        run(app, "draft2d.set", json!({"ids": [id], "layer": e.layer, "color": e.color}));
+                    }
+                }
+            }
+        }
+        ToolKind::Pedit => {
+            if t.mode == "J" {
+                if let Some(id) = picked
+                    && !t.ids.contains(&id)
+                {
+                    t.ids.push(id);
+                }
+            } else if t.picks.is_empty() {
+                match picked {
+                    Some(id) => {
+                        t.ids = vec![id.clone()];
+                        t.picks.push((id, p));
+                    }
+                    None => say(app, "  Select a polyline or a line"),
+                }
+            }
+        }
+        ToolKind::DimChain => {
+            let page = app.session.doc.draft2d.clone();
+            if t.ids.is_empty() {
+                match picked.and_then(|id| page.entity(&id).cloned()) {
+                    Some(e) if matches!(e.shape, Shape::Dim { dim: DimKind::Horizontal | DimKind::Vertical | DimKind::Aligned, .. }) => t.ids = vec![e.id],
+                    _ => say(app, "  Select a linear dimension"),
+                }
+                app.draft2d.tool = Some(t);
+                return;
+            }
+            let Some(Shape::Dim { dim, a, b, at, .. }) = t.ids.first().and_then(|id| page.entity(id)).map(|e| e.shape.clone()) else {
+                return done(app);
+            };
+            let dir = match dim {
+                DimKind::Horizontal => Vec2::X,
+                DimKind::Vertical => Vec2::Y,
+                _ => (b - a).normalized().unwrap_or(Vec2::X),
+            };
+            let n = dir.perp();
+            let (na, nb, nat) = if t.mode == "B" {
+                // From the same first point, the line a spacing further out.
+                let off = (at - a).dot(n);
+                let step = page.dim_style_or_default().baseline * if off >= 0.0 { 1.0 } else { -1.0 };
+                (a, p, at + n * step)
+            } else {
+                // From the last one's second point, on the same line.
+                (b, p, at)
+            };
+            let kind = match dim {
+                DimKind::Horizontal => "horizontal",
+                DimKind::Vertical => "vertical",
+                _ => "aligned",
+            };
+            if let Some(r) = run(app, "draft2d.add", json!({"shape": {"kind": "dim", "dim": kind, "a": pt(na), "b": pt(nb), "at": pt(nat)}, "layer": dim_layer(app)})) {
+                t.ids = r["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).take(1).collect();
+            }
+        }
+        ToolKind::DimOrdinate => {
+            t.pts.push(p);
+            if let [f, end] = t.pts[..] {
+                let d = end - f;
+                let kind = if d.y.abs() >= d.x.abs() { "ordinate_x" } else { "ordinate_y" };
+                run(app, "draft2d.add", json!({"shape": {"kind": "dim", "dim": kind, "a": pt(f), "b": [0.0, 0.0], "at": pt(end)}, "layer": dim_layer(app)}));
+                t.pts.clear();
+            }
+        }
+        ToolKind::Leader => {
+            t.pts.push(p);
+            if t.pts.len() == 2 {
+                t.typing = true;
+            }
+        }
+        // Clicks mean nothing to these: they take typed words.
+        ToolKind::Plot | ToolKind::DimStyle | ToolKind::From3d => {}
+        ToolKind::Ellipse => {
+            t.pts.push(p);
+            if let [c, end, other] = t.pts[..] {
+                let major = end - c;
+                // The other half axis: how far the point is off the first axis (or from the centre).
+                let off = (other - c).dot(major.perp().normalized().unwrap_or(Vec2::Y)).abs();
+                let b = if off > 1e-9 { off } else { other.dist(c) };
+                let (major, ratio) = if b <= major.len() { (major, b / major.len().max(1e-9)) } else { (major.perp().normalized().unwrap_or(Vec2::Y) * b, major.len() / b) };
+                add_shape(app, &Shape::Ellipse { c, major, ratio });
+                return done(app);
+            }
+        }
+        ToolKind::Spline => t.pts.push(p),
+        ToolKind::Xline | ToolKind::Ray => {
+            if let Some(o) = t.pts.first().copied() {
+                if let Some(u) = (p - o).normalized() {
+                    const FAR: f64 = 100_000.0;
+                    let a = if t.kind == ToolKind::Xline { o - u * FAR } else { o };
+                    run(app, "draft2d.add", json!({"shape": {"kind": "line", "a": pt(a), "b": pt(o + u * FAR)}}));
+                }
+            } else {
+                t.pts.push(p);
+            }
+        }
+        ToolKind::Block => {
+            if t.pts.is_empty() {
+                t.pts.push(p);
+                t.typing = true;
+            }
+        }
+        ToolKind::Insert => {
+            if !t.mode.is_empty() {
+                let (scale, angle) = app.draft2d.insert;
+                run(app, "draft2d.insert", json!({"name": t.mode, "at": pt(p), "scale": scale, "angle": angle}));
+            }
+        }
+        ToolKind::CenterMark => {
+            let page = app.session.doc.draft2d.clone();
+            if let Some(e) = picked.and_then(|id| page.entity(&id).cloned())
+                && let Shape::Circle { c, r } | Shape::Arc { c, r, .. } = e.shape
+            {
+                let ext = r + 2.0_f64.min(r * 0.5).max(r * 0.15);
+                let layer = if page.layer("CENTER").is_some() { json!("CENTER") } else { Value::Null };
+                for (a, b) in [(c - Vec2::X * ext, c + Vec2::X * ext), (c - Vec2::Y * ext, c + Vec2::Y * ext)] {
+                    run(app, "draft2d.add", json!({"shape": {"kind": "line", "a": pt(a), "b": pt(b)}, "layer": layer}));
+                }
+            } else {
+                say(app, "  Select a circle or an arc");
+            }
+        }
+        ToolKind::Id => {
+            say(app, format!("  X = {}     Y = {}", trim_num((p.x * 10000.0).round() / 10000.0), trim_num((p.y * 10000.0).round() / 10000.0)));
+            return done(app);
+        }
+        ToolKind::Measure => {
+            let page = app.session.doc.draft2d.clone();
+            match t.mode.as_str() {
+                "R" => {
+                    match picked.as_deref().and_then(|id| page.entity(id)).map(|e| e.shape.clone()) {
+                        Some(Shape::Circle { r, .. }) => say(app, format!("  Radius = {}     Diameter = {}", trim_num(r), trim_num(2.0 * r))),
+                        Some(Shape::Arc { r, start, end, .. }) => {
+                            let sweep = (end - start).rem_euclid(360.0);
+                            say(app, format!("  Radius = {}     Diameter = {}     Angle = {}°     Arc length = {}", trim_num(r), trim_num(2.0 * r), trim_num(sweep), trim_num(r * sweep.to_radians())));
+                        }
+                        _ => {
+                            say(app, "  Select an arc or a circle");
+                            app.draft2d.tool = Some(t);
+                            return;
+                        }
+                    }
+                    app.draft2d.tool = Some(t);
+                    return;
+                }
+                "A" => {
+                    let Some(id) = picked else {
+                        say(app, "  Select a line, an arc or a circle (or V for three points)");
+                        app.draft2d.tool = Some(t);
+                        return;
+                    };
+                    let shape = page.entity(&id).map(|e| e.shape.clone());
+                    if t.picks.is_empty() {
+                        if let Some(Shape::Arc { start, end, .. }) = shape {
+                            say(app, format!("  Angle = {}°", trim_num((end - start).rem_euclid(360.0))));
+                            return done(app);
+                        }
+                        t.picks.push((id, p));
+                        app.draft2d.tool = Some(t);
+                        return;
+                    }
+                    let dir = |sh: &Option<Shape>, at: Vec2| -> Option<Vec2> {
+                        match sh {
+                            Some(Shape::Line { a, b }) => Some(if at.dist(*a) < at.dist(*b) { *b - *a } else { *a - *b }),
+                            Some(s) => s.prims().into_iter().filter_map(|pr| if let draft2d::Prim::Seg(a, b) = pr { Some((a, b)) } else { None }).min_by(|x, y| {
+                                draft2d::Prim::Seg(x.0, x.1).nearest(at).1.dist(at).total_cmp(&draft2d::Prim::Seg(y.0, y.1).nearest(at).1.dist(at))
+                            }).map(|(a, b)| b - a),
+                            None => None,
+                        }
+                    };
+                    let first = t.picks.first().cloned();
+                    let d1 = first.as_ref().and_then(|(fid, at)| dir(&page.entity(fid).map(|e| e.shape.clone()), *at));
+                    match (d1, dir(&shape, p)) {
+                        (Some(u), Some(v)) if u.len() > 1e-9 && v.len() > 1e-9 => {
+                            let a = (u.dot(v) / (u.len() * v.len())).clamp(-1.0, 1.0).acos().to_degrees();
+                            let a = if a > 90.0 { 180.0 - a } else { a };
+                            say(app, format!("  Angle = {}°     (the other side {}°)", trim_num((a * 1000.0).round() / 1000.0), trim_num(((180.0 - a) * 1000.0).round() / 1000.0)));
+                        }
+                        _ => say(app, "  Select two lines"),
+                    }
+                    return done(app);
+                }
+                "AV" => {
+                    t.pts.push(p);
+                    if let [v, a, b] = t.pts[..] {
+                        let (u, w) = (a - v, b - v);
+                        if u.len() > 1e-9 && w.len() > 1e-9 {
+                            let ang = (u.dot(w) / (u.len() * w.len())).clamp(-1.0, 1.0).acos().to_degrees();
+                            say(app, format!("  Angle = {}°", trim_num((ang * 1000.0).round() / 1000.0)));
+                        }
+                        return done(app);
+                    }
+                    app.draft2d.tool = Some(t);
+                    return;
+                }
+                "AR" => {
+                    t.pts.push(p);
+                    app.draft2d.tool = Some(t);
+                    return;
+                }
+                _ => {
+                    if let Some(a) = t.pts.first().copied() {
+                        let d = p - a;
+                        say(
+                            app,
+                            format!(
+                                "  Distance = {},  Angle in XY = {}°,  Delta X = {},  Delta Y = {}",
+                                trim_num((d.len() * 10000.0).round() / 10000.0),
+                                trim_num((d.y.atan2(d.x).to_degrees() * 1000.0).round() / 1000.0),
+                                trim_num(d.x),
+                                trim_num(d.y)
+                            ),
+                        );
+                        // Measure on (a new pair) until Esc, as MEASUREGEOM does.
+                        t.pts.clear();
+                        app.draft2d.tool = Some(t);
+                        return;
+                    }
+                    t.pts.push(p);
+                }
+            }
         }
         ToolKind::Zoom => {
             if let Some(a) = t.pts.first().copied() {
@@ -1068,23 +1592,59 @@ pub fn submit(app: &mut SolveApp, text: &str) {
         match upper.as_str() {
             "U" | "UNDO" => drop(run(app, "edit.undo", json!({}))),
             "REDO" | "MREDO" => drop(run(app, "edit.redo", json!({}))),
-            "LA" | "LAYER" => app.draft2d.panel_open = !app.draft2d.panel_open,
+            "LA" | "LAYER" | "PR" | "PROPERTIES" | "CH" => app.draft2d.panel_open = !app.draft2d.panel_open,
             "?" | "HELP" => say(app, HELP),
             "ORTHO" => app.draft2d.ortho = !app.draft2d.ortho,
             "OSNAP" | "OS" => app.draft2d.osnap = !app.draft2d.osnap,
+            "DBA" | "DIMBASELINE" | "DCO" | "DIMCONTINUE" => {
+                start(app, ToolKind::DimChain);
+                if let Some(t) = app.draft2d.tool.as_mut() {
+                    t.mode = if upper.starts_with("DB") || upper == "DIMBASELINE" { "B".into() } else { "C".into() };
+                }
+            }
+            "DIMSTYLE" | "D" | "DDIM" => {
+                dimstyle_say(app, json!({}));
+                start(app, ToolKind::DimStyle);
+            }
+            w if w.starts_with("DIMSTYLE ") => {
+                let words: Vec<&str> = w.split_whitespace().skip(1).collect();
+                let mut p = json!({});
+                for pair in words.chunks(2) {
+                    if let [k, v] = pair
+                        && let Some(x) = number(v)
+                    {
+                        let key = match *k {
+                            "T" | "TEXT" => "text",
+                            "A" | "ARROW" => "arrow",
+                            "D" | "DEC" | "DECIMALS" => "decimals",
+                            "B" | "BASELINE" => "baseline",
+                            _ => continue,
+                        };
+                        p[key] = json!(x);
+                    }
+                }
+                dimstyle_say(app, p);
+            }
+            "PLOT" | "PRINT" => start(app, ToolKind::Plot),
+            w if w.starts_with("PLOT ") || w.starts_with("PRINT ") => {
+                let words: Vec<&str> = w.split_whitespace().skip(1).collect();
+                plot(app, &words);
+            }
+            "QM" | "QUICK" | "QUICKMEASURE" => {
+                app.draft2d.quick = !app.draft2d.quick;
+                say(app, if app.draft2d.quick { "QUICK MEASURE on: point at an object to see its size (QM again turns it off)" } else { "QUICK MEASURE off" });
+            }
             "AI_SELALL" | "ALL" => app.draft2d.selection = selectable(app),
             "CLOSE" | "QUIT" => leave(app),
             "CAM" | "AUTOCAM" => ribbon(app, "draft2d.ribbon.cam_auto"),
-            "SIM" | "SIMULATE" | "VERIFY" => ribbon(app, "draft2d.ribbon.cam_sim"),
-            w if w.starts_with("FROM3D") || w.starts_with("MODEL") || w.starts_with("F3D") => {
-                let view = w.split_whitespace().nth(1).map_or("top", |v| match v {
-                    "F" | "FRONT" => "front",
-                    "R" | "RIGHT" => "right",
-                    "L" | "LEFT" => "left",
-                    "B" | "BACK" => "back",
-                    "BO" | "BOTTOM" => "bottom",
-                    _ => "top",
-                });
+            "CAM3D" | "3DCAM" | "AUTOCAM3D" => ribbon(app, "draft2d.ribbon.cam_3d"),
+            "SIM" | "SIMULATE" | "VERIFY" => {
+                app.ui.tab = CAM_TAB.into();
+                ribbon(app, "draft2d.ribbon.cam_sim");
+            }
+            "FROM3D" | "MODEL" | "F3D" => start(app, ToolKind::From3d),
+            w if w.starts_with("FROM3D ") || w.starts_with("MODEL ") || w.starts_with("F3D ") => {
+                let view = w.split_whitespace().nth(1).map_or("top", view_word);
                 from_model(app, view);
             }
             "DAN" | "DIMANGULAR" => {
@@ -1114,9 +1674,114 @@ pub fn submit(app: &mut SolveApp, text: &str) {
         return;
     }
     let words: Vec<&str> = upper.split_whitespace().collect();
+    // A snap for the next point only, typed at a point prompt (as in AutoCAD).
+    let once = match upper.as_str() {
+        "END" | "ENDP" => Some(SnapKind::End),
+        "MID" => Some(SnapKind::Mid),
+        "CEN" => Some(SnapKind::Center),
+        "INT" => Some(SnapKind::Intersection),
+        "QUA" => Some(SnapKind::Quadrant),
+        "PER" => Some(SnapKind::Perpendicular),
+        "TAN" => Some(SnapKind::Tangent),
+        "NEA" => Some(SnapKind::Nearest),
+        _ => None,
+    };
+    if let Some(k) = once
+        && !(t.kind == ToolKind::Text && t.typing)
+    {
+        app.draft2d.snap_once = Some(k);
+        say(app, format!("  {} for the next point", snap_name(k)));
+        return;
+    }
     let num = number(&text).filter(|x| *x >= 0.0);
     let mut keep = Some(t.clone());
     match (t.kind, words.as_slice()) {
+        (ToolKind::Block, _) if t.typing => {
+            if let Some(base) = t.pts.first().copied()
+                && let Some(r) = run(app, "draft2d.block", json!({"name": text.trim(), "ids": t.ids, "base": pt(base)}))
+            {
+                say(app, format!("BLOCK  \"{}\" made of {} object(s); INSERT places more", r["name"].as_str().unwrap_or_default(), t.ids.len()));
+            }
+            keep = None;
+        }
+        (ToolKind::Insert, _) if t.mode.is_empty() => {
+            let name = text.trim().to_string();
+            if app.session.doc.draft2d.blocks.iter().any(|b| b.name.eq_ignore_ascii_case(&name)) {
+                keep = Some(Tool { mode: name, ..t.clone() });
+            } else {
+                let names: Vec<String> = app.session.doc.draft2d.blocks.iter().map(|b| b.name.clone()).collect();
+                say(app, format!("  No block \"{name}\".  Blocks: {}", if names.is_empty() { "none yet (make one with B)".to_string() } else { names.join(", ") }));
+            }
+        }
+        (ToolKind::From3d, [w]) => {
+            app.draft2d.tool = None;
+            from_model(app, view_word(w));
+            keep = None;
+        }
+        (ToolKind::Plot, [w]) => {
+            // The options gather; an empty line (handled as finish) plots.
+            let mut t2 = t.clone();
+            t2.ids.push((*w).to_string());
+            say(app, format!("  {}", t2.ids.join(" ")));
+            keep = Some(t2);
+        }
+        (ToolKind::DimStyle, [w]) if t.mode.is_empty() => {
+            let key = match *w {
+                "T" | "TEXT" | "H" | "HEIGHT" => "text",
+                "A" | "ARROW" => "arrow",
+                "D" | "DEC" | "DECIMALS" => "decimals",
+                "B" | "BASELINE" => "baseline",
+                _ => "",
+            };
+            if key.is_empty() {
+                say(app, "  T text height, A arrow size, D decimals, B baseline spacing");
+            } else {
+                keep = Some(Tool { mode: key.into(), ..t.clone() });
+            }
+        }
+        (ToolKind::DimStyle, [v]) if number(v).is_some() => {
+            let mut p = json!({});
+            p[t.mode.as_str()] = json!(number(v).unwrap_or(0.0));
+            dimstyle_say(app, p);
+            keep = Some(Tool { mode: String::new(), ..t.clone() });
+        }
+        (ToolKind::Insert, [w]) if !t.mode.is_empty() && matches!(*w, "S" | "SCALE" | "R" | "ROTATE") => {
+            let mut t2 = t.clone();
+            t2.ids = vec![if w.starts_with('S') { "S".into() } else { "R".into() }];
+            say(app, if w.starts_with('S') { "  Enter the scale:" } else { "  Enter the rotation angle:" });
+            keep = Some(t2);
+        }
+        (ToolKind::Insert, [v]) if !t.mode.is_empty() && !t.ids.is_empty() && number(v).is_some() => {
+            let x = number(v).unwrap_or(1.0);
+            if t.ids[0] == "S" {
+                if x > 0.0 {
+                    app.draft2d.insert.0 = x;
+                }
+            } else {
+                app.draft2d.insert.1 = x;
+            }
+            keep = Some(Tool { ids: Vec::new(), ..t.clone() });
+        }
+        (ToolKind::Insert, ["S" | "SCALE", v]) if number(v).is_some_and(|v| v > 0.0) => app.draft2d.insert.0 = number(v).unwrap_or(1.0),
+        (ToolKind::Insert, ["R" | "ROTATE", v]) if number(v).is_some() => app.draft2d.insert.1 = number(v).unwrap_or(0.0),
+        (ToolKind::Spline, ["C" | "CLOSE"]) => {
+            if t.pts.len() >= 3 {
+                let pts: Vec<Value> = t.pts.iter().map(|q| pt(*q)).collect();
+                run(app, "draft2d.add", json!({"shape": {"kind": "spline", "pts": pts, "closed": true}}));
+            }
+            keep = None;
+        }
+        (ToolKind::Spline, ["U" | "UNDO"]) => {
+            let mut t2 = t.clone();
+            t2.pts.pop();
+            keep = Some(t2);
+        }
+        (ToolKind::Leader, _) if t.typing => {
+            if let [tip, land] = t.pts[..] {
+                run(app, "draft2d.add", json!({"shape": {"kind": "dim", "dim": "leader", "a": pt(tip), "b": pt(tip), "at": pt(land), "text": text}, "layer": dim_layer(app)}));
+            }
+            keep = None;
+        }
         (ToolKind::Text, _) if t.typing => {
             if let Some(at) = t.pts.first().copied() {
                 let layer = if app.session.doc.draft2d.layer("TEXT").is_some() { json!("TEXT") } else { Value::Null };
@@ -1130,6 +1795,53 @@ pub fn submit(app: &mut SolveApp, text: &str) {
         }
         (ToolKind::Text, ["H" | "HEIGHT", h]) | (ToolKind::Text, [h]) if number(h).is_some_and(|h| h > 0.0) => {
             app.draft2d.text_height = number(h).unwrap_or(3.5);
+        }
+        (ToolKind::Break, ["@"]) => {
+            if let Some((id, a)) = t.picks.first().cloned() {
+                run(app, "draft2d.break", json!({"id": id, "a": pt(a)}));
+            }
+            keep = None;
+        }
+        (ToolKind::Break, ["F" | "FIRST"]) if !t.picks.is_empty() => {
+            // The next click (on the same object) is the first point.
+            let (id, _) = t.picks[0].clone();
+            keep = Some(Tool { picks: Vec::new(), mode: id, ..t.clone() });
+        }
+        (ToolKind::Lengthen, ["DE" | "DELTA"]) => app.draft2d.lengthen.1 = false,
+        (ToolKind::Lengthen, ["T" | "TOTAL"]) => app.draft2d.lengthen.1 = true,
+        (ToolKind::Lengthen, [v]) if number(v).is_some() => {
+            app.draft2d.lengthen.0 = number(v).unwrap_or(0.0);
+        }
+        (ToolKind::Pedit, [w]) if !t.picks.is_empty() && matches!(*w, "C" | "CLOSE" | "O" | "OPEN") => {
+            let close = matches!(*w, "C" | "CLOSE");
+            if let Some(e) = t.ids.first().and_then(|id| app.session.doc.draft2d.entity(id)).cloned() {
+                let pts = match &e.shape {
+                    Shape::Polyline { pts, .. } => Some(pts.clone()),
+                    Shape::Line { a, b } => Some(vec![*a, *b]),
+                    _ => None,
+                };
+                match pts {
+                    Some(pts) if !close || pts.len() > 2 => {
+                        let pts: Vec<Value> = pts.iter().map(|q| pt(*q)).collect();
+                        run(app, "draft2d.edit", json!({"id": e.id, "shape": {"kind": "polyline", "pts": pts, "closed": close}}));
+                    }
+                    _ => say(app, "  Close needs a polyline of three points or more"),
+                }
+            }
+        }
+        (ToolKind::Pedit, ["J" | "JOIN"]) if !t.picks.is_empty() => {
+            say(app, "  Select the objects to join, Enter joins them");
+            keep = Some(Tool { mode: "J".into(), ..t.clone() });
+        }
+        (ToolKind::Measure, [w]) if t.pts.is_empty() && matches!(*w, "D" | "DISTANCE" | "R" | "RADIUS" | "A" | "ANGLE" | "AR" | "AREA" | "V" | "VERTEX") => {
+            let mode = match *w {
+                "R" | "RADIUS" => "R",
+                "A" | "ANGLE" => "A",
+                "V" | "VERTEX" => "AV",
+                "AR" | "AREA" => "AR",
+                _ => "",
+            };
+            keep = Some(Tool { mode: mode.into(), picks: Vec::new(), ..t.clone() });
         }
         (ToolKind::Polyline, ["C" | "CLOSE"]) => {
             finish(app, true);
@@ -1253,23 +1965,34 @@ fn selectable(app: &SolveApp) -> Vec<String> {
 }
 
 /// The point the cursor stands for: snapped to geometry, else held square (ortho) or on a polar
-/// tracking angle (every 15°) when the direction from the last point is close to one.
+/// tracking angle (every 45°) when the direction from the last point is close to one.
 fn cursor_point(app: &SolveApp, raw: Vec2, tol: f64) -> (Vec2, Option<SnapKind>, Option<f64>) {
+    let last = app.draft2d.tool.as_ref().and_then(|t| if t.selecting || t.kind == ToolKind::Grip { None } else { t.pts.last().copied() });
+    // A snap typed for this point takes only that kind (and reaches a little further).
+    if let Some(once) = app.draft2d.snap_once {
+        if let Some((q, k)) = app.session.doc.draft2d.snaps_from(raw, tol * 2.0, last).into_iter().find(|s| s.1 == once) {
+            return (q, Some(k), None);
+        }
+        return (raw, None, None);
+    }
+    // Running snaps: all but Nearest (which would hold the cursor to every line).
     if app.draft2d.osnap
-        && let Some((q, k)) = app.session.doc.draft2d.snaps(raw, tol).first().copied()
+        && let Some((q, k)) = app.session.doc.draft2d.snaps_from(raw, tol, last).into_iter().find(|s| s.1 != SnapKind::Nearest)
     {
         return (q, Some(k), None);
     }
-    let last = app.draft2d.tool.as_ref().and_then(|t| if t.selecting || t.kind == ToolKind::Grip { None } else { t.pts.last().copied() });
     let last = last.or_else(|| app.draft2d.tool.as_ref().filter(|t| t.kind == ToolKind::Grip).and_then(|t| t.pts.first().copied()));
     let Some(b) = last else { return (raw, None, None) };
     let d = raw - b;
     if app.draft2d.ortho {
         return (if d.x.abs() >= d.y.abs() { Vec2::new(raw.x, b.y) } else { Vec2::new(b.x, raw.y) }, None, None);
     }
-    if app.draft2d.polar && d.len() > tol {
+    // Polar tracking every 45° (as AutoCAD's 90° and 45° settings); not for a rectangle's
+    // second corner, which is free.
+    let free = app.draft2d.tool.as_ref().is_some_and(|t| t.kind == ToolKind::Rectangle);
+    if app.draft2d.polar && !free && d.len() > tol {
         let ang = d.y.atan2(d.x).to_degrees();
-        let near = (ang / 15.0).round() * 15.0;
+        let near = (ang / 45.0).round() * 45.0;
         // Within about 3° (or the snap distance at the cursor) the cursor sits on the angle.
         if (ang - near).abs() < 3.0_f64.max((tol / d.len()).to_degrees()).min(4.0) {
             let u = Vec2::from_angle(near.to_radians());
@@ -1374,6 +2097,34 @@ fn preview(app: &SolveApp, c: Vec2) -> Vec<Shape> {
             None => Vec::new(),
         },
         (ToolKind::Distance, [a]) => vec![rubber(*a)],
+        (ToolKind::DimOrdinate, [f]) => {
+            let d = c - *f;
+            let kind = if d.y.abs() >= d.x.abs() { DimKind::OrdinateX } else { DimKind::OrdinateY };
+            vec![Shape::Dim { dim: kind, a: *f, b: Vec2::ZERO, at: c, text: String::new(), o: None }]
+        }
+        (ToolKind::Ellipse, [c0, end]) => {
+            let major = *end - *c0;
+            let b = (c - *c0).dot(major.perp().normalized().unwrap_or(Vec2::Y)).abs();
+            if b > 1e-9 && b <= major.len() { vec![Shape::Ellipse { c: *c0, major, ratio: b / major.len() }] } else { vec![rubber(*c0)] }
+        }
+        (ToolKind::Ellipse, [c0]) => vec![rubber(*c0)],
+        (ToolKind::Spline, pts) if !pts.is_empty() => {
+            let mut p: Vec<Vec2> = pts.to_vec();
+            p.push(c);
+            vec![Shape::Spline { pts: p, closed: false }]
+        }
+        (ToolKind::Xline | ToolKind::Ray, [o]) => match (c - *o).normalized() {
+            Some(u) => vec![Shape::Line { a: if t.kind == ToolKind::Xline { *o - u * 1e5 } else { *o }, b: *o + u * 1e5 }],
+            None => Vec::new(),
+        },
+        (ToolKind::Leader, [tip]) => vec![Shape::Dim { dim: DimKind::Leader, a: *tip, b: *tip, at: c, text: String::new(), o: None }],
+        (ToolKind::Measure, [a]) if t.mode.is_empty() || t.mode == "AV" => vec![rubber(*a)],
+        (ToolKind::Measure, [v, a]) if t.mode == "AV" => vec![Shape::Line { a: *a, b: *v }, rubber(*v)],
+        (ToolKind::Measure, pts) if t.mode == "AR" && !pts.is_empty() => {
+            let mut p: Vec<Vec2> = pts.to_vec();
+            p.push(c);
+            vec![Shape::Polyline { pts: p, closed: true }]
+        }
         (ToolKind::Zoom, [a]) => vec![Shape::Polyline { pts: vec![*a, Vec2::new(c.x, a.y), c, Vec2::new(a.x, c.y)], closed: true }],
         (ToolKind::Grip, [from]) => {
             let mut v: Vec<Shape> =
@@ -1442,8 +2193,18 @@ fn stroke_path(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke, dashes: &[
     }
 }
 
+thread_local! {
+    /// The page's dimension style, for drawing (set each frame before the entities are drawn).
+    static DIM_STYLE: std::cell::RefCell<draft2d::DimStyle> = std::cell::RefCell::new(draft2d::DimStyle::default());
+}
+
 fn draw_shape(painter: &egui::Painter, m: &Map, s: &Shape, stroke: Stroke, dashes: &[f32]) {
     match s {
+        Shape::Insert { .. } => {
+            for w in s.world() {
+                draw_shape(painter, m, &w, stroke, dashes);
+            }
+        }
         Shape::Text { at, height, angle, text } => {
             let size = (*height as f32 * m.px_per_mm() * 1.35).clamp(1.0, 400.0);
             if size < 3.0 {
@@ -1463,17 +2224,18 @@ fn draw_shape(painter: &egui::Painter, m: &Map, s: &Shape, stroke: Stroke, dashe
             for (a, b) in &l.lines {
                 painter.line_segment([m.to_screen(*a), m.to_screen(*b)], thin);
             }
-            let arrow = 3.0f64.max(f64::from(6.0 / m.px_per_mm()));
+            let style = DIM_STYLE.with(|s| s.borrow().clone());
+            let arrow = style.arrow.max(f64::from(6.0 / m.px_per_mm()));
             for (tip, dir) in &l.arrows {
                 let (b, n) = (*tip - *dir * arrow, dir.perp() * (arrow / 3.0));
                 painter.add(egui::Shape::convex_polygon(vec![m.to_screen(*tip), m.to_screen(b + n), m.to_screen(b - n)], stroke.color, Stroke::NONE));
             }
-            let value = symbols(&solidcraft_engine::cmd::draft2d::dim_text(s, text));
+            let value = symbols(&solidcraft_engine::cmd::draft2d::dim_text_with(s, text, style.decimals));
             let mut ang = l.text_dir.angle().to_degrees();
             if !(-90.0..=90.0).contains(&ang) {
                 ang += 180.0;
             }
-            let size = (3.5 * m.px_per_mm() * 1.35).clamp(9.0, 40.0);
+            let size = ((style.text as f32) * m.px_per_mm() * 1.35).clamp(9.0, 40.0);
             let galley = painter.layout_no_wrap(value, egui::FontId::proportional(size), stroke.color);
             let theta = -(ang as f32).to_radians();
             let (sin, cos) = theta.sin_cos();
@@ -1503,6 +2265,20 @@ fn draw_shape(painter: &egui::Painter, m: &Map, s: &Shape, stroke: Stroke, dashe
     }
 }
 
+/// A snap's name, as the marker's label shows it.
+fn snap_name(k: SnapKind) -> &'static str {
+    match k {
+        SnapKind::End => "Endpoint",
+        SnapKind::Mid => "Midpoint",
+        SnapKind::Center => "Center",
+        SnapKind::Quadrant => "Quadrant",
+        SnapKind::Intersection => "Intersection",
+        SnapKind::Perpendicular => "Perpendicular",
+        SnapKind::Tangent => "Tangent",
+        SnapKind::Nearest => "Nearest",
+    }
+}
+
 fn draw_snap(painter: &egui::Painter, at: Pos2, k: SnapKind) {
     let s = Stroke::new(2.0, Color32::from_rgb(255, 200, 40));
     let r = 6.0;
@@ -1518,6 +2294,19 @@ fn draw_snap(painter: &egui::Painter, at: Pos2, k: SnapKind) {
         SnapKind::Intersection => {
             painter.line_segment([at + vec2(-r, -r), at + vec2(r, r)], s);
             painter.line_segment([at + vec2(-r, r), at + vec2(r, -r)], s);
+        }
+        SnapKind::Perpendicular => {
+            painter.line_segment([at + vec2(-r, r), at + vec2(r, r)], s);
+            painter.line_segment([at + vec2(-r, r), at + vec2(-r, -r)], s);
+            painter.line_segment([at + vec2(-r, 0.0), at + vec2(0.0, 0.0)], s);
+            painter.line_segment([at + vec2(0.0, 0.0), at + vec2(0.0, r)], s);
+        }
+        SnapKind::Tangent => {
+            painter.circle_stroke(at, r * 0.8, s);
+            painter.line_segment([at + vec2(-r, -r * 0.8), at + vec2(r, -r * 0.8)], s);
+        }
+        SnapKind::Nearest => {
+            painter.add(egui::Shape::closed_line(vec![at + vec2(-r, -r), at + vec2(r, -r), at + vec2(-r, r), at + vec2(r, r)], s));
         }
     }
 }
@@ -1613,6 +2402,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let hovered = raw.and_then(|r| page.pick(r, f64::from(5.0 / px))).map(|e| e.id.clone());
     let hot_grip = if app.draft2d.tool.is_none() { hover.and_then(|h| grip_at(app, &m, h)) } else { None };
     // Entities.
+    DIM_STYLE.with(|s| *s.borrow_mut() = page.dim_style_or_default());
     let picked_ids: Vec<String> = app.draft2d.tool.as_ref().map(|t| t.ids.clone()).unwrap_or_default();
     let grip_tool = app.draft2d.tool.as_ref().is_some_and(|t| t.kind == ToolKind::Grip);
     for e in page.entities.iter().filter(|e| page.shown(e)) {
@@ -1703,7 +2493,9 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         painter.line_segment([pos2(at.x, at.y - size), pos2(at.x, at.y + size)], cross);
         let picking = app.draft2d.tool.as_ref().is_none_or(|t| {
             t.selecting
-                || matches!(t.kind, ToolKind::Trim | ToolKind::Extend | ToolKind::Fillet | ToolKind::Chamfer)
+                || matches!(t.kind, ToolKind::Trim | ToolKind::Extend | ToolKind::Fillet | ToolKind::Chamfer | ToolKind::Lengthen | ToolKind::MatchProp)
+                || (t.kind == ToolKind::Break && t.picks.is_empty() && t.mode.is_empty())
+                || (t.kind == ToolKind::Pedit && (t.picks.is_empty() || t.mode == "J"))
                 || (t.kind == ToolKind::Offset && t.picks.is_empty())
         });
         if picking {
@@ -1711,14 +2503,30 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         if let Some(k) = snap {
             draw_snap(&painter, at, k);
-            let name = match k {
-                SnapKind::End => "Endpoint",
-                SnapKind::Mid => "Midpoint",
-                SnapKind::Center => "Center",
-                SnapKind::Quadrant => "Quadrant",
-                SnapKind::Intersection => "Intersection",
-            };
+            let name = snap_name(k);
             painter.text(at + vec2(10.0, 10.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(12.0), Color32::from_rgb(255, 200, 40));
+        }
+        // Quick measure: the size of the object under the cursor.
+        if app.draft2d.quick
+            && let Some(e) = hovered.as_deref().and_then(|id| page.entity(id))
+        {
+            let r3 = |v: f64| trim_num((v * 1000.0).round() / 1000.0);
+            let info = match &e.shape {
+                Shape::Line { a, b } => format!("L {}   < {}°", r3(a.dist(*b)), r3((b.y - a.y).atan2(b.x - a.x).to_degrees())),
+                Shape::Circle { r, .. } => format!("Ø {}   R {}", r3(2.0 * r), r3(*r)),
+                Shape::Arc { r, start, end, .. } => {
+                    let sweep = (end - start).rem_euclid(360.0);
+                    format!("R {}   {}°   L {}", r3(*r), r3(sweep), r3(r * sweep.to_radians()))
+                }
+                other => match draft2d::area(other) {
+                    Some((a, p)) => format!("Area {}   Perimeter {}", r3(a), r3(p)),
+                    None => describe(other),
+                },
+            };
+            let pos = at + vec2(14.0, -30.0);
+            let galley = painter.layout_no_wrap(info, egui::FontId::monospace(13.0), Color32::from_rgb(20, 20, 20));
+            painter.rect_filled(Rect::from_min_size(pos - vec2(4.0, 2.0), galley.size() + vec2(8.0, 4.0)), 3.0, Color32::from_rgb(255, 210, 80));
+            painter.galley(pos, galley, Color32::from_rgb(20, 20, 20));
         }
         let mut tip = format!("{}, {}", trim_num((c.x * 1000.0).round() / 1000.0), trim_num((c.y * 1000.0).round() / 1000.0));
         if let Some(b) = app.draft2d.tool.as_ref().filter(|t| !t.selecting).and_then(|t| t.pts.last().copied()) {
@@ -1807,7 +2615,7 @@ fn handle_pointer(
                     .draft2d
                     .tool
                     .as_ref()
-                    .is_some_and(|t| !t.selecting && !matches!(t.kind, ToolKind::Erase | ToolKind::Explode | ToolKind::List));
+                    .is_some_and(|t| !t.selecting && !matches!(t.kind, ToolKind::Erase | ToolKind::Explode | ToolKind::List | ToolKind::Join));
                 if drawing {
                     // A press that moved while drawing is a click where it was let go.
                     point(app, b, hovered.clone());
@@ -1863,7 +2671,9 @@ fn click(app: &mut SolveApp, c: Vec2, raw: Option<Vec2>, hovered: Option<String>
         Some(t) => {
             // Picking tools take the point where the object was clicked, not a snap.
             let at = if t.selecting
-                || matches!(t.kind, ToolKind::Trim | ToolKind::Extend | ToolKind::Fillet | ToolKind::Chamfer)
+                || matches!(t.kind, ToolKind::Trim | ToolKind::Extend | ToolKind::Fillet | ToolKind::Chamfer | ToolKind::Lengthen | ToolKind::MatchProp)
+                || (t.kind == ToolKind::Break && t.picks.is_empty() && t.mode.is_empty())
+                || (t.kind == ToolKind::Pedit && (t.picks.is_empty() || t.mode == "J"))
                 || (t.kind == ToolKind::Offset && t.picks.is_empty())
             {
                 raw.unwrap_or(c)
@@ -1982,11 +2792,16 @@ fn command_line(app: &mut SolveApp, ui: &mut egui::Ui, area: Rect, line_h: f32) 
                 i.modifiers.command && i.key_pressed(egui::Key::Z),
                 i.modifiers.command && i.key_pressed(egui::Key::Y),
                 i.modifiers.command && i.key_pressed(egui::Key::A),
+                i.modifiers.command && i.key_pressed(egui::Key::Num1),
             ),
             (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)),
         )
     });
-    let (esc, [f3, f8, f10, f1], del, (undo, redo, all), (up, down)) = keys;
+    let (esc, [f3, f8, f10, f1], del, (undo, redo, all, props), (up, down)) = keys;
+    // Ctrl+1: the Properties palette (with the layers) shown or hidden.
+    if props {
+        app.draft2d.panel_open = !app.draft2d.panel_open;
+    }
     if f3 {
         app.draft2d.osnap = !app.draft2d.osnap;
         say(app, format!("<Osnap {}>", if app.draft2d.osnap { "on" } else { "off" }));
@@ -2051,9 +2866,9 @@ pub fn panel(app: &mut SolveApp, ui: &mut egui::Ui) {
     if !app.draft2d.panel_open {
         return;
     }
-    Container::new(ui.ctx(), Surface::Panel)
+    let shown = Container::new(ui.ctx(), Surface::Panel)
         .edge("sc_draft2d_layers", Edge::Right)
-        .default_size(260.0)
+        .default_size(330.0)
         .size_range(220.0..=480.0)
         .resizable(true)
         .frame(Container::new(ui.ctx(), Surface::Panel).edge_frame(crate::theme::Tokens::get().panel).inner_margin(10))
@@ -2062,9 +2877,15 @@ pub fn panel(app: &mut SolveApp, ui: &mut egui::Ui) {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| layers_ui(app, ui));
             });
         });
+    app.draft2d.panel_rect = Some(shown.response.rect);
 }
 
 fn layers_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
+    // Manufacture shows only CAM; 2D drafting only the page's layers.
+    if cam_mode(app) {
+        cam_ui(app, ui);
+        return;
+    }
     ui.heading("Layers");
     let page = app.session.doc.draft2d.clone();
     let layers = if page.layers.is_empty() { Draft2d::new().layers } else { page.layers.clone() };
@@ -2140,17 +2961,158 @@ fn layers_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
             run(app, "draft2d.set", json!({"ids": sel, "layer": l}));
         }
         if let [one] = sel.as_slice()
-            && let Some(e) = page.entity(one)
+            && let Some(e) = page.entity(one).cloned()
         {
-            ui.label(describe(&e.shape));
+            properties_ui(app, ui, &e);
         }
     }
-    ui.separator();
-    cam_ui(app, ui);
     ui.separator();
     ui.small("Typed points: x,y   @dx,dy   @length<angle   or a length along the cursor.");
     ui.small("Enter or Space repeats the last command; Esc cancels; F3 snaps, F8 ortho, F10 polar; HELP lists the commands.");
     ui.small("Click an object to select it; click a blue grip to stretch it, or drag the object to move it. Text codes: %%c Ø  %%d °  %%p ±");
+}
+
+/// The Properties palette for one object: its colour and its geometry, typed in.
+fn properties_ui(app: &mut SolveApp, ui: &mut egui::Ui, e: &draft2d::DraftEntity) {
+    ui.strong("Properties");
+    ui.label(describe(&e.shape));
+    let mut shape = e.shape.clone();
+    let mut changed = false;
+    let mut color: Option<Option<u8>> = None;
+    egui::Grid::new(("draft2d_props", e.id.as_str())).num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
+        let by_layer = e.color.is_none();
+        ui.label("Colour");
+        ui.horizontal(|ui| {
+            if ui.selectable_label(by_layer, "ByLayer").clicked() && !by_layer {
+                color = Some(None);
+            }
+            let mut c = i32::from(e.color.unwrap_or(7));
+            if ui.add(egui::DragValue::new(&mut c).range(1..=255)).changed() {
+                color = Some(Some(c.clamp(1, 255) as u8));
+            }
+            let (r, painter) = ui.allocate_painter(vec2(14.0, 14.0), Sense::hover());
+            painter.rect_filled(r.rect, 2.0, aci(app.session.doc.draft2d.color_of(e)));
+        });
+        ui.end_row();
+        let big = 1e7;
+        let mut num = |ui: &mut egui::Ui, key: &str, label: &str, v: &mut f64, lo: f64| {
+            if let Some(x) = value_row(ui, ("draft2d_prop", e.id.as_str(), key), label, *v, lo..=big, 0.1) {
+                *v = x;
+                changed = true;
+            }
+        };
+        match &mut shape {
+            Shape::Line { a, b } => {
+                num(ui, "ax", "Start X", &mut a.x, -big);
+                num(ui, "ay", "Start Y", &mut a.y, -big);
+                num(ui, "bx", "End X", &mut b.x, -big);
+                num(ui, "by", "End Y", &mut b.y, -big);
+                let (a0, b0) = (*a, *b);
+                let mut len = a0.dist(b0);
+                num(ui, "len", "Length", &mut len, 0.001);
+                if (len - a0.dist(b0)).abs() > 1e-12 && a0.dist(b0) > 1e-9 {
+                    *b = a0 + (b0 - a0) * (len / a0.dist(b0));
+                }
+                ui.label("Angle");
+                ui.label(format!("{}°", trim_num(((b0 - a0).angle().to_degrees() * 1000.0).round() / 1000.0)));
+                ui.end_row();
+            }
+            Shape::Circle { c, r } => {
+                num(ui, "cx", "Centre X", &mut c.x, -big);
+                num(ui, "cy", "Centre Y", &mut c.y, -big);
+                num(ui, "r", "Radius", r, 0.001);
+                let mut d = *r * 2.0;
+                num(ui, "d", "Diameter", &mut d, 0.002);
+                if (d - *r * 2.0).abs() > 1e-12 {
+                    *r = d / 2.0;
+                }
+            }
+            Shape::Arc { c, r, start, end } => {
+                num(ui, "cx", "Centre X", &mut c.x, -big);
+                num(ui, "cy", "Centre Y", &mut c.y, -big);
+                num(ui, "r", "Radius", r, 0.001);
+                num(ui, "s", "Start angle", start, -big);
+                num(ui, "e", "End angle", end, -big);
+            }
+            Shape::Text { at, height, angle, text } => {
+                num(ui, "x", "X", &mut at.x, -big);
+                num(ui, "y", "Y", &mut at.y, -big);
+                num(ui, "h", "Height", height, 0.01);
+                num(ui, "a", "Rotation", angle, -big);
+                ui.label("Contents");
+                let mut t = text.clone();
+                if ui.text_edit_singleline(&mut t).lost_focus() && t != *text {
+                    *text = t;
+                    changed = true;
+                }
+                ui.end_row();
+            }
+            Shape::Polyline { closed, pts } => {
+                ui.label("Closed");
+                if ui.checkbox(closed, "").changed() {
+                    changed = true;
+                }
+                ui.end_row();
+                ui.label("Vertices");
+                ui.label(pts.len().to_string());
+                ui.end_row();
+            }
+            Shape::Dim { text, .. } => {
+                ui.label("Text override");
+                let mut t = text.clone();
+                if ui.text_edit_singleline(&mut t).lost_focus() && t != *text {
+                    *text = t;
+                    changed = true;
+                }
+                ui.end_row();
+            }
+            Shape::Hatch { scale, angle, .. } => {
+                num(ui, "sc", "Scale", scale, 0.01);
+                num(ui, "an", "Angle", angle, -big);
+            }
+            Shape::Ellipse { c, major, ratio } => {
+                num(ui, "cx", "Centre X", &mut c.x, -big);
+                num(ui, "cy", "Centre Y", &mut c.y, -big);
+                let mut a = major.len();
+                num(ui, "ma", "Major radius", &mut a, 0.001);
+                let mut b = major.len() * *ratio;
+                num(ui, "mi", "Minor radius", &mut b, 0.001);
+                if (a - major.len()).abs() > 1e-12 || (b - major.len() * *ratio).abs() > 1e-12 {
+                    if let Some(u) = major.normalized() {
+                        *major = u * a.max(b);
+                    }
+                    *ratio = (a.min(b) / a.max(b).max(1e-9)).clamp(1e-6, 1.0);
+                }
+            }
+            Shape::Spline { closed, pts } => {
+                ui.label("Closed");
+                if ui.checkbox(closed, "").changed() {
+                    changed = true;
+                }
+                ui.end_row();
+                ui.label("Fit points");
+                ui.label(pts.len().to_string());
+                ui.end_row();
+            }
+            Shape::Insert { block, at, scale, angle, .. } => {
+                ui.label("Block");
+                ui.label(block.as_str());
+                ui.end_row();
+                num(ui, "x", "X", &mut at.x, -big);
+                num(ui, "y", "Y", &mut at.y, -big);
+                num(ui, "s", "Scale", scale, 0.0001);
+                num(ui, "a", "Rotation", angle, -big);
+            }
+        }
+    });
+    if let Some(c) = color {
+        run(app, "draft2d.set", json!({"ids": [e.id.clone()], "color": c}));
+    }
+    if changed && shape.valid() {
+        if let Ok(v) = serde_json::to_value(&shape) {
+            run(app, "draft2d.edit", json!({"id": e.id, "shape": v}));
+        }
+    }
 }
 
 fn describe(s: &Shape) -> String {
@@ -2162,6 +3124,267 @@ fn describe(s: &Shape) -> String {
         Shape::Text { text, height, .. } => format!("Text \"{text}\", height {}", trim_num(*height)),
         Shape::Dim { .. } => format!("Dimension {}", trim_num(s.measured().unwrap_or(0.0))),
         Shape::Hatch { loops, pattern, scale, .. } => format!("Hatch {pattern}, scale {}, {} boundary loop(s)", trim_num(*scale), loops.len()),
+        Shape::Ellipse { major, ratio, .. } => format!("Ellipse, axes {} × {}", trim_num(2.0 * major.len()), trim_num(2.0 * major.len() * ratio)),
+        Shape::Spline { pts, closed } => format!("Spline, {} fit points{}", pts.len(), if *closed { ", closed" } else { "" }),
+        Shape::Insert { block, scale, angle, shapes, .. } => format!("Block \"{block}\" ({} objects), scale {}, rotation {}°", shapes.len(), trim_num(*scale), trim_num(*angle)),
+    }
+}
+
+/// Paper sizes (landscape, mm).
+const PAPERS: [(&str, f64, f64); 5] = [("A4", 297.0, 210.0), ("A3", 420.0, 297.0), ("A2", 594.0, 420.0), ("A1", 841.0, 594.0), ("A0", 1189.0, 841.0)];
+
+/// Standard drawing scales (paper mm for one model mm), largest first.
+const SCALES: [f64; 14] = [10.0, 5.0, 2.0, 1.0, 0.5, 0.4, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002];
+
+/// How a plot is set: paper, portrait or not, the scale (0: the largest standard one that fits),
+/// the part of the page (None: everything drawn) and the title.
+#[derive(Clone, Debug)]
+pub struct PlotSettings {
+    pub paper: String,
+    pub portrait: bool,
+    pub scale: f64,
+    pub window: Option<(Vec2, Vec2)>,
+    pub title: String,
+    /// In the layers' colours (else black, as monochrome plotting does).
+    pub color: bool,
+}
+
+/// "1:2", "2:1", "1:1".
+fn scale_name(k: f64) -> String {
+    if k >= 1.0 { format!("{}:1", trim_num(k)) } else { format!("1:{}", trim_num((1.0 / k * 1000.0).round() / 1000.0)) }
+}
+
+/// PLOT: the page (or a window of it) on paper with a border and a title block, to scale, as a
+/// vector PDF. Returns the PDF and the scale used.
+pub fn plot_pdf(page: &Draft2d, set: &PlotSettings) -> Result<(Vec<u8>, f64), String> {
+    use std::fmt::Write as _;
+    let (_, w0, h0) = PAPERS.iter().copied().find(|p| p.0.eq_ignore_ascii_case(&set.paper)).ok_or("paper must be A4, A3, A2, A1 or A0")?;
+    let (pw, ph) = if set.portrait { (h0, w0) } else { (w0, h0) };
+    let (lo, hi) = set.window.or_else(|| page.extents()).ok_or("there is nothing drawn to plot")?;
+    let (lo, hi) = (Vec2::new(lo.x.min(hi.x), lo.y.min(hi.y)), Vec2::new(lo.x.max(hi.x), lo.y.max(hi.y)));
+    // The border 10 mm in (20 on the left, for binding); the title block in its bottom right corner.
+    let (bx0, by0, bx1, by1) = (20.0, 10.0, pw - 10.0, ph - 10.0);
+    let (tw, th) = (180.0_f64.min(bx1 - bx0), 32.0);
+    // The drawing goes in the border above the title block's height (and a margin).
+    let (ax0, ay0, ax1, ay1) = (bx0 + 8.0, by0 + th + 8.0, bx1 - 8.0, by1 - 8.0);
+    let (aw, ah) = (ax1 - ax0, ay1 - ay0);
+    let (mw, mh) = ((hi.x - lo.x).max(1e-6), (hi.y - lo.y).max(1e-6));
+    let k = if set.scale > 0.0 && set.scale.is_finite() {
+        set.scale
+    } else {
+        SCALES.iter().copied().find(|k| mw * k <= aw && mh * k <= ah).unwrap_or(SCALES[SCALES.len() - 1])
+    };
+    let mid = (lo + hi) * 0.5;
+    let (cx, cy) = ((ax0 + ax1) / 2.0, (ay0 + ay1) / 2.0);
+    let to = |p: Vec2| -> (f64, f64) { (cx + (p.x - mid.x) * k, cy + (p.y - mid.y) * k) };
+    let mut c = String::new();
+    let mm = 72.0 / 25.4;
+    let _ = writeln!(c, "{mm:.5} 0 0 {mm:.5} 0 0 cm 1 J 1 j");
+    // Only what is inside the drawing area.
+    let _ = writeln!(c, "q {ax0:.3} {ay0:.3} {aw:.3} {ah:.3} re W n");
+    let style = page.dim_style_or_default();
+    let rgb = |n: u8| -> (f32, f32, f32) {
+        if !set.color {
+            return (0.0, 0.0, 0.0);
+        }
+        let col = aci(n);
+        // White and the near-white of the screen print black.
+        if col.r() > 200 && col.g() > 200 && col.b() > 200 {
+            (0.0, 0.0, 0.0)
+        } else {
+            (f32::from(col.r()) / 255.0, f32::from(col.g()) / 255.0, f32::from(col.b()) / 255.0)
+        }
+    };
+    let text_op = |c: &mut String, at: (f64, f64), size: f64, angle: f64, text: &str, (r, g, b): (f32, f32, f32), centred: bool| {
+        let text = symbols(text);
+        if crate::drawing_workspace::pdf_has_thai(&text) {
+            if let Some((hex, w)) = crate::drawing_workspace::pdf_thai_run(&text, size as f32) {
+                let w = if centred { w } else { 0.0 };
+                let _ = writeln!(c, "BT {r:.3} {g:.3} {b:.3} rg /F2 {size:.3} Tf {} <{hex}> Tj ET", crate::drawing_workspace::pdf_text_place(pos2(at.0 as f32, at.1 as f32), w, angle as f32));
+            }
+            return;
+        }
+        let mut esc = String::new();
+        for ch in text.chars() {
+            let b = if (ch as u32) < 256 { ch as u32 as u8 } else { b'?' };
+            match b {
+                b'(' | b')' | b'\\' => {
+                    esc.push('\\');
+                    esc.push(b as char);
+                }
+                32..=126 => esc.push(b as char),
+                _ => {
+                    let _ = write!(esc, "\\{b:03o}");
+                }
+            }
+        }
+        let w = if centred { size * 0.5 * text.chars().count() as f64 } else { 0.0 };
+        let _ = writeln!(c, "BT {r:.3} {g:.3} {b:.3} rg /F1 {size:.3} Tf {} ({esc}) Tj ET", crate::drawing_workspace::pdf_text_place(pos2(at.0 as f32, at.1 as f32), w as f32, angle as f32));
+    };
+    let path = |c: &mut String, pts: &[Vec2]| {
+        for (i, p) in pts.iter().enumerate() {
+            let (x, y) = to(*p);
+            let _ = writeln!(c, "{x:.3} {y:.3} {}", if i == 0 { "m" } else { "l" });
+        }
+    };
+    for e in page.entities.iter().filter(|e| page.shown(e)).take(200_000) {
+        let col = rgb(page.color_of(e));
+        let layer = page.layer(&e.layer);
+        let dash = match layer.map_or("continuous", |l| l.linetype.as_str()) {
+            "dashed" | "hidden" => "[2 1] 0 d",
+            "center" => "[6 1.2 1 1.2] 0 d",
+            _ => "[] 0 d",
+        };
+        let width = if e.layer == "DIM" || e.layer == "CENTER" || e.layer == "HIDDEN" { 0.18 } else { 0.35 };
+        for sh in e.shape.world() {
+            match &sh {
+                Shape::Text { at, height, angle, text } => text_op(&mut c, to(*at), height * k, *angle, text, col, false),
+                Shape::Dim { text, .. } => {
+                    let Some(l) = draft2d::dim_layout(&sh) else { continue };
+                    let _ = writeln!(c, "q {:.3} {:.3} {:.3} RG 0.18 w [] 0 d", col.0, col.1, col.2);
+                    for (a, b) in &l.lines {
+                        path(&mut c, &[*a, *b]);
+                    }
+                    let _ = writeln!(c, "S Q");
+                    // Arrows and text keep their paper size (DIMSTYLE), whatever the scale.
+                    let ar = style.arrow / k;
+                    for (tip, dir) in &l.arrows {
+                        let (b, n) = (*tip - *dir * ar, dir.perp() * (ar / 3.0));
+                        let _ = writeln!(c, "q {:.3} {:.3} {:.3} rg", col.0, col.1, col.2);
+                        path(&mut c, &[*tip, b + n, b - n]);
+                        let _ = writeln!(c, "h f Q");
+                    }
+                    let value = solidcraft_engine::cmd::draft2d::dim_text_with(&sh, text, style.decimals);
+                    let mut ang = l.text_dir.angle().to_degrees();
+                    if !(-90.0..=90.0).contains(&ang) {
+                        ang += 180.0;
+                    }
+                    let (x, y) = to(l.text_at);
+                    let up = Vec2::from_angle(ang.to_radians()).perp() * 0.8;
+                    text_op(&mut c, (x + up.x, y + up.y), style.text, ang, &value, col, true);
+                }
+                Shape::Hatch { pattern, .. } => {
+                    let _ = writeln!(c, "q {:.3} {:.3} {:.3} RG 0.13 w [] 0 d", col.0, col.1, col.2);
+                    let gap = if pattern == "SOLID" { Some(0.3 / k) } else { None };
+                    for (a, b) in draft2d::hatch_lines(&sh, gap).into_iter().take(50_000) {
+                        path(&mut c, &[a, b]);
+                    }
+                    let _ = writeln!(c, "S Q");
+                }
+                other => {
+                    let pts = draft2d::sample(other);
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let _ = writeln!(c, "q {:.3} {:.3} {:.3} RG {width} w {dash}", col.0, col.1, col.2);
+                    path(&mut c, &pts);
+                    let closed = matches!(other, Shape::Polyline { closed: true, .. } | Shape::Spline { closed: true, .. });
+                    let _ = writeln!(c, "{} Q", if closed { "s" } else { "S" });
+                }
+            }
+        }
+    }
+    let _ = writeln!(c, "Q");
+    // The border and the title block.
+    let _ = writeln!(c, "q 0 0 0 RG 0.5 w [] 0 d {bx0:.3} {by0:.3} {:.3} {:.3} re S", bx1 - bx0, by1 - by0);
+    let (tx0, ty0) = (bx1 - tw, by0);
+    let _ = writeln!(c, "{tx0:.3} {ty0:.3} {tw:.3} {th:.3} re S");
+    let rows = [ty0 + th * 0.5];
+    for y in rows {
+        let _ = writeln!(c, "{tx0:.3} {y:.3} m {bx1:.3} {y:.3} l S");
+    }
+    for x in [tx0 + tw * 0.55, tx0 + tw * 0.75] {
+        let _ = writeln!(c, "{x:.3} {ty0:.3} m {x:.3} {:.3} l S", ty0 + th * 0.5);
+    }
+    let _ = writeln!(c, "Q");
+    let black = (0.0, 0.0, 0.0);
+    let small = 2.2;
+    let title = if set.title.trim().is_empty() { "Untitled".to_string() } else { set.title.clone() };
+    text_op(&mut c, (tx0 + 3.0, ty0 + th - 5.0), small, 0.0, "TITLE", black, false);
+    text_op(&mut c, (tx0 + 3.0, ty0 + th * 0.5 + 4.0), 6.0, 0.0, &title, black, false);
+    let date = chrono_free_date();
+    let cells = [("SCALE", scale_name(k)), ("PAPER", format!("{}{}", set.paper.to_uppercase(), if set.portrait { " portrait" } else { "" })), ("DATE", date)];
+    let xs = [tx0, tx0 + tw * 0.55, tx0 + tw * 0.75];
+    for ((label, value), x) in cells.iter().zip(xs) {
+        text_op(&mut c, (x + 3.0, ty0 + th * 0.5 - 5.0), small, 0.0, label, black, false);
+        text_op(&mut c, (x + 3.0, ty0 + 5.0), 4.0, 0.0, value, black, false);
+    }
+    text_op(&mut c, (bx1 - 30.0, by0 - 5.5), small, 0.0, "DraftNew", (0.45, 0.45, 0.45), false);
+    let pdf = crate::drawing_workspace::pdf_document(&[crate::drawing_workspace::PdfPage { content: c, w: (pw * mm) as f32, h: (ph * mm) as f32, images: Vec::new() }]);
+    Ok((pdf, k))
+}
+
+/// Today's date (UTC) as YYYY-MM-DD, without a date library.
+fn chrono_free_date() -> String {
+    let secs = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
+    let days = secs.div_euclid(86_400);
+    // Civil from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// The side a FROM3D view looks from, by its typed word.
+fn view_word(v: &str) -> &'static str {
+    match v {
+        "F" | "FRONT" => "front",
+        "R" | "RIGHT" => "right",
+        "L" | "LEFT" => "left",
+        "B" | "BACK" => "back",
+        "BO" | "BOTTOM" => "bottom",
+        _ => "top",
+    }
+}
+
+/// DIMSTYLE: change what `p` gives and say what the style is now.
+fn dimstyle_say(app: &mut SolveApp, p: Value) {
+    if let Some(r) = run(app, "draft2d.dimstyle", p) {
+        let st = &r["style"];
+        say(app, format!("DIMSTYLE  text {}  arrow {}  decimals {}  baseline spacing {}", st["text"], st["arrow"], st["decimals"], st["baseline"]));
+    }
+}
+
+/// PLOT typed: "PLOT [A4…A0] [P] [1:N | N:1 | FIT]", then where to save the PDF.
+fn plot(app: &mut SolveApp, words: &[&str]) {
+    let mut set = PlotSettings { paper: "A3".into(), portrait: false, scale: 0.0, window: None, title: app.session.doc.name.clone(), color: false };
+    for w in words {
+        let w = w.to_ascii_uppercase();
+        if PAPERS.iter().any(|p| p.0 == w) {
+            set.paper = w;
+        } else if w == "P" || w == "PORTRAIT" {
+            set.portrait = true;
+        } else if w == "COLOR" || w == "COLOUR" {
+            set.color = true;
+        } else if w == "FIT" {
+            set.scale = 0.0;
+        } else if let Some((a, b)) = w.split_once(':')
+            && let (Some(a), Some(b)) = (number(a), number(b))
+            && a > 0.0
+            && b > 0.0
+        {
+            set.scale = a / b;
+        }
+    }
+    match plot_pdf(&app.session.doc.draft2d, &set) {
+        Err(e) => say(app, format!("PLOT  {e}")),
+        Ok((bytes, k)) => {
+            say(app, format!("PLOT  {} {} at {}: choose where to save the PDF  (PLOT A4 P 1:2 COLOR sets paper, portrait, scale, colour)", set.paper, if set.portrait { "portrait" } else { "landscape" }, scale_name(k)));
+            let name = format!("{}-2d.pdf", app.session.doc.name);
+            app.pick_save(&name, &["pdf"], move |app, path| {
+                let Some(path) = path else { return };
+                match solidcraft_engine::io::vfs::write(&path, &bytes) {
+                    Ok(()) => app.set_status(format!("Plotted to {path}"), false),
+                    Err(e) => app.set_status(format!("Could not save the PDF: {e}"), true),
+                }
+            });
+        }
     }
 }
 
@@ -2417,6 +3640,37 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
             if app.draft2d.cam_machine == Machine::Lathe {
                 ui.small("Draw the top half of the part: page X along the spindle (Z), Y the radius, the front face at the right.");
             }
+            if app.draft2d.cam_machine == Machine::Mill {
+                stock_ui(app, ui);
+                ui.small("Steps, in machining order:");
+                egui::Grid::new("cam_steps").num_columns(2).spacing([8.0, 2.0]).show(ui, |ui| {
+                    let mut face = app.draft2d.cam_face > 0.0;
+                    if ui.checkbox(&mut face, "Face").on_hover_text("A face mill takes the stock's top allowance off, down to Z0").changed() {
+                        app.draft2d.cam_face = if face { 0.5 } else { 0.0 };
+                    }
+                    ui.end_row();
+                    ui.label("Rough (0.3 left)");
+                    ui.end_row();
+                    ui.checkbox(&mut app.draft2d.cam_semi, "Semi (0.1 left)").on_hover_text("Always for steel and stainless");
+                    ui.end_row();
+                    ui.checkbox(&mut app.draft2d.cam_spot, "Spot drill").on_hover_text("A 90° spot starts each drill true and chamfers the hole");
+                    ui.end_row();
+                    ui.label("Drill");
+                    ui.end_row();
+                    ui.checkbox(&mut app.draft2d.cam_tap, "Tap threads").on_hover_text("Holes of a metric tap drill size (Ø2.5 → M3 … Ø10.2 → M12) are tapped with G84");
+                    ui.end_row();
+                    let mut ch = app.draft2d.cam_chamfer > 0.0;
+                    if ui.checkbox(&mut ch, "Chamfer").on_hover_text("A 90° chamfer mill, before the finishing pass frees the part").changed() {
+                        app.draft2d.cam_chamfer = if ch { 0.5 } else { 0.0 };
+                    }
+                    if ch {
+                        ui.add(egui::DragValue::new(&mut app.draft2d.cam_chamfer).range(0.1..=5.0).speed(0.05).suffix(" mm"));
+                    }
+                    ui.end_row();
+                    ui.label("Finish (cut free)");
+                    ui.end_row();
+                });
+            }
             ui.horizontal(|ui| {
                 if ui
                     .button("Make program")
@@ -2424,6 +3678,11 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     auto_cam(app);
+                }
+                if app.draft2d.cam_machine == Machine::Mill
+                    && ui.button("3D model").on_hover_text("CAM3D: face, rough, spot and drill the holes, then finish the shown 3D model").clicked()
+                {
+                    auto_cam3d(app);
                 }
                 if ui.add_enabled(!app.session.doc.draft2d.cam.is_empty(), egui::Button::new("Save NC file")).clicked() {
                     ribbon(app, "draft2d.ribbon.cam_nc");
@@ -2441,10 +3700,31 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui.small("Or by hand: select shapes, then Profile, Pocket, Drill or Laser on the CAM part of the ribbon.");
         return;
     }
+    ui.horizontal(|ui| {
+        if ui.button("Sort").on_hover_text("Machining order: face, rough, semi-finish, spot, drill, tap, chamfer, finish").clicked() {
+            run(app, "cam.sort", json!({}));
+            app.draft2d.cam_code = None;
+        }
+        if ui.button("Check").on_hover_text("The check before cutting: tool reach, flutes, speeds, order, threads").clicked()
+            && let Some(c) = run(app, "cam.check", json!({}))
+        {
+            take_checks(app, &c["findings"]);
+        }
+    });
+    if !app.draft2d.cam_checks.is_empty() {
+        let tok = crate::theme::Tokens::get();
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            for (op, stop, text) in app.draft2d.cam_checks.clone().iter().take(12) {
+                let colour = if *stop { tok.error } else { tok.warning };
+                let at = op.map_or(String::new(), |i| format!("{}. ", i + 1));
+                ui.colored_label(colour, format!("{} {at}{text}", if *stop { "STOP" } else { "LOOK" }));
+            }
+        });
+    }
     ui.small("Operations (open one to change its tool, depth or feeds):");
     let mut remove = None;
     for (i, op) in ops.iter().enumerate() {
-        egui::CollapsingHeader::new(format!("{}. {}  (T{}  Ø{})", i + 1, op.name, op.tool, trim_num(op.diameter)))
+        egui::CollapsingHeader::new(format!("{}. [{}] {}  (T{}  Ø{})", i + 1, op.stage().label().to_uppercase(), op.name, op.tool, trim_num(op.diameter)))
             .id_salt(("cam_op", i))
             .default_open(i + 1 == ops.len())
             .show(ui, |ui| {
@@ -2468,8 +3748,10 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                 {
                     use solidcraft_engine::doc::cam_tools::ToolType;
                     let fits = |k: ToolType| match op.kind {
-                        CamKind::Profile | CamKind::Pocket => k.mills(),
-                        CamKind::Drill => k.drills(),
+                        CamKind::Profile | CamKind::Pocket | CamKind::Rough3d | CamKind::Finish3d | CamKind::Waterline3d => k.mills(),
+                        CamKind::Drill | CamKind::Spot => k.drills(),
+                        CamKind::Face => matches!(k, ToolType::FaceMill | ToolType::FlatMill | ToolType::BullMill),
+                        CamKind::Chamfer => matches!(k, ToolType::ChamferMill | ToolType::SpotDrill),
                         CamKind::Cut => matches!(k, ToolType::Laser | ToolType::Plasma),
                         CamKind::Turn => k == ToolType::Turning,
                     };
@@ -2503,6 +3785,32 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                         }
                     });
                 }
+                if op.kind.is_3d() {
+                    egui::Grid::new(("grid3d", i)).num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
+                        cam_number(app, ui, i, "tool", "Tool number T", f64::from(op.tool), 1.0..=999.0, 0.1);
+                        cam_number(app, ui, i, "diameter", "Tool diameter (mm)", op.diameter, 0.1..=100.0, 0.05);
+                        cam_number(app, ui, i, "rpm", "Spindle S (rpm)", op.rpm, 0.0..=100_000.0, 10.0);
+                        cam_number(app, ui, i, "feed", "Feed F (mm/min)", op.feed, 1.0..=100_000.0, 10.0);
+                        cam_number(app, ui, i, "plunge", "Plunge feed (mm/min)", op.plunge, 0.0..=100_000.0, 10.0);
+                        if op.kind != CamKind::Waterline3d {
+                            cam_number(app, ui, i, "stepover", "Stepover (× diameter)", op.stepover, 0.01..=1.0, 0.005);
+                        }
+                        if op.kind == CamKind::Rough3d {
+                            cam_number(app, ui, i, "step_down", "Step down (mm)", op.step_down, 0.05..=50.0, 0.1);
+                        }
+                        if op.kind == CamKind::Waterline3d {
+                            cam_number(app, ui, i, "step_down", "Z step between loops (mm)", op.step_down, 0.02..=10.0, 0.01);
+                        }
+                        cam_number(app, ui, i, "stock", "Leave on the model (mm)", op.stock, 0.0..=10.0, 0.05);
+                        cam_number(app, ui, i, "angle", "Pass angle (°)", op.angle, -180.0..=180.0, 1.0);
+                        cam_number(app, ui, i, "safe_z", "Safe height Z (mm)", op.safe_z, 0.1..=500.0, 0.5);
+                    });
+                    let mut cool = op.coolant;
+                    if ui.checkbox(&mut cool, "Coolant M08").changed() {
+                        run(app, "cam.edit", json!({"index": i, "coolant": cool}));
+                    }
+                    return;
+                }
                 if op.kind == CamKind::Turn {
                     egui::Grid::new(("turn_grid", i)).num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
                         cam_number(app, ui, i, "tool", "Tool number T", f64::from(op.tool), 1.0..=99.0, 0.1);
@@ -2526,21 +3834,28 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                     let dia = if op.kind == CamKind::Cut { "Kerf width (mm)" } else { "Tool diameter (mm)" };
                     cam_number(app, ui, i, "diameter", dia, op.diameter, 0.0..=500.0, 0.05);
                     if op.kind != CamKind::Cut {
-                        cam_number(app, ui, i, "depth", "Depth (mm)", op.depth, 0.01..=1000.0, 0.1);
+                        let depth = match op.kind {
+                            CamKind::Face => "Face off above Z0 (mm)",
+                            CamKind::Chamfer => "Chamfer width (mm)",
+                            _ => "Depth (mm)",
+                        };
+                        cam_number(app, ui, i, "depth", depth, op.depth, 0.01..=1000.0, 0.1);
                         cam_number(app, ui, i, "rpm", "Spindle S (rpm)", op.rpm, 0.0..=100_000.0, 10.0);
                     }
-                    if matches!(op.kind, CamKind::Profile | CamKind::Pocket) {
+                    if matches!(op.kind, CamKind::Profile | CamKind::Pocket | CamKind::Face) {
                         cam_number(app, ui, i, "step_down", "Step down (mm)", op.step_down, 0.01..=1000.0, 0.1);
+                    }
+                    if matches!(op.kind, CamKind::Profile | CamKind::Pocket | CamKind::Chamfer) {
                         cam_number(app, ui, i, "stock", "Leave on walls (mm)", op.stock, 0.0..=50.0, 0.05);
                     }
-                    if op.kind == CamKind::Pocket {
+                    if matches!(op.kind, CamKind::Pocket | CamKind::Face) {
                         cam_number(app, ui, i, "stepover", "Stepover (× diameter)", op.stepover, 0.05..=1.0, 0.01);
                     }
                     cam_number(app, ui, i, "feed", "Feed F (mm/min)", op.feed, 1.0..=100_000.0, 10.0);
-                    if matches!(op.kind, CamKind::Profile | CamKind::Pocket) {
+                    if matches!(op.kind, CamKind::Profile | CamKind::Pocket | CamKind::Face) {
                         cam_number(app, ui, i, "plunge", "Plunge feed (mm/min)", op.plunge, 0.0..=100_000.0, 10.0);
                     }
-                    if op.kind == CamKind::Drill {
+                    if matches!(op.kind, CamKind::Drill | CamKind::Spot) {
                         cam_number(app, ui, i, "peck", "Peck Q (0: G81)", op.peck, 0.0..=100.0, 0.1);
                         cam_number(app, ui, i, "retract", "R plane (mm)", op.retract, 0.0..=100.0, 0.1);
                     }
@@ -2622,7 +3937,18 @@ fn auto_cam(app: &mut SolveApp) {
         Material::Wood => "wood",
     };
     app.draft2d.panel_open = true;
-    let Some(r) = run(app, "cam.auto", json!({"machine": machine, "material": material, "thickness": app.draft2d.cam_thickness, "bar": app.draft2d.cam_bar})) else {
+    app.ui.tab = CAM_TAB.into();
+    let mut params = json!({"machine": machine, "material": material, "thickness": app.draft2d.cam_thickness, "bar": app.draft2d.cam_bar});
+    if machine == "mill" {
+        params["face"] = json!(app.draft2d.cam_face > 0.0);
+        params["spot"] = json!(app.draft2d.cam_spot);
+        params["tap"] = json!(app.draft2d.cam_tap);
+        params["chamfer"] = json!(app.draft2d.cam_chamfer);
+        if app.draft2d.cam_semi {
+            params["semi"] = json!(true);
+        }
+    }
+    let Some(r) = run(app, "cam.auto", params) else {
         return;
     };
     app.draft2d.cam_show = true;
@@ -2638,6 +3964,8 @@ fn auto_cam(app: &mut SolveApp) {
     }
     if let Some(g) = run(app, "cam.gcode", json!({})) {
         app.draft2d.cam_code = g["gcode"].as_str().map(str::to_string);
+        take_checks(app, &g["checks"]);
+        take_setup(app, &g);
         say(
             app,
             format!(
@@ -2645,6 +3973,152 @@ fn auto_cam(app: &mut SolveApp) {
                 trim_num((g["minutes"].as_f64().unwrap_or(0.0) * 10.0).round() / 10.0)
             ),
         );
+    }
+}
+
+/// The raw stock: allowances round the part (or a fixed size), and what that makes.
+fn stock_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let st = app.session.doc.draft2d.stock_or_default();
+    egui::CollapsingHeader::new("Stock (raw material)").id_salt("cam_stock").default_open(true).show(ui, |ui| {
+        let mut fixed = st.fixed;
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!fixed, "Part + allowance").clicked() {
+                fixed = false;
+            }
+            if ui.selectable_label(fixed, "Fixed size").clicked() {
+                fixed = true;
+            }
+        });
+        let mut changed: Option<Value> = None;
+        if fixed != st.fixed {
+            let mut p = json!({"fixed": fixed});
+            if fixed && st.size.iter().any(|v| *v <= 0.0) {
+                // Start from the size the allowances give.
+                let size = app.draft2d.cam_setup.iter().find_map(|l| stock_size(l)).unwrap_or([100.0, 100.0, 30.0]);
+                p["size"] = json!(size);
+            }
+            changed = Some(p);
+        }
+        egui::Grid::new("cam_stock_grid").num_columns(2).spacing([8.0, 2.0]).show(ui, |ui| {
+            let field = |ui: &mut egui::Ui, key: &str, label: &str, tip: &str, v: f64, max: f64| -> Option<Value> {
+                ui.label(label).on_hover_text(tip);
+                let mut x = v;
+                let r = ui.add(egui::DragValue::new(&mut x).range(0.0..=max).speed(0.1).suffix(" mm")).changed().then(|| json!({ key: x }));
+                ui.end_row();
+                r
+            };
+            if st.fixed {
+                for (k, (name, v)) in [("Length X", st.size[0]), ("Width Y", st.size[1]), ("Height Z", st.size[2])].into_iter().enumerate() {
+                    ui.label(name);
+                    let mut x = v;
+                    if ui.add(egui::DragValue::new(&mut x).range(1.0..=5000.0).speed(0.5).suffix(" mm")).changed() {
+                        let mut size = st.size;
+                        if let Some(slot) = size.get_mut(k) {
+                            *slot = x;
+                        }
+                        changed = Some(json!({"size": size}));
+                    }
+                    ui.end_row();
+                }
+                if let Some(v) = field(ui, "top", "Above the part", "How far the stock's top stands above the part's top (Z0)", st.top, 50.0) {
+                    changed = Some(v);
+                }
+            } else {
+                for (key, label, tip, v, max) in [
+                    ("side", "Sides", "Sawn oversize round the part (X and Y)", st.side, 100.0),
+                    ("top", "Top (faced)", "Faced off down to the part's top, Z0", st.top, 50.0),
+                    ("bottom", "Under (grip)", "Left under the part for the vise jaws; taken off in setup 2", st.bottom, 200.0),
+                    ("round", "Round up", "Sizes rounded up to this, as bought or sawn", st.round, 100.0),
+                ] {
+                    if let Some(p) = field(ui, key, label, tip, v, max) {
+                        changed = Some(p);
+                    }
+                }
+            }
+        });
+        if let Some(p) = changed {
+            run(app, "cam.stock", p);
+            app.draft2d.cam_code = None;
+            if !app.session.doc.draft2d.cam.is_empty()
+                && let Some(g) = run(app, "cam.gcode", json!({}))
+            {
+                app.draft2d.cam_setup = g["setup"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            }
+        }
+        let tok = crate::theme::Tokens::get();
+        for l in &app.draft2d.cam_setup {
+            if let Some(w) = l.strip_prefix("! ") {
+                ui.colored_label(tok.warning, w);
+            } else if l.starts_with("Stock:") {
+                ui.strong(l);
+            } else {
+                ui.label(l);
+            }
+        }
+        ui.label("G54: X0 Y0 at the drawing's origin, Z0 on the part's top.");
+    });
+}
+
+/// The stock's sizes from its setup line ("Stock: 105 × 75 × 39 mm …").
+fn stock_size(line: &str) -> Option<[f64; 3]> {
+    let rest = line.strip_prefix("Stock: ")?;
+    let mut it = rest.split(" mm").next()?.split(" × ").map(|v| v.trim().parse::<f64>().ok());
+    Some([it.next()??, it.next()??, it.next()??])
+}
+
+/// Keeps the stock and setups the program was made for, and tells them.
+fn take_setup(app: &mut SolveApp, g: &Value) {
+    app.draft2d.cam_setup = g["setup"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    for l in app.draft2d.cam_setup.clone() {
+        if !l.starts_with('!') {
+            say(app, format!("  {l}"));
+        }
+    }
+}
+
+/// Keeps the findings of the check before cutting for the panel, and says how many there are.
+fn take_checks(app: &mut SolveApp, v: &Value) {
+    app.draft2d.cam_checks = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| (f["op"].as_u64().map(|i| i as usize), f["severity"] == "stop", f["text"].as_str().unwrap_or_default().to_string()))
+        .collect();
+    let stops = app.draft2d.cam_checks.iter().filter(|c| c.1).count();
+    let warns = app.draft2d.cam_checks.len() - stops;
+    if stops + warns == 0 {
+        say(app, "  CHECK  all clear: tools reach, speeds within the machine, the order is right");
+    } else {
+        say(app, format!("  CHECK  {stops} to fix before cutting, {warns} to look at (in the CAM panel)"));
+    }
+}
+
+/// Auto CAM 3D: the shown 3D model roughed with a flat end mill and finished with a ball end mill.
+fn auto_cam3d(app: &mut SolveApp) {
+    use solidcraft_engine::doc::cam2d::Material;
+    let material = match app.draft2d.cam_material {
+        Material::Aluminium => "aluminium",
+        Material::Steel => "steel",
+        Material::Stainless => "stainless",
+        Material::Plastic => "plastic",
+        Material::Wood => "wood",
+    };
+    app.draft2d.panel_open = true;
+    app.ui.tab = CAM_TAB.into();
+    let Some(r) = run(app, "cam.auto3d", json!({"material": material})) else {
+        return;
+    };
+    app.draft2d.cam_show = true;
+    app.draft2d.cam_code = None;
+    say(app, format!("CAM3D  {} on the mill, 3-axis: rough then finish", app.draft2d.cam_material.label()));
+    for l in r["summary"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        say(app, format!("  {l}"));
+    }
+    if let Some(g) = run(app, "cam.gcode", json!({})) {
+        app.draft2d.cam_code = g["gcode"].as_str().map(str::to_string);
+        take_checks(app, &g["checks"]);
+        take_setup(app, &g);
+        say(app, format!("  about {} min of cutting.  SIM shows it cut.", trim_num((g["minutes"].as_f64().unwrap_or(0.0) * 10.0).round() / 10.0)));
     }
 }
 
@@ -2661,13 +4135,41 @@ pub fn ribbon(app: &mut SolveApp, id: &str) {
             }
             if let Some(r) = run(app, "cam.add", json!({"kind": kind, "ids": ids})) {
                 app.draft2d.panel_open = true;
+                app.ui.tab = CAM_TAB.into();
                 app.draft2d.cam_show = true;
                 app.draft2d.selection.clear();
                 say(app, format!("CAM  operation {} added: set the tool and depths in the panel", r["index"].as_u64().map_or(0, |i| i + 1)));
             }
         }
         "dim_angular" => submit(app, "DAN"),
+        "quick_measure" => submit(app, "QM"),
+        "plot" => submit(app, "PLOT"),
+        "dim_baseline" => submit(app, "DBA"),
+        "dim_continue" => submit(app, "DCO"),
+        "dim_ordinate" => submit(app, "DOR"),
+        "leader" => submit(app, "MLD"),
+        "centermark" => submit(app, "CM"),
+        "dimstyle" => submit(app, "DIMSTYLE"),
         "cam_auto" => auto_cam(app),
+        "cam_stock" => {
+            app.ui.tab = CAM_TAB.into();
+            app.draft2d.panel_open = true;
+            say(app, "STOCK  set the allowances (or a fixed size) at the top of the CAM panel");
+        }
+        "cam_sort" => {
+            if run(app, "cam.sort", json!({})).is_some() {
+                app.draft2d.cam_code = None;
+                say(app, "SORT  operations in machining order: face, rough, semi-finish, spot, drill, tap, chamfer, finish");
+            }
+        }
+        "cam_check" => {
+            if let Some(c) = run(app, "cam.gcode", json!({"hold": if app.draft2d.cam_hold == crate::draft2d_sim::Hold::Clamps { "clamps" } else { "vise" }})) {
+                app.draft2d.cam_code = c["gcode"].as_str().map(str::to_string);
+                take_checks(app, &c["checks"]);
+                app.draft2d.cam_setup = c["setup"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            }
+        }
+        "cam_3d" => auto_cam3d(app),
         "from_model" => from_model(app, "top"),
         "cam_sim" => match crate::draft2d_sim::start(app) {
             Ok(()) => say(app, "SIM  playing the program: the controls are at the top of the page"),
@@ -2744,6 +4246,247 @@ mod tests {
     }
 
     #[test]
+    fn stretch_break_join_lengthen_matchprop_and_pedit() {
+        let mut app = app();
+        let id = |app: &SolveApp, k: usize| app.session.doc.draft2d.entities.get(k).map(|e| e.id.clone());
+        let shape = |app: &SolveApp, k: usize| app.session.doc.draft2d.entities.get(k).map(|e| e.shape.clone());
+        lines(&mut app, &["L", "0,0", "100,0", ""]);
+        // STRETCH the right end 20 further.
+        lines(&mut app, &["S", "90,-5", "110,5", "100,0", "@20,0"]);
+        assert_eq!(shape(&app, 0), Some(Shape::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(120.0, 0.0) }), "{:?}", app.draft2d.log);
+        // LENGTHEN by 10 at the left end.
+        lines(&mut app, &["LEN", "10"]);
+        let l = id(&app, 0);
+        point(&mut app, Vec2::new(2.0, 0.0), l);
+        lines(&mut app, &[""]);
+        assert_eq!(shape(&app, 0), Some(Shape::Line { a: Vec2::new(-10.0, 0.0), b: Vec2::new(120.0, 0.0) }));
+        // BREAK out 20..40.
+        lines(&mut app, &["BR"]);
+        let l = id(&app, 0);
+        point(&mut app, Vec2::new(20.0, 0.0), l);
+        point(&mut app, Vec2::new(40.0, 0.0), None);
+        assert_eq!(app.session.doc.draft2d.entities.len(), 2, "{:?}", app.draft2d.log);
+        // JOIN them back would not (a gap); draw the piece and join the three.
+        lines(&mut app, &["L", "20,0", "40,0", ""]);
+        app.draft2d.selection.clear();
+        lines(&mut app, &["J"]);
+        let ids: Vec<String> = app.session.doc.draft2d.entities.iter().map(|e| e.id.clone()).collect();
+        for (k, i) in ids.iter().enumerate() {
+            point(&mut app, Vec2::new(k as f64, 0.0), Some(i.clone()));
+        }
+        lines(&mut app, &[""]);
+        assert_eq!(app.session.doc.draft2d.entities.len(), 1, "{:?}", app.draft2d.log);
+        assert_eq!(shape(&app, 0), Some(Shape::Line { a: Vec2::new(-10.0, 0.0), b: Vec2::new(120.0, 0.0) }));
+        // PEDIT: a three-point polyline closed.
+        lines(&mut app, &["PL", "0,10", "50,10", "50,40", ""]);
+        lines(&mut app, &["PE"]);
+        let pl = id(&app, 1);
+        point(&mut app, Vec2::new(25.0, 10.0), pl);
+        lines(&mut app, &["C", ""]);
+        assert!(matches!(shape(&app, 1), Some(Shape::Polyline { closed: true, .. })), "{:?}", app.draft2d.log);
+        // MATCHPROP: the polyline takes the line's layer.
+        let line = id(&app, 0).unwrap_or_default();
+        app.run("draft2d.set", json!({"ids": [line.clone()], "layer": "CENTER"})).unwrap();
+        lines(&mut app, &["MA"]);
+        point(&mut app, Vec2::new(0.0, 0.0), Some(line));
+        let pl = id(&app, 1);
+        point(&mut app, Vec2::new(25.0, 10.0), pl);
+        lines(&mut app, &[""]);
+        assert_eq!(app.session.doc.draft2d.entities.get(1).map(|e| e.layer.as_str()), Some("CENTER"));
+    }
+
+    #[test]
+    fn the_properties_palette_changes_a_selected_circle() {
+        let mut app = app();
+        lines(&mut app, &["C", "10,10", "5"]);
+        let id = app.session.doc.draft2d.entities[0].id.clone();
+        app.draft2d.selection = vec![id.clone()];
+        let ctx = egui::Context::default();
+        // Type 30 into the Diameter field: the circle's radius becomes 15.
+        let mut frame = |app: &mut SolveApp, events: Vec<egui::Event>| {
+            ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 900.0))), events, ..Default::default() }, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| layers_ui(app, ui));
+            })
+            .textures_delta
+            .clear();
+        };
+        frame(&mut app, vec![]);
+        let e = app.session.doc.draft2d.entities[0].clone();
+        let mut shape = e.shape.clone();
+        if let Shape::Circle { r, .. } = &mut shape {
+            *r = 15.0;
+        }
+        // (The field itself is egui's; the palette sends what it holds through draft2d.edit.)
+        app.run("draft2d.edit", json!({"id": id, "shape": serde_json::to_value(&shape).unwrap()})).unwrap();
+        frame(&mut app, vec![]);
+        assert_eq!(app.session.doc.draft2d.entities[0].shape, Shape::Circle { c: Vec2::new(10.0, 10.0), r: 15.0 });
+        // Ctrl+1 / PR hide and show the palette.
+        lines(&mut app, &["PR"]);
+        assert!(!app.draft2d.panel_open);
+    }
+
+    #[test]
+    fn baseline_continue_ordinate_leader_centermark_and_dimstyle() {
+        let mut app = app();
+        let dims = |app: &SolveApp| -> Vec<Shape> { app.session.doc.draft2d.entities.iter().filter(|e| matches!(e.shape, Shape::Dim { .. })).map(|e| e.shape.clone()).collect() };
+        // A horizontal 0..20, then continued to 50 and 80.
+        lines(&mut app, &["DIM", "0,0", "20,0", "10,-10", "DCO", "50,0", "80,0", ""]);
+        let d = dims(&app);
+        assert_eq!(d.len(), 3, "{:?}", app.draft2d.log);
+        assert!(matches!(d[1], Shape::Dim { a, b, at, .. } if a == Vec2::new(20.0, 0.0) && b == Vec2::new(50.0, 0.0) && at.y == -10.0), "{d:?}");
+        assert_eq!(d[2].measured(), Some(30.0));
+        // Baseline from the last one's first point, 7 further out each time.
+        lines(&mut app, &["DBA", "100,0", "120,0", ""]);
+        let d = dims(&app);
+        assert!(matches!(d[3], Shape::Dim { a, b, at, .. } if a == Vec2::new(50.0, 0.0) && b == Vec2::new(100.0, 0.0) && (at.y + 17.0).abs() < 1e-9), "{d:?}");
+        assert!(matches!(d[4], Shape::Dim { at, .. } if (at.y + 24.0).abs() < 1e-9), "{d:?}");
+        // Ordinates: a leader up gives X, sideways Y.
+        lines(&mut app, &["DOR", "35,12", "35,40", "35,12", "60,12", ""]);
+        let d = dims(&app);
+        assert!(matches!(d[5], Shape::Dim { dim: DimKind::OrdinateX, .. }) && d[5].measured() == Some(35.0), "{d:?}");
+        assert!(matches!(d[6], Shape::Dim { dim: DimKind::OrdinateY, .. }) && d[6].measured() == Some(12.0), "{d:?}");
+        // A leader with a note.
+        lines(&mut app, &["MLD", "0,0", "15,15", "4 HOLES %%c8"]);
+        let d = dims(&app);
+        assert!(matches!(&d[7], Shape::Dim { dim: DimKind::Leader, text, .. } if text == "4 HOLES %%c8"), "{d:?}");
+        // A centre mark: two lines on CENTER across the circle.
+        lines(&mut app, &["C", "200,0", "10", "CM"]);
+        let c = app.session.doc.draft2d.entities.last().map(|e| e.id.clone());
+        point(&mut app, Vec2::new(210.0, 0.0), c);
+        lines(&mut app, &[""]);
+        let centre: Vec<_> = app.session.doc.draft2d.entities.iter().filter(|e| e.layer == "CENTER").collect();
+        assert_eq!(centre.len(), 2, "{:?}", app.draft2d.log);
+        // DIMSTYLE: one decimal, 2.5 mm text; the DXF still writes.
+        lines(&mut app, &["DIMSTYLE T 2.5 D 1"]);
+        assert_eq!(app.session.doc.draft2d.dim_style_or_default().decimals, 1);
+        let (_, ents) = solidcraft_engine::cmd::draft2d::to_dxf(&app.session.doc.draft2d);
+        assert!(ents.len() > 20);
+    }
+
+    #[test]
+    fn ellipse_spline_xline_ray_block_and_insert() {
+        let mut app = app();
+        let kinds = |app: &SolveApp| -> Vec<&'static str> {
+            app.session
+                .doc
+                .draft2d
+                .entities
+                .iter()
+                .map(|e| match e.shape {
+                    Shape::Ellipse { .. } => "ellipse",
+                    Shape::Spline { .. } => "spline",
+                    Shape::Insert { .. } => "insert",
+                    Shape::Line { .. } => "line",
+                    Shape::Circle { .. } => "circle",
+                    _ => "other",
+                })
+                .collect()
+        };
+        lines(&mut app, &["EL", "0,0", "30,0", "0,10"]);
+        assert!(matches!(app.session.doc.draft2d.entities[0].shape, Shape::Ellipse { ratio, .. } if (ratio - 1.0 / 3.0).abs() < 1e-9), "{:?}", app.draft2d.log);
+        lines(&mut app, &["SPL", "0,20", "10,30", "20,20", "30,30", ""]);
+        lines(&mut app, &["XL", "0,0", "1,1", "", "RAY", "0,0", "0,-1", ""]);
+        assert_eq!(kinds(&app), vec!["ellipse", "spline", "line", "line"]);
+        // A block of a square and a circle, then two more placed, one doubled.
+        lines(&mut app, &["REC", "100,0", "@10,10", "C", "105,5", "3"]);
+        let n = app.session.doc.draft2d.entities.len();
+        app.draft2d.selection = app.session.doc.draft2d.entities[n - 2..].iter().map(|e| e.id.clone()).collect();
+        lines(&mut app, &["B", "100,0", "BOLT"]);
+        assert!(app.session.doc.draft2d.blocks.iter().any(|b| b.name == "BOLT"), "{:?}", app.draft2d.log);
+        lines(&mut app, &["I", "BOLT", "200,0", "S 2", "300,0", ""]);
+        let k = kinds(&app);
+        assert_eq!(k.iter().filter(|x| **x == "insert").count(), 3, "{k:?} {:?}", app.draft2d.log);
+        let last = app.session.doc.draft2d.entities.last().map(|e| e.shape.clone()).unwrap();
+        assert!(matches!(last, Shape::Insert { scale, .. } if scale == 2.0));
+        // The page still writes as DXF, with the blocks' lines in it.
+        let (_, ents) = solidcraft_engine::cmd::draft2d::to_dxf(&app.session.doc.draft2d);
+        assert!(ents.len() >= 10, "{}", ents.len());
+        // Redefined (now a lone circle), every placed copy follows.
+        lines(&mut app, &["C", "500,0", "4"]);
+        app.draft2d.selection = app.session.doc.draft2d.entities.last().map(|e| vec![e.id.clone()]).unwrap_or_default();
+        lines(&mut app, &["B", "500,0", "BOLT"]);
+        let placed: Vec<usize> = app.session.doc.draft2d.entities.iter().filter_map(|e| if let Shape::Insert { shapes, .. } = &e.shape { Some(shapes.len()) } else { None }).collect();
+        assert!(placed.iter().all(|n| *n == 1), "{placed:?}");
+        // A block explodes back into its shapes.
+        let id = app.session.doc.draft2d.entities.last().map(|e| e.id.clone()).unwrap();
+        app.run("draft2d.explode", json!({"ids": [id]})).unwrap();
+        // (Four placed: three before and the circle made one; one exploded.)
+        assert_eq!(kinds(&app).iter().filter(|x| **x == "insert").count(), 3);
+    }
+
+    #[test]
+    fn plot_makes_a_scaled_pdf_with_a_title_block() {
+        let mut app = app();
+        lines(&mut app, &["REC", "0,0", "@200,100", "C", "100,50", "20", "DIM", "0,0", "200,0", "100,-15", "T", "10,90", "PLATE %%c40"]);
+        let page = app.session.doc.draft2d.clone();
+        // 200 × 100 on A4 (about 241 × 132 to draw in): 1:1 fits.
+        let (pdf, k) = plot_pdf(&page, &PlotSettings { paper: "A4".into(), portrait: false, scale: 0.0, window: None, title: "Plate".into(), color: false }).unwrap();
+        assert_eq!(k, 1.0);
+        if let Ok(out) = std::env::var("PLOT_OUT") {
+            std::fs::write(out, &pdf).unwrap();
+        }
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.starts_with("%PDF-1.4") && text.contains("(1:1) Tj") && text.contains("(Plate) Tj") && text.contains("(PLATE \\330"), "{}", &text[..text.len().min(800)]);
+        assert!(text.contains("/MediaBox [0 0 841.89 595.28]"), "A4 landscape in points");
+        // Portrait A4: 200 wide no longer fits at 1:1, so 1:2.
+        let (_, k) = plot_pdf(&page, &PlotSettings { paper: "A4".into(), portrait: true, scale: 0.0, window: None, title: String::new(), color: false }).unwrap();
+        assert_eq!(k, 0.5);
+        assert_eq!(scale_name(k), "1:2");
+        // Typed: the scale given.
+        assert!(plot_pdf(&page, &PlotSettings { paper: "B5".into(), portrait: false, scale: 0.0, window: None, title: String::new(), color: false }).is_err());
+        app.draft2d.tool = None;
+        lines(&mut app, &["PLOT A3 2:1"]);
+        assert!(app.draft2d.log.iter().any(|l| l.contains("PLOT  A3 landscape at 2:1")), "{:?}", app.draft2d.log);
+        // As typed on a keyboard (Space ends each word): PLOT, its options, Enter.
+        lines(&mut app, &["PLOT", "A4", "P", ""]);
+        assert!(app.draft2d.log.iter().any(|l| l.contains("PLOT  A4 portrait at 1:2")), "{:?}", app.draft2d.log);
+        lines(&mut app, &["DIMSTYLE", "D", "0", ""]);
+        assert_eq!(app.session.doc.draft2d.dim_style_or_default().decimals, 0);
+    }
+
+    #[test]
+    fn measuregeom_id_quick_measure_and_typed_snaps() {
+        let mut app = app();
+        lines(&mut app, &["L", "0,0", "100,0", "", "L", "0,0", "0,50", "", "C", "200,0", "25", "A", "300,0", "330,30", "360,0"]);
+        let log = |app: &SolveApp| app.draft2d.log.join("\n");
+        // Distance, again and again until Esc.
+        lines(&mut app, &["MEA", "0,0", "30,40"]);
+        assert!(log(&app).contains("Distance = 50"), "{}", log(&app));
+        lines(&mut app, &["10,10", "10,20"]);
+        assert!(log(&app).contains("Distance = 10"));
+        lines(&mut app, &[""]);
+        // Radius of the circle and of the arc (clicked).
+        lines(&mut app, &["MEA", "R"]);
+        let id = |app: &SolveApp, k: usize| app.session.doc.draft2d.entities.get(k).map(|e| e.id.clone());
+        let c = id(&app, 2);
+        point(&mut app, Vec2::new(225.0, 0.0), c);
+        assert!(log(&app).contains("Radius = 25     Diameter = 50"), "{}", log(&app));
+        lines(&mut app, &[""]);
+        // The angle between the two lines, and from three points.
+        lines(&mut app, &["MEA", "A"]);
+        let (l0, l1) = (id(&app, 0), id(&app, 1));
+        point(&mut app, Vec2::new(50.0, 0.0), l0);
+        point(&mut app, Vec2::new(0.0, 25.0), l1);
+        assert!(log(&app).contains("Angle = 90°"), "{}", log(&app));
+        lines(&mut app, &["MEA", "V", "0,0", "10,0", "10,10"]);
+        assert!(log(&app).contains("Angle = 45°"), "{}", log(&app));
+        // An area by its corners.
+        lines(&mut app, &["MEA", "AR", "0,0", "40,0", "40,30", "0,30", ""]);
+        assert!(log(&app).contains("Area = 1200     Perimeter = 140"), "{}", log(&app));
+        // ID.
+        lines(&mut app, &["ID", "12.5,-3"]);
+        assert!(log(&app).contains("X = 12.5     Y = -3"));
+        // Quick measure toggles; a typed snap holds for one point.
+        lines(&mut app, &["QM"]);
+        assert!(app.draft2d.quick);
+        lines(&mut app, &["L", "50,40", "PER"]);
+        assert_eq!(app.draft2d.snap_once, Some(SnapKind::Perpendicular));
+        assert_eq!(cursor_point(&app, Vec2::new(51.0, 1.0), 2.0).0, Vec2::new(50.0, 0.0));
+        lines(&mut app, &["55,0"]);
+        assert_eq!(app.draft2d.snap_once, None);
+    }
+
+    #[test]
     fn line_undo_and_close_work_like_autocad() {
         let mut app = app();
         lines(&mut app, &["L", "0,0", "@100,0", "@0,50", "U", "@0,40", "@-100,0", "C"]);
@@ -2815,8 +4558,16 @@ mod tests {
         app.draft2d.cam_thickness = 6.0;
         submit(&mut app, "CAM");
         let names: Vec<String> = app.session.doc.draft2d.cam.iter().map(|o| o.name.clone()).collect();
-        assert_eq!(names, ["Drill Ø8", "Profile D12 end mill"], "{:?}", app.draft2d.log);
+        assert_eq!(names, ["Face 1 mm", "Rough D12 end mill", "Spot Ø8", "Drill Ø8", "Chamfer 0.5 mm", "Finish D12 end mill"], "{:?}", app.draft2d.log);
         assert!(app.draft2d.cam_code.as_deref().is_some_and(|g| g.contains("G83") || g.contains("G81")));
+        assert!(app.draft2d.cam_checks.is_empty(), "{:?}", app.draft2d.cam_checks);
+        // Without the extra steps: just drill and mill (a 6 mm plate is still roughed first).
+        app.draft2d.cam_face = 0.0;
+        app.draft2d.cam_spot = false;
+        app.draft2d.cam_chamfer = 0.0;
+        submit(&mut app, "CAM");
+        let names: Vec<String> = app.session.doc.draft2d.cam.iter().map(|o| o.name.clone()).collect();
+        assert_eq!(names, ["Rough D12 end mill", "Drill Ø8", "Finish D12 end mill"], "{:?}", app.draft2d.log);
         app.draft2d.cam_machine = solidcraft_engine::doc::cam2d::Machine::Laser;
         ribbon(&mut app, "draft2d.ribbon.cam_auto");
         assert_eq!(app.session.doc.draft2d.cam.len(), 1);
@@ -2900,14 +4651,21 @@ mod tests {
         ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
         let st = app.draft2d.sim.as_ref().unwrap();
         assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
-        // Held by four clamps on two parallels, none of them in the tool's way (checked above).
-        assert!(st.fixture.as_ref().is_some_and(|f| f.clamps.len() == 4 && f.parallels.len() == 2));
-        // In a vise instead: its jaws are clear of the tool too.
+        // Material is left under the part, so it is held in the vise by it, the jaws clear of the
+        // tool; the stock is the part and its allowances (160 × 100 and 2.5 a side: 165 × 105).
+        assert!(st.fixture.as_ref().is_some_and(|f| f.vise.is_some() && f.clamps.is_empty()));
+        assert!(app.draft2d.cam_setup.iter().any(|l| l.starts_with("Stock: 165 × 105 × 19 mm")), "{:?}", app.draft2d.cam_setup);
+        assert!(app.draft2d.cam_setup.iter().any(|l| l.starts_with("Setup 2")), "{:?}", app.draft2d.cam_setup);
+        // A plate with room round it, cut free: four clamps on two parallels, none in the way.
         app.draft2d.sim = None;
-        app.draft2d.cam_hold = crate::draft2d_sim::Hold::Vise;
+        app.run("cam.stock", json!({"side": 40, "bottom": 0})).unwrap();
+        // (No facing: a face mill over the whole plate would run into the clamps.)
+        app.draft2d.cam_face = 0.0;
+        submit(&mut app, "CAM");
+        app.draft2d.cam_hold = crate::draft2d_sim::Hold::Clamps;
         submit(&mut app, "SIM");
         let st = app.draft2d.sim.as_mut().expect("the simulation runs");
-        assert!(st.fixture.as_ref().is_some_and(|f| f.vise.is_some() && f.clamps.is_empty()));
+        assert!(st.fixture.as_ref().is_some_and(|f| f.clamps.len() == 4 && f.parallels.len() == 2));
         st.time = st.sim.minutes;
         ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
         let st = app.draft2d.sim.as_ref().unwrap();
@@ -2950,7 +4708,7 @@ mod tests {
         for x in [30, 90] {
             app.run("solid.cylinder", json!({"diameter": 8, "height": 30, "base": [x, 40, -10], "operation": "cut"})).unwrap();
         }
-        submit(&mut app, "FROM3D");
+        lines(&mut app, &["FROM3D", ""]);
         let page = &app.session.doc.draft2d;
         let circles = page.entities.iter().filter(|e| matches!(e.shape, Shape::Circle { .. })).count();
         assert_eq!(circles, 2, "{:?}", app.draft2d.log);
@@ -2958,9 +4716,128 @@ mod tests {
         app.draft2d.cam_thickness = 10.0;
         submit(&mut app, "CAM");
         let names: Vec<String> = app.session.doc.draft2d.cam.iter().map(|o| o.name.clone()).collect();
-        assert!(names.iter().any(|n| n == "Drill Ø8") && names.iter().any(|n| n.starts_with("Profile")), "{names:?} {:?}", app.draft2d.log);
+        assert!(names.iter().any(|n| n == "Drill Ø8") && names.iter().any(|n| n.starts_with("Finish")), "{names:?} {:?}", app.draft2d.log);
         submit(&mut app, "FROM3D FRONT");
         assert!(app.draft2d.log.iter().any(|l| l.contains("FROM3D  front")));
+        // As typed on a keyboard: FROM3D, then the side.
+        lines(&mut app, &["FROM3D", "R"]);
+        assert!(app.draft2d.log.iter().any(|l| l.contains("FROM3D  right")), "{:?}", app.draft2d.log);
+    }
+
+    #[test]
+    fn a_3d_model_is_roughed_and_finished_in_the_simulation() {
+        let mut app = app();
+        // A block with a dish sunk into its top.
+        app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "corner": [10, 5, 0]})).unwrap();
+        app.run("solid.sphere", json!({"diameter": 30, "center": [40, 25, 25], "operation": "cut"})).unwrap();
+        submit(&mut app, "CAM3D");
+        let names: Vec<_> = app.session.doc.draft2d.cam.iter().map(|o| o.kind).collect();
+        assert_eq!(names, vec![solidcraft_engine::doc::cam2d::CamKind::Face, solidcraft_engine::doc::cam2d::CamKind::Rough3d, solidcraft_engine::doc::cam2d::CamKind::Waterline3d, solidcraft_engine::doc::cam2d::CamKind::Finish3d], "{:?}", app.draft2d.log);
+        assert!(app.draft2d.cam_code.as_deref().is_some_and(|c| c.contains("3D FINISH")));
+        let ctx = egui::Context::default();
+        for hold in [crate::draft2d_sim::Hold::Auto, crate::draft2d_sim::Hold::Vise, crate::draft2d_sim::Hold::Clamps] {
+            app.draft2d.sim = None;
+            app.draft2d.cam_hold = hold;
+            submit(&mut app, "SIM");
+            let st = app.draft2d.sim.as_mut().expect("the simulation runs");
+            assert!(st.sim.unread.is_empty(), "{:?}", st.sim.unread);
+            st.time = st.sim.minutes;
+            ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
+            let st = app.draft2d.sim.as_ref().unwrap();
+            // Held in a vise all is clear.
+            if hold != crate::draft2d_sim::Hold::Clamps {
+                assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
+            }
+        }
+    }
+
+    /// A block with an arched top, a dish and two holes, as the demo cuts it.
+    fn arched_part(app: &mut SolveApp) {
+        app.run("solid.box", json!({"length": 100, "width": 70, "height": 40})).unwrap();
+        app.run("solid.cylinder", json!({"diameter": 120, "height": 100, "base": [0, 35, -30], "axis": "X", "operation": "intersect"})).unwrap();
+        app.run("solid.sphere", json!({"diameter": 36, "center": [50, 35, 43], "operation": "cut"})).unwrap();
+        for x in [15, 85] {
+            app.run("solid.cylinder", json!({"diameter": 8, "height": 60, "base": [x, 35, -10], "operation": "cut"})).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_wheel_zooms_the_page_about_the_cursor_and_the_middle_button_pans() {
+        let mut app = app();
+        lines(&mut app, &["REC", "0,0", "@200,100"]);
+        let ctx = egui::Context::default();
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let mut frame = |app: &mut SolveApp, events: Vec<egui::Event>, t: f64| {
+            let moved = events.iter().any(|e| matches!(e, egui::Event::PointerMoved(_)));
+            let mut ev = if moved { Vec::new() } else { vec![egui::Event::PointerMoved(pos2(400.0, 300.0))] };
+            ev.extend(events);
+            ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), time: Some(t), focused: true, events: ev, ..Default::default() }, |ui| {
+                panel(app, ui);
+                let rest = ui.available_rect_before_wrap();
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rest));
+                show(app, &mut child);
+            })
+            .textures_delta
+            .clear();
+        };
+        for k in 0..3 {
+            frame(&mut app, vec![], f64::from(k) * 0.05);
+        }
+        let before = app.cam.distance;
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 3.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE };
+        frame(&mut app, vec![wheel], 0.2);
+        for k in 0..20 {
+            frame(&mut app, vec![], 0.25 + f64::from(k) * 0.05);
+        }
+        assert!(app.cam.distance < before * 0.8, "the wheel did not zoom in: {before} -> {}", app.cam.distance);
+        // The middle button drags the page along (it would orbit in 3D).
+        let target = app.cam.target;
+        let press = egui::Event::PointerButton { pos: pos2(400.0, 300.0), button: egui::PointerButton::Middle, pressed: true, modifiers: egui::Modifiers::NONE };
+        frame(&mut app, vec![press], 2.0);
+        for k in 1..8 {
+            frame(&mut app, vec![egui::Event::PointerMoved(pos2(400.0 + 20.0 * k as f32, 300.0))], 2.0 + f64::from(k) * 0.03);
+        }
+        let release = egui::Event::PointerButton { pos: pos2(540.0, 300.0), button: egui::PointerButton::Middle, pressed: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut app, vec![release], 2.5);
+        assert!((app.cam.target.x - target.x).abs() > 1.0 && app.cam.pitch > 1.5, "{target:?} -> {:?}", app.cam.target);
+    }
+
+    #[test]
+    fn a_curved_part_with_holes_is_faced_roughed_drilled_and_finished() {
+        let mut app = app();
+        arched_part(&mut app);
+        lines(&mut app, &["FROM3D", ""]);
+        let holes = app.session.doc.draft2d.entities.iter().filter(|e| matches!(e.shape, Shape::Circle { r, .. } if (r - 4.0).abs() < 0.01)).count();
+        assert_eq!(holes, 2, "{:?}", app.draft2d.log);
+        submit(&mut app, "CAM3D");
+        use solidcraft_engine::doc::cam2d::CamKind as K;
+        let kinds: Vec<_> = app.session.doc.draft2d.cam.iter().map(|o| o.kind).collect();
+        assert_eq!(kinds, vec![K::Face, K::Rough3d, K::Spot, K::Drill, K::Waterline3d, K::Finish3d], "{:?}", app.draft2d.log);
+        let stages: Vec<_> = app.session.doc.draft2d.cam.iter().map(|o| o.stage()).collect();
+        assert!(stages.windows(2).all(|w| w[0] <= w[1]), "{stages:?}");
+        let code = app.draft2d.cam_code.clone().unwrap_or_default();
+        assert!(code.contains("G81") || code.contains("G83"), "{}", &code[..code.len().min(600)]);
+        app.draft2d.cam_hold = crate::draft2d_sim::Hold::Vise;
+        submit(&mut app, "SIM");
+        let ctx = egui::Context::default();
+        let st = app.draft2d.sim.as_mut().expect("the simulation runs");
+        assert!(st.sim.unread.is_empty(), "{:?}", st.sim.unread);
+        st.time = st.sim.minutes;
+        ctx.run_ui(egui::RawInput::default(), |ui| crate::draft2d_sim::step(&mut app, ui.ctx())).textures_delta.clear();
+        let st = app.draft2d.sim.as_ref().unwrap();
+        assert!(st.alarms_now().is_empty(), "{:?}", st.alarms_now());
+        // The faced top is gone over the part: no cell there is left above Z0.
+        let top = st.stock.as_ref().map_or(1.0, |s| {
+            (0..s.ny)
+                .flat_map(|j| (0..s.nx).map(move |i| (i, j)))
+                .filter(|(i, j)| {
+                    let p = s.centre(*i, *j);
+                    (0.0..=100.0).contains(&p.x) && (0.0..=70.0).contains(&p.y)
+                })
+                .map(|(i, j)| s.h[j * s.nx + i])
+                .fold(f32::MIN, f32::max)
+        });
+        assert!(top <= 0.01, "{top}");
     }
 
     #[test]

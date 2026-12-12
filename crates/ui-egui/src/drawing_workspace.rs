@@ -177,7 +177,7 @@ impl ShadedView {
 }
 
 /// RGBA pixels, width, height.
-type Picture = std::sync::Arc<(Vec<u8>, usize, usize)>;
+pub(crate) type Picture = std::sync::Arc<(Vec<u8>, usize, usize)>;
 
 struct Sheet {
     width: f32,
@@ -8416,7 +8416,7 @@ fn arc_points(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
 /// The sheet as a one-page vector PDF at paper size (mm → points), ready to print.
 /// Where a text of width `w` starts in the PDF, turned `angle` degrees about its bottom centre `p`
 /// (owner: a vertical dimension's value reads along its line on paper too): a text matrix.
-fn pdf_text_place(p: Pos2, w: f32, angle: f32) -> String {
+pub(crate) fn pdf_text_place(p: Pos2, w: f32, angle: f32) -> String {
     let (s, c) = if angle.is_finite() { angle.to_radians().sin_cos() } else { (0.0, 1.0) };
     let (x, y) = (p.x - c * w / 2.0, p.y - s * w / 2.0);
     format!("{c:.5} {s:.5} {:.5} {c:.5} {x:.3} {y:.3} Tm", -s)
@@ -8507,14 +8507,14 @@ fn sheet_pdf_content(sheet: &Sheet, cols: [u8; 4], user_cols: &[LineCol]) -> (St
 /// A PDF with one page per `(content, width, height)` (points).
 /// One PDF page: its drawing commands (in mm), its size in points and the colour pictures on it
 /// (RGBA, with the x, y, width and height of each in mm).
-struct PdfPage {
-    content: String,
-    w: f32,
-    h: f32,
-    images: Vec<(Picture, [f32; 4])>,
+pub(crate) struct PdfPage {
+    pub(crate) content: String,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
+    pub(crate) images: Vec<(Picture, [f32; 4])>,
 }
 
-fn pdf_document(pages: &[PdfPage]) -> Vec<u8> {
+pub(crate) fn pdf_document(pages: &[PdfPage]) -> Vec<u8> {
     let mut out: Vec<u8> = b"%PDF-1.4\n".to_vec();
     let mut offsets: Vec<usize> = Vec::new();
     // Object numbers: 1 catalog, 2 pages, 3 font, then per page its page, contents and pictures.
@@ -8585,7 +8585,7 @@ fn pdf_document(pages: &[PdfPage]) -> Vec<u8> {
 }
 
 /// Whether a text has a letter of the Thai block, which the PDF's Helvetica cannot draw.
-fn pdf_has_thai(text: &str) -> bool {
+pub(crate) fn pdf_has_thai(text: &str) -> bool {
     text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c))
 }
 
@@ -8596,7 +8596,7 @@ fn is_thai_mark(c: char) -> bool {
 
 /// A text in the embedded Thai face: its glyph numbers as hex for a `Tj`, and its width in mm at
 /// `size`. A letter the face lacks is skipped; marks add no width. `None` if the face can't be read.
-fn pdf_thai_run(text: &str, size: f32) -> Option<(String, f32)> {
+pub(crate) fn pdf_thai_run(text: &str, size: f32) -> Option<(String, f32)> {
     use std::fmt::Write as _;
     let face = ttf_parser::Face::parse(crate::fonts::thai_font_bytes(), 0).ok()?;
     let em = f32::from(face.units_per_em()).max(1.0);

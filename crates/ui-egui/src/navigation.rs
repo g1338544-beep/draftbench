@@ -405,7 +405,9 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &e
     }
     if inside && scroll != 0.0 {
         app.viewport.orbit_free = None;
-        let f = (-scroll as f64 * 0.0015 * crate::prefs::zoom_sign(app)).exp();
+        // A flat page zooms faster, about 20% a wheel notch, as drafting programs do.
+        let rate = if caps.orbit { 0.0015 } else { 0.0038 };
+        let f = (-scroll as f64 * rate * crate::prefs::zoom_sign(app)).exp();
         let anchor = zoom_anchor(app, rect, hover, caps.orbit);
         if app.preferences.nav == crate::prefs::TOUCHPAD_NAV {
             let mut params = json!({"motion":"zoom", "factor":f.clamp(0.05,20.0)});
@@ -498,6 +500,8 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &e
                 None
             }
         })
+        // On a flat page the button that would orbit pans instead (the middle drag of drafting).
+        .map(|m| if !caps.orbit && m == NavMode::Orbit && button.is_some() { NavMode::Pan } else { m })
         .filter(|m| allowed(*m) && fingers.is_none());
     if let Some((mode, delta)) = motion {
         if delta != egui::Vec2::ZERO {
@@ -712,6 +716,11 @@ pub(crate) fn middle_double_click(app: &mut SolveApp, ui: &egui::Ui, inside: boo
     let go = double && inside && !other && (app.viewport.middle_clicked || releases >= 2);
     app.viewport.middle_clicked = if other || dragging || go { false } else { middle || app.viewport.middle_clicked };
     if !go {
+        return;
+    }
+    // The 2D page: everything drawn fills the view (ZOOM Extents).
+    if crate::draft2d_ui::active(app) {
+        crate::draft2d_ui::fit(app);
         return;
     }
     match crate::prefs::MiddleDoubleClick::of(app) {

@@ -22,12 +22,14 @@ pub struct SimState {
     pub speed: f64,
     pub material: bool,
     pub view3d: bool,
+    /// Draw the machine's spindle head over the holder (off to see the part from above).
+    pub head: bool,
     /// 3D view: turned round Z and tilted (degrees).
     pub yaw: f64,
     pub pitch: f64,
     /// 3D view: how close (1: the whole stock; more: closer, following the tool).
     pub zoom: f64,
-    stock: Option<Stock>,
+    pub(crate) stock: Option<Stock>,
     bar: Option<Bar>,
     /// The fresh stock and bar, to start again from when going back.
     stock0: Option<Stock>,
@@ -64,7 +66,8 @@ pub fn active(app: &SolveApp) -> bool {
 
 /// Start simulating the page's program; Err with why it cannot.
 pub fn start(app: &mut SolveApp) -> Result<(), String> {
-    let r = app.run("cam.gcode", json!({})).map_err(|e| e.to_string())?;
+    let hold = if app.draft2d.cam_hold == Hold::Clamps { "clamps" } else { "vise" };
+    let r = app.run("cam.gcode", json!({"hold": hold})).map_err(|e| e.to_string())?;
     let code = r["gcode"].as_str().unwrap_or_default().to_string();
     let page = app.session.doc.draft2d.clone();
     let ops: Vec<_> = page.cam.iter().filter(|o| o.enabled).cloned().collect();
@@ -90,6 +93,7 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
         speed: 20.0,
         material: true,
         view3d: false,
+        head: true,
         yaw: -35.0,
         zoom: 1.0,
         pitch: 55.0,
@@ -159,12 +163,20 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
             let through = ops.iter().filter(|o| o.kind == CamKind::Profile).map(|o| o.depth).fold(0.0, f64::max);
             let thick = if kind == SimKind::Beam {
                 1.0
+            } else if ops.iter().any(|o| o.kind.is_3d()) {
+                // A 3D part keeps 5 mm of stock under it to hold by.
+                -deepest + 5.0
             } else if through > 0.6 {
                 through - 0.5
             } else {
                 (-deepest).max(1.0)
             };
-            let mut stock = Stock::new(lo - Vec2::new(margin, margin), hi + Vec2::new(margin, margin), thick);
+            // The stock as set up (the part with its allowances), else round the cuts.
+            let set = |k: &str, i: usize| r["stock"][k][i].as_f64();
+            let mut stock = match (set("lo", 0), set("lo", 1), set("hi", 0), set("hi", 1), r["stock"]["bottom"].as_f64()) {
+                (Some(x0), Some(y0), Some(x1), Some(y1), Some(b)) if kind == SimKind::Mill => Stock::new(Vec2::new(x0, y0), Vec2::new(x1, y1), -b),
+                _ => Stock::new(lo - Vec2::new(margin, margin), hi + Vec2::new(margin, margin), thick),
+            };
             // The part: inside an odd count of the profiled or cut outlines, not in a pocket or a hole drilled.
             let ids_of = |k: &[CamKind]| -> Vec<String> { ops.iter().filter(|o| k.contains(&o.kind)).flat_map(|o| o.ids.clone()).collect() };
             let (parts, _) = cam2d::outlines(&page, &ids_of(&[CamKind::Profile, CamKind::Cut]));
@@ -181,7 +193,8 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
                 let vise = match app.draft2d.cam_hold {
                     Hold::Vise => true,
                     Hold::Clamps => false,
-                    Hold::Auto => through <= 0.6,
+                    // Left to itself: a vise when material is left under the part to hold by.
+                    Hold::Auto => through <= 0.6 || r["stock"]["part"]["height"].as_f64().zip(r["stock"]["bottom"].as_f64()).is_some_and(|(h, b)| -h - b >= 3.0),
                 };
                 let fx = if vise {
                     cam_sim::Fixture::in_vise(&st.sim.segs, &radius, slo, shi, stock.bottom)
@@ -195,6 +208,11 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
                 };
                 st.fx_alarms = fx.check(&st.sim.segs, &tool, (slo, shi));
                 st.fixture = Some(fx);
+            }
+            // A top to be faced stands that much above Z0.
+            let top = r["stock"]["top"].as_f64().unwrap_or_else(|| ops.iter().filter(|o| o.kind == CamKind::Face).map(|o| o.depth).fold(0.0, f64::max));
+            if top > 0.0 {
+                stock.raise(top);
             }
             st.stock0 = Some(stock.clone());
             st.stock = Some(stock);
@@ -452,6 +470,9 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, canvas: Rect) {
         ui.label(format!("{} / {}", time_text(st.time), time_text(total)));
         ui.checkbox(&mut st.material, "Material");
         ui.checkbox(&mut st.view3d, "3D");
+        if st.view3d {
+            ui.checkbox(&mut st.head, "Head").on_hover_text("The machine's spindle head: off to see the part from above");
+        }
         if ui.button("✕").on_hover_text("End the simulation").clicked() {
             close = true;
         }
@@ -612,7 +633,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                 );
                 let (hd, hl) = t.map_or((50.0, 60.0), |t| (t.holder_diameter as f32, t.holder_length as f32));
                 let top = sr::holder(&mut sc, [p[0], p[1], p[2] + stick], d, hd, hl, turn);
-                if st.zoom < 4.0 {
+                if st.head && st.zoom < 4.0 {
                     sr::spindle_head(&mut sc, [p[0], p[1], p[2] + stick + top - 40.0], hd, cy0);
                 }
                 if cutting && p[2] < 0.3 {
