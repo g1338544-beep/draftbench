@@ -3,3 +3,9 @@
 //! release refuses a design that has one (it reads the newer format number).
 //! The page can also hold `"cam"`: milling and cutting operations on its shapes, with `"tools"` (the
 //! tool library), `"machine"` and `"material"`.
+//! An operation's `"kind"` is profile, pocket, drill, cut, turn, face, spot, chamfer, rough3d or
+//! finish3d (the 3D ones cut the shown 3D model; `"angle"` sets their passes' direction).
+//! Shapes can also be `ellipse` (c, major, ratio), `spline` (fit points) and `insert` (a placed
+//! block: its name, at, scale, angle and its shapes); the page can hold `"blocks"` (name and
+//! shapes) and `"dim_style"` (text, arrow, decimals, baseline). Dimensions can be `ordinate_x`,
+//! `ordinate_y` and `leader`.
