@@ -12,6 +12,7 @@ mod body_transfer_sheet;
 pub mod pbr_appearance;
 pub use body_transfer::{valid_transfer_matrix, validate_body_transfer};
 pub mod cam2d;
+pub mod cam3d;
 pub mod cam_sim;
 pub mod cam_tools;
 pub mod canvas;

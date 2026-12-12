@@ -507,7 +507,7 @@ impl Cutter {
     }
 
     /// How far above its tip the cutter's bottom is at `d` from its axis (None: outside it).
-    fn lift(&self, d: f64) -> Option<f64> {
+    pub fn lift(&self, d: f64) -> Option<f64> {
         if d > self.r {
             return None;
         }
@@ -532,6 +532,8 @@ pub struct Stock {
     pub nx: usize,
     pub ny: usize,
     pub bottom: f64,
+    /// The top of the raw stock (above Z0 when the top is to be faced).
+    pub top: f64,
     pub h: Vec<f32>,
     /// Cells the tool may not go below the top in (the part), else empty.
     pub keep: Vec<bool>,
@@ -549,7 +551,7 @@ impl Stock {
         let cell = ((w * h / MAX_CELLS as f64).sqrt()).max(0.05);
         let nx = ((w / cell).ceil() as usize).max(1);
         let ny = ((h / cell).ceil() as usize).max(1);
-        Stock { lo, cell, nx, ny, bottom: -thickness.abs().max(0.1), h: vec![0.0; nx * ny], keep: Vec::new(), alarms: Vec::new() }
+        Stock { lo, cell, nx, ny, bottom: -thickness.abs().max(0.1), top: 0.0, h: vec![0.0; nx * ny], keep: Vec::new(), alarms: Vec::new() }
     }
 
     pub fn centre(&self, i: usize, j: usize) -> Vec2 {
@@ -557,6 +559,13 @@ impl Stock {
     }
 
     /// Marks the part: `inside(p)` is true where the tool may not cut into the top.
+    /// Raw stock standing `top` mm above Z0, to be faced down.
+    pub fn raise(&mut self, top: f64) {
+        let top = if top.is_finite() { top.clamp(0.0, 50.0) } else { 0.0 };
+        self.top = top;
+        self.h.iter_mut().for_each(|h| *h = top as f32);
+    }
+
     pub fn set_keep(&mut self, inside: &dyn Fn(Vec2) -> bool) {
         self.keep = (0..self.ny).flat_map(|j| (0..self.nx).map(move |i| (i, j))).map(|(i, j)| inside(self.centre(i, j))).collect();
     }
@@ -575,7 +584,7 @@ impl Stock {
     }
 
     fn sweep(&mut self, a: [f64; 3], b: [f64; 3], s: &Seg, c: &Cutter) {
-        if a[2].min(b[2]) > 0.0 {
+        if a[2].min(b[2]) > self.top {
             return;
         }
         let (pa, pb) = (Vec2::new(a[0], a[1]), Vec2::new(b[0], b[1]));
@@ -784,7 +793,7 @@ impl Fixture {
             [s.a[1], s.b[1]].iter().any(|y| *y < lo.y + r || *y > hi.y - r)
         };
         let deepest = segs.iter().filter(|s| !s.rapid).filter(near).map(|s| s.a[2].min(s.b[2])).fold(0.0, f64::min);
-        let jaw_top = (deepest - 3.0).max(bottom + 6.0).min(-1.0);
+        let jaw_top = (deepest - 3.0).max(bottom + 5.0).min(-1.0);
         let width = (hi.x - lo.x).min(200.0);
         f.vise = Some(Vise { xc: (lo.x + hi.x) / 2.0, width, y0: lo.y, y1: hi.y, jaw_top });
         f

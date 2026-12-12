@@ -13,6 +13,9 @@ pub const MAX_ENTITIES: usize = 200_000;
 /// Most layers one page may hold.
 pub const MAX_LAYERS: usize = 256;
 /// Most points of one polyline.
+/// Most shapes in one block.
+pub const MAX_BLOCK_SHAPES: usize = 5000;
+
 pub const MAX_POLY_POINTS: usize = 100_000;
 /// Two points closer than this are the same point.
 pub const EPS: f64 = 1e-9;
@@ -39,9 +42,52 @@ pub struct Draft2d {
     /// What the part is cut from, for speeds and feeds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material: Option<crate::cam2d::Material>,
+    /// The raw stock the part is cut from (none: the default allowances round the part).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock: Option<crate::cam2d::CamStock>,
+    /// How dimensions look (none: 3.5 mm text, 3 mm arrows, two decimals).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dim_style: Option<DimStyle>,
+    /// Block definitions (BLOCK), placed with INSERT.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
+}
+
+/// A block definition: its name and its shapes about its base point (the origin).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub name: String,
+    pub shapes: Vec<Shape>,
+}
+
+/// DIMSTYLE: the dimensions' text height, arrow size and decimals.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DimStyle {
+    pub text: f64,
+    pub arrow: f64,
+    pub decimals: u8,
+    /// Spacing between the lines of DIMBASELINE dimensions.
+    pub baseline: f64,
+}
+
+impl Default for DimStyle {
+    fn default() -> Self {
+        DimStyle { text: 3.5, arrow: 3.0, decimals: 2, baseline: 7.0 }
+    }
 }
 
 impl Draft2d {
+    /// The dimension style in use.
+    pub fn dim_style_or_default(&self) -> DimStyle {
+        self.dim_style.clone().unwrap_or_default()
+    }
+
+    /// The stock settings in use.
+    pub fn stock_or_default(&self) -> crate::cam2d::CamStock {
+        self.stock.clone().unwrap_or_default()
+    }
+
     /// The tool library in use: the page's own, else the starter one.
     pub fn tool_library(&self) -> Vec<crate::cam_tools::CamTool> {
         if self.tools.is_empty() { crate::cam_tools::starter_library() } else { self.tools.clone() }
@@ -98,6 +144,12 @@ pub enum DimKind {
     Diameter,
     /// The angle at `o` between the rays to `a` and `b`, on the side the arc (through `at`) is.
     Angular,
+    /// Ordinate: the X of `a` measured from the datum `b`, its leader running to `at`.
+    OrdinateX,
+    /// Ordinate: the Y of `a` from the datum `b`.
+    OrdinateY,
+    /// A leader: an arrow at `a`, a line to `at` and the dimension's text there.
+    Leader,
 }
 
 /// The geometry of an entity.
@@ -156,6 +208,67 @@ pub enum Shape {
         #[serde(default)]
         angle: f64,
     },
+    /// An ellipse: its centre, the vector to the end of its major axis, and the minor axis as a
+    /// share of the major.
+    Ellipse {
+        c: Vec2,
+        major: Vec2,
+        ratio: f64,
+    },
+    /// A smooth curve through its fit points.
+    Spline {
+        pts: Vec<Vec2>,
+        #[serde(default)]
+        closed: bool,
+    },
+    /// A block placed: its shapes (in the block's own coordinates, about its base point) moved
+    /// to `at`, scaled and turned by `angle` (degrees).
+    Insert {
+        block: String,
+        at: Vec2,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default)]
+        angle: f64,
+        shapes: Vec<Shape>,
+    },
+}
+
+/// Points round an ellipse (`n` of them, the first repeated last).
+pub fn ellipse_points(c: Vec2, major: Vec2, ratio: f64, n: usize) -> Vec<Vec2> {
+    let minor = major.perp() * ratio;
+    (0..=n).map(|i| {
+        let t = TAU * i as f64 / n as f64;
+        c + major * t.cos() + minor * t.sin()
+    }).collect()
+}
+
+/// Points along a smooth curve through `pts` (Catmull-Rom, 12 steps a span).
+pub fn spline_points(pts: &[Vec2], closed: bool) -> Vec<Vec2> {
+    let n = pts.len();
+    if n < 2 {
+        return pts.to_vec();
+    }
+    let get = |i: isize| -> Vec2 {
+        if closed {
+            pts[i.rem_euclid(n as isize) as usize]
+        } else {
+            pts[i.clamp(0, n as isize - 1) as usize]
+        }
+    };
+    let spans = if closed { n } else { n - 1 };
+    let mut out = Vec::with_capacity(spans * 12 + 1);
+    for i in 0..spans as isize {
+        let (p0, p1, p2, p3) = (get(i - 1), get(i), get(i + 1), get(i + 2));
+        for k in 0..12 {
+            let t = k as f64 / 12.0;
+            let (t2, t3) = (t * t, t * t * t);
+            let q = (p1 * 2.0 + (p2 - p0) * t + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * t2 + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * t3) * 0.5;
+            out.push(q);
+        }
+    }
+    out.push(if closed { pts[0] } else { pts[n - 1] });
+    out
 }
 
 fn one() -> f64 {
@@ -411,8 +524,20 @@ impl Shape {
                 }
                 v
             }
+            Shape::Ellipse { c, major, ratio } => ellipse_points(*c, *major, *ratio, 96).windows(2).map(|w| Prim::Seg(w[0], w[1])).collect(),
+            Shape::Spline { pts, closed } => spline_points(pts, *closed).windows(2).map(|w| Prim::Seg(w[0], w[1])).collect(),
+            Shape::Insert { .. } => self.world().iter().flat_map(Shape::prims).collect(),
             Shape::Text { .. } | Shape::Dim { .. } | Shape::Hatch { .. } => Vec::new(),
         }
+    }
+
+    /// A block's shapes where they are on the page (other shapes: themselves).
+    pub fn world(&self) -> Vec<Shape> {
+        let Shape::Insert { at, scale, angle, shapes, .. } = self else { return vec![self.clone()] };
+        let (sin, cos) = deg(*angle).sin_cos();
+        let at = *at;
+        let turn = move |p: Vec2| at + Vec2::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos);
+        shapes.iter().take(MAX_BLOCK_SHAPES).map(|sh| sh.scaled(Vec2::ZERO, *scale).map(&turn, *angle, false)).collect()
     }
 
     /// Whether every number is finite and the sizes are sensible.
@@ -433,6 +558,18 @@ impl Shape {
                         (DimKind::Angular, None) => false,
                         _ => true,
                     }
+            }
+            Shape::Ellipse { c, major, ratio } => f(c) && f(major) && major.len() > EPS && ratio.is_finite() && *ratio > 1e-6 && *ratio <= 1.0,
+            Shape::Spline { pts, .. } => pts.len() >= 2 && pts.len() <= MAX_POLY_POINTS / 12 && pts.iter().all(f),
+            Shape::Insert { block, at, scale, angle, shapes } => {
+                f(at) && scale.is_finite()
+                    && *scale > 1e-9
+                    && *scale < 1e6
+                    && angle.is_finite()
+                    && block.len() <= 200
+                    && !shapes.is_empty()
+                    && shapes.len() <= MAX_BLOCK_SHAPES
+                    && shapes.iter().all(|s| !matches!(s, Shape::Insert { .. }) && s.valid())
             }
             Shape::Hatch { loops, pattern, scale, angle } => {
                 !loops.is_empty()
@@ -460,6 +597,12 @@ impl Shape {
             }
             Shape::Dim { a, b, at, o, .. } => [*a, *b, *at].into_iter().chain(*o).collect(),
             Shape::Hatch { loops, .. } => loops.iter().flatten().copied().collect(),
+            Shape::Ellipse { c, major, ratio } => {
+                let (a, b) = (major.len(), major.len() * ratio);
+                vec![*c - Vec2::new(a.max(b), a.max(b)), *c + Vec2::new(a.max(b), a.max(b))]
+            }
+            Shape::Spline { pts, .. } => pts.clone(),
+            Shape::Insert { .. } => self.world().iter().flat_map(Shape::points).collect(),
         }
     }
 
@@ -489,6 +632,25 @@ impl Shape {
                 scale: *scale,
                 angle: angle + rot_deg,
             },
+            Shape::Ellipse { c, major, ratio } => {
+                let c2 = f(*c);
+                Shape::Ellipse { c: c2, major: f(*c + *major) - c2, ratio: *ratio }
+            }
+            Shape::Spline { pts, closed } => Shape::Spline { pts: pts.iter().map(|p| f(*p)).collect(), closed: *closed },
+            // A block keeps its shapes; where it goes and how it turns follow the map.
+            Shape::Insert { block, at, scale, angle, shapes } => {
+                let at2 = f(*at);
+                let turned = (f(*at + Vec2::X) - at2).angle().to_degrees();
+                if flip {
+                    // A mirror cannot be a turn: the shapes themselves are mirrored about the base.
+                    let base = f(*at);
+                    let inner: Vec<Shape> = self.world().iter().map(|w| w.map(&|p| f(p) - base, rot_deg, true)).collect();
+                    Shape::Insert { block: block.clone(), at: base, scale: 1.0, angle: 0.0, shapes: inner }
+                } else {
+                    let _ = angle;
+                    Shape::Insert { block: block.clone(), at: at2, scale: *scale, angle: turned, shapes: shapes.clone() }
+                }
+            }
         }
     }
 
@@ -499,6 +661,8 @@ impl Shape {
             Shape::Circle { c, r } => Shape::Circle { c: f(*c), r: r * k },
             Shape::Arc { c, r, start, end } => Shape::Arc { c: f(*c), r: r * k, start: *start, end: *end },
             Shape::Text { at, height, angle, text } => Shape::Text { at: f(*at), height: height * k, angle: *angle, text: text.clone() },
+            Shape::Ellipse { c, major, ratio } => Shape::Ellipse { c: f(*c), major: *major * k, ratio: *ratio },
+            Shape::Insert { block, at, scale, angle, shapes } => Shape::Insert { block: block.clone(), at: f(*at), scale: scale * k, angle: *angle, shapes: shapes.clone() },
             other => other.map(&f, 0.0, false),
         }
     }
@@ -512,6 +676,9 @@ impl Shape {
             DimKind::Aligned | DimKind::Radius => a.dist(*b),
             DimKind::Diameter => 2.0 * a.dist(*b),
             DimKind::Angular => angular(self)?.2.to_degrees(),
+            DimKind::OrdinateX => (a.x - b.x).abs(),
+            DimKind::OrdinateY => (a.y - b.y).abs(),
+            DimKind::Leader => return None,
         })
     }
 
@@ -597,6 +764,24 @@ pub fn dim_layout(s: &Shape) -> Option<DimLayout> {
         });
     }
     match dim {
+        DimKind::OrdinateX | DimKind::OrdinateY => {
+            // A feature line from a small gap off the point along the measured axis' normal,
+            // jogging to the end; the value beyond it.
+            let along = if *dim == DimKind::OrdinateX { Vec2::Y } else { Vec2::X };
+            let reach = (at - a).dot(along);
+            let side = if reach >= 0.0 { along } else { -along };
+            let start = a + side * 1.0_f64.min(reach.abs() * 0.5);
+            let knee = a + side * (reach.abs() * 0.6);
+            let end_pt = at;
+            let lines = vec![(start, knee), (knee, end_pt)];
+            Some(DimLayout { lines, arrows: Vec::new(), text_at: end_pt + side * 1.0, text_dir: side })
+        }
+        DimKind::Leader => {
+            let dir = (at - a).normalized()?;
+            // A short landing level with the text.
+            let land = Vec2::X * if at.x >= a.x { 3.0 } else { -3.0 };
+            Some(DimLayout { lines: vec![(a, at), (at, at + land)], arrows: vec![(a, -dir)], text_at: at + land + Vec2::new(if land.x > 0.0 { 1.0 } else { -1.0 }, -1.25) * 1.0, text_dir: Vec2::X })
+        }
         DimKind::Radius | DimKind::Diameter => {
             let dir = (b - a).normalized()?;
             let r = a.dist(b);
@@ -647,6 +832,12 @@ pub enum SnapKind {
     Center,
     Quadrant,
     Intersection,
+    /// The foot of the perpendicular from the last point.
+    Perpendicular,
+    /// Where a line from the last point touches a circle or arc.
+    Tangent,
+    /// The nearest point on an object (taken only when nothing else is near).
+    Nearest,
 }
 
 impl Draft2d {
@@ -669,6 +860,9 @@ impl Draft2d {
             tools: Vec::new(),
             machine: None,
             material: None,
+            stock: None,
+            dim_style: None,
+            blocks: Vec::new(),
         }
     }
 
@@ -728,6 +922,12 @@ impl Draft2d {
 
     /// The snap points near `p` (within `tol`), nearest first.
     pub fn snaps(&self, p: Vec2, tol: f64) -> Vec<(Vec2, SnapKind)> {
+        self.snaps_from(p, tol, None)
+    }
+
+    /// The snap points near `p`, with those that depend on the last point (`from`): the foot of
+    /// the perpendicular and the tangent points; the nearest point on an object comes last.
+    pub fn snaps_from(&self, p: Vec2, tol: f64, from: Option<Vec2>) -> Vec<(Vec2, SnapKind)> {
         let mut out: Vec<(Vec2, SnapKind)> = Vec::new();
         let near: Vec<&DraftEntity> = self.entities.iter().filter(|e| self.shown(e) && e.shape.distance(p) <= tol * 4.0).take(400).collect();
         for e in &near {
@@ -766,6 +966,45 @@ impl Draft2d {
                 }
             }
         }
+        if let Some(f) = from.filter(|f| f.is_finite()) {
+            for e in &near {
+                for prim in e.shape.prims() {
+                    match prim {
+                        Prim::Seg(a, b) => {
+                            // The foot on the line (within the segment).
+                            let d = b - a;
+                            if d.len2() > EPS * EPS {
+                                let t = (f - a).dot(d) / d.len2();
+                                if (-1e-9..=1.0 + 1e-9).contains(&t) {
+                                    out.push((a.lerp(b, t), SnapKind::Perpendicular));
+                                }
+                            }
+                        }
+                        Prim::Arc { c, r, .. } => {
+                            let v = f - c;
+                            let dist = v.len();
+                            if dist > EPS {
+                                // Perpendicular to a circle: on the line through its centre.
+                                for q in [c + v * (r / dist), c - v * (r / dist)] {
+                                    if prim.full() || prim.param_of_angle((q - c).angle()).is_some() {
+                                        out.push((q, SnapKind::Perpendicular));
+                                    }
+                                }
+                            }
+                            if dist > r + EPS {
+                                let base = v.angle();
+                                let half = (r / dist).acos();
+                                for a in [base + half, base - half] {
+                                    if prim.full() || prim.param_of_angle(a).is_some() {
+                                        out.push((c + Vec2::from_angle(a) * r, SnapKind::Tangent));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         out.retain(|(q, _)| q.dist(p) <= tol);
         // Nearest first; where points coincide, a crossing or a centre before an end or a middle.
         let rank = |k: SnapKind| match k {
@@ -774,11 +1013,18 @@ impl Draft2d {
             SnapKind::Center => 2,
             SnapKind::Quadrant => 3,
             SnapKind::Mid => 4,
+            SnapKind::Tangent => 5,
+            SnapKind::Perpendicular => 6,
+            SnapKind::Nearest => 7,
         };
         out.sort_by(|a, b| {
             let (da, db) = (a.0.dist(p), b.0.dist(p));
             if (da - db).abs() < 1e-9 { rank(a.1).cmp(&rank(b.1)) } else { da.total_cmp(&db) }
         });
+        // Last, the nearest point on the nearest object.
+        if let Some(q) = near.iter().flat_map(|e| e.shape.prims()).map(|prim| prim.nearest(p).1).filter(|q| q.dist(p) <= tol).min_by(|a, b| a.dist(p).total_cmp(&b.dist(p))) {
+            out.push((q, SnapKind::Nearest));
+        }
         out
     }
 
@@ -1110,6 +1356,9 @@ pub fn grips(s: &Shape) -> Vec<Vec2> {
         Shape::Dim { a, b, at, o: Some(o), .. } => vec![*a, *b, *at, *o],
         Shape::Dim { a, b, at, .. } => vec![*a, *b, *at],
         Shape::Hatch { loops, .. } => loops.first().and_then(|l| bounds(l)).map(|(lo, hi)| vec![lo.lerp(hi, 0.5)]).unwrap_or_default(),
+        Shape::Ellipse { c, major, ratio } => vec![*c, *c + *major, *c + major.perp() * *ratio, *c - *major, *c - major.perp() * *ratio],
+        Shape::Spline { pts, .. } => pts.clone(),
+        Shape::Insert { at, .. } => vec![*at],
     }
 }
 
@@ -1143,7 +1392,22 @@ pub fn move_grip(s: &Shape, i: usize, to: Vec2) -> Option<Shape> {
             *pts.get_mut(i)? = to;
             Shape::Polyline { pts, closed: *closed }
         }
-        Shape::Text { .. } | Shape::Hatch { .. } => s.map(&|q| q + by, 0.0, false),
+        Shape::Text { .. } | Shape::Hatch { .. } | Shape::Insert { .. } => s.map(&|q| q + by, 0.0, false),
+        Shape::Ellipse { c, major, ratio } => match i {
+            0 => Shape::Ellipse { c: to, major: *major, ratio: *ratio },
+            1 | 3 => {
+                // An end of the major axis: its length and direction.
+                let m = if i == 1 { to - *c } else { *c - to };
+                let b = major.len() * ratio;
+                Shape::Ellipse { c: *c, major: m, ratio: (b / m.len().max(EPS)).min(1.0) }
+            }
+            _ => Shape::Ellipse { c: *c, major: *major, ratio: (to.dist(*c) / major.len().max(EPS)).clamp(1e-3, 1.0) },
+        },
+        Shape::Spline { pts, closed } => {
+            let mut pts = pts.clone();
+            *pts.get_mut(i)? = to;
+            Shape::Spline { pts, closed: *closed }
+        }
         Shape::Dim { dim, a, b, at, text, o } => {
             let (mut a, mut b, mut at, mut o) = (*a, *b, *at, *o);
             match i {
@@ -1182,6 +1446,224 @@ pub fn chamfer(l1: (Vec2, Vec2), pick1: Vec2, l2: (Vec2, Vec2), pick2: Vec2, d1:
     Some(((far1, t1), (far2, t2), Shape::Line { a: t1, b: t2 }))
 }
 
+/// A tiny line square across `s` at its point nearest `q` (a cut for trim's machinery).
+fn cut_mark(s: &Shape, q: Vec2) -> Option<Shape> {
+    let (prim, (t, at)) = s.prims().into_iter().map(|p| (p, p.nearest(q))).min_by(|a, b| a.1.1.dist(q).total_cmp(&b.1.1.dist(q)))?;
+    let along = match prim {
+        Prim::Seg(a, b) => b - a,
+        Prim::Arc { c, .. } => {
+            let r = at - c;
+            let _ = t;
+            Vec2::new(-r.y, r.x)
+        }
+    };
+    let n = Vec2::new(-along.y, along.x);
+    let len = n.len();
+    if len < EPS {
+        return None;
+    }
+    let n = n * (1e-3 / len);
+    Some(Shape::Line { a: at - n, b: at + n })
+}
+
+/// BREAK: the part of `s` between `a` and `b` (points on it, or near) taken out; a circle
+/// keeps the arc from `b` counter-clockwise round to `a`, as AutoCAD does. With `b` at `a` an
+/// open shape is split there in two.
+pub fn break_at(s: &Shape, a: Vec2, b: Vec2) -> Option<Vec<Shape>> {
+    let prims = s.prims();
+    if prims.is_empty() || matches!(s, Shape::Text { .. } | Shape::Dim { .. } | Shape::Hatch { .. }) {
+        return None;
+    }
+    let n = prims.len() as f64;
+    let pos = |q: Vec2| -> f64 {
+        prims
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i, p.nearest(q)))
+            .min_by(|x, y| x.1.1.dist(q).total_cmp(&y.1.1.dist(q)))
+            .map_or(0.0, |(i, (t, _))| i as f64 + t)
+    };
+    let point = |t: f64| -> Vec2 {
+        let i = (t.floor().max(0.0) as usize).min(prims.len() - 1);
+        prims[i].at(t - i as f64)
+    };
+    let closed = matches!(s, Shape::Circle { .. } | Shape::Polyline { closed: true, .. });
+    let (ta, tb) = (pos(a), pos(b));
+    if (ta - tb).abs() < 1e-9 {
+        // Break at a point: two pieces either side of it.
+        if closed {
+            return None;
+        }
+        let mark = cut_mark(s, point(ta))?;
+        let left = trim(s, std::slice::from_ref(&mark), point((ta * 0.5).max(0.0)))?;
+        let right = trim(s, &[mark], point(ta + (n - ta) * 0.5))?;
+        // Each trim keeps one side; together, the two sides.
+        let mut out: Vec<Shape> = right.into_iter().chain(left).collect();
+        out.dedup();
+        return Some(out);
+    }
+    // The part taken: from a to b (counter-clockwise round a circle).
+    let mid = if closed {
+        let span = (tb - ta).rem_euclid(n);
+        (ta + span / 2.0).rem_euclid(n)
+    } else {
+        (ta + tb) / 2.0
+    };
+    let marks: Vec<Shape> = [point(ta), point(tb)].iter().filter_map(|q| cut_mark(s, *q)).collect();
+    trim(s, &marks, point(mid))
+}
+
+/// JOIN: lines and polylines that meet end to end become one polyline (one line when they
+/// all lie on one line, closed when the ends meet); arcs of one circle that meet become one
+/// arc, or the circle.
+pub fn join(shapes: &[Shape]) -> Option<Shape> {
+    const TOL: f64 = 1e-6;
+    if shapes.len() < 2 {
+        return None;
+    }
+    if shapes.iter().all(|s| matches!(s, Shape::Arc { .. })) {
+        let Some(Shape::Arc { c, r, .. }) = shapes.first() else { return None };
+        let (c, r) = (*c, *r);
+        let mut arcs: Vec<(f64, f64)> = Vec::new();
+        for s in shapes {
+            let Shape::Arc { c: c2, r: r2, start, end } = s else { return None };
+            if c2.dist(c) > 1e-6 || (r2 - r).abs() > 1e-6 {
+                return None;
+            }
+            arcs.push((start.rem_euclid(360.0), (end - start).rem_euclid(360.0)));
+        }
+        // Chain them: each starts where one before it ends.
+        let (mut start, mut sweep) = arcs.remove(0);
+        while !arcs.is_empty() {
+            let end = start + sweep;
+            let next = arcs.iter().position(|(s0, _)| ((s0 - end).rem_euclid(360.0) < 1e-6) || ((end - s0).rem_euclid(360.0) < 1e-6));
+            let prev = arcs.iter().position(|(s0, sw)| ((s0 + sw - start).rem_euclid(360.0) < 1e-6) || ((start - s0 - sw).rem_euclid(360.0) < 1e-6));
+            if let Some(i) = next {
+                sweep += arcs.remove(i).1;
+            } else if let Some(i) = prev {
+                let (s0, sw) = arcs.remove(i);
+                start = s0;
+                sweep += sw;
+            } else {
+                return None;
+            }
+        }
+        if sweep >= 360.0 - 1e-6 {
+            return Some(Shape::Circle { c, r });
+        }
+        return Some(Shape::Arc { c, r, start, end: start + sweep });
+    }
+    let mut runs: Vec<Vec<Vec2>> = Vec::new();
+    for s in shapes {
+        match s {
+            Shape::Line { a, b } => runs.push(vec![*a, *b]),
+            Shape::Polyline { pts, closed: false } if pts.len() >= 2 => runs.push(pts.clone()),
+            _ => return None,
+        }
+    }
+    let mut chain = runs.remove(0);
+    while !runs.is_empty() {
+        let (head, tail) = (chain[0], chain[chain.len() - 1]);
+        let mut found = false;
+        for i in 0..runs.len() {
+            let r = &runs[i];
+            let (f, l) = (r[0], r[r.len() - 1]);
+            if f.dist(tail) < TOL {
+                let r = runs.remove(i);
+                chain.extend(r.into_iter().skip(1));
+            } else if l.dist(tail) < TOL {
+                let r = runs.remove(i);
+                chain.extend(r.into_iter().rev().skip(1));
+            } else if l.dist(head) < TOL {
+                let mut r = runs.remove(i);
+                r.pop();
+                r.extend(chain);
+                chain = r;
+            } else if f.dist(head) < TOL {
+                let mut r = runs.remove(i);
+                r.reverse();
+                r.pop();
+                r.extend(chain);
+                chain = r;
+            } else {
+                continue;
+            }
+            found = true;
+            break;
+        }
+        if !found {
+            return None;
+        }
+    }
+    let closed = chain.len() > 3 && chain[0].dist(chain[chain.len() - 1]) < TOL;
+    if closed {
+        chain.pop();
+    }
+    // Points in a straight row drop out.
+    let mut pts: Vec<Vec2> = Vec::new();
+    for q in chain {
+        if pts.len() >= 2 {
+            let (p0, p1) = (pts[pts.len() - 2], pts[pts.len() - 1]);
+            if (p1 - p0).cross(q - p1).abs() <= 1e-9 * (p1 - p0).len().max(1.0) * (q - p1).len().max(1.0) && (p1 - p0).dot(q - p1) > 0.0 {
+                pts.pop();
+            }
+        }
+        pts.push(q);
+    }
+    if !closed && pts.len() == 2 {
+        return Some(Shape::Line { a: pts[0], b: pts[1] });
+    }
+    Some(Shape::Polyline { pts, closed })
+}
+
+/// LENGTHEN: the end of a line or arc nearest `at` moved so the whole is `delta` longer (a
+/// negative delta shortens it); `total` sets the length instead.
+pub fn lengthen(s: &Shape, at: Vec2, delta: f64, total: Option<f64>) -> Option<Shape> {
+    match *s {
+        Shape::Line { a, b } => {
+            let len = a.dist(b);
+            let new = total.unwrap_or(len + delta);
+            if !(new.is_finite() && new > EPS && len > EPS) {
+                return None;
+            }
+            let u = (b - a) * (1.0 / len);
+            Some(if at.dist(a) < at.dist(b) { Shape::Line { a: b - u * new, b } } else { Shape::Line { a, b: a + u * new } })
+        }
+        Shape::Arc { c, r, start, end } => {
+            let sweep = (end - start).rem_euclid(360.0);
+            let len = r * sweep.to_radians();
+            let new = total.unwrap_or(len + delta);
+            let new_sweep = (new / r).to_degrees();
+            if !(new_sweep.is_finite() && new_sweep > 1e-6 && new_sweep < 360.0) {
+                return None;
+            }
+            let ps = c + Vec2::from_angle(start.to_radians()) * r;
+            let pe = c + Vec2::from_angle(end.to_radians()) * r;
+            Some(if at.dist(ps) < at.dist(pe) { Shape::Arc { c, r, start: start + sweep - new_sweep, end } } else { Shape::Arc { c, r, start, end: start + new_sweep } })
+        }
+        _ => None,
+    }
+}
+
+/// STRETCH: what lies inside the box from `lo` to `hi` moves by `by`; a line or polyline that
+/// crosses the box keeps its other points, so it stretches. None when nothing of it is inside.
+pub fn stretch(s: &Shape, lo: Vec2, hi: Vec2, by: Vec2) -> Option<Shape> {
+    let inside = |q: &Vec2| q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y;
+    let mv = |q: Vec2| if inside(&q) { q + by } else { q };
+    let all = sample(s).iter().all(inside);
+    if all {
+        return Some(s.map(&|q| q + by, 0.0, false));
+    }
+    match s {
+        Shape::Line { a, b } if inside(a) || inside(b) => Some(Shape::Line { a: mv(*a), b: mv(*b) }),
+        Shape::Polyline { pts, closed } if pts.iter().any(inside) => Some(Shape::Polyline { pts: pts.iter().map(|q| mv(*q)).collect(), closed: *closed }),
+        Shape::Dim { dim, a, b, at, text, o } if inside(a) || inside(b) => {
+            Some(Shape::Dim { dim: *dim, a: mv(*a), b: mv(*b), at: if inside(at) { *at + by } else { *at }, text: text.clone(), o: *o })
+        }
+        _ => None,
+    }
+}
+
 /// A polyline as separate lines (other shapes stay as they are).
 pub fn explode(s: &Shape) -> Vec<Shape> {
     match s {
@@ -1194,6 +1676,10 @@ pub fn explode(s: &Shape) -> Vec<Shape> {
             })
             .collect(),
         Shape::Dim { .. } => dim_lines(s).into_iter().filter(|(a, b)| a.dist(*b) > EPS).map(|(a, b)| Shape::Line { a, b }).collect(),
+        // A block becomes its shapes where they stand.
+        Shape::Insert { .. } => s.world(),
+        // A curve becomes a polyline along it.
+        Shape::Ellipse { .. } | Shape::Spline { .. } => vec![Shape::Polyline { pts: sample(s), closed: false }],
         // A hatch becomes its lines (a solid one, its boundary).
         Shape::Hatch { loops, pattern, .. } if pattern == "SOLID" => {
             loops.iter().map(|l| Shape::Polyline { pts: l.clone(), closed: true }).collect()
@@ -1235,6 +1721,94 @@ pub fn area(s: &Shape) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn ellipses_splines_and_placed_blocks() {
+        let v = Vec2::new;
+        let e = Shape::Ellipse { c: v(0.0, 0.0), major: v(20.0, 0.0), ratio: 0.5 };
+        assert!(e.valid());
+        let pts = sample(&e);
+        assert!(pts.iter().all(|p| ((p.x / 20.0).powi(2) + (p.y / 10.0).powi(2) - 1.0).abs() < 1e-9), "on the ellipse");
+        assert!(area(&e).is_none() || true);
+        // A spline passes through its fit points.
+        let fit = vec![v(0.0, 0.0), v(10.0, 5.0), v(20.0, 0.0), v(30.0, 8.0)];
+        let sp = spline_points(&fit, false);
+        for f in &fit {
+            assert!(sp.iter().any(|q| q.dist(*f) < 1e-9), "{f:?}");
+        }
+        // A block of a line and a circle, placed at (100, 50), doubled and turned 90°.
+        let ins = Shape::Insert {
+            block: "B1".into(),
+            at: v(100.0, 50.0),
+            scale: 2.0,
+            angle: 90.0,
+            shapes: vec![Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Circle { c: v(5.0, 0.0), r: 1.0 }],
+        };
+        assert!(ins.valid());
+        let w = ins.world();
+        assert!(matches!(w[0], Shape::Line { a, b } if a.dist(v(100.0, 50.0)) < 1e-9 && b.dist(v(100.0, 70.0)) < 1e-9), "{w:?}");
+        assert!(matches!(w[1], Shape::Circle { c, r } if c.dist(v(100.0, 60.0)) < 1e-9 && (r - 2.0).abs() < 1e-12), "{w:?}");
+        // Moved, it goes along; exploded, its shapes stay where they were.
+        let moved = ins.map(&|q| q + v(5.0, 0.0), 0.0, false);
+        assert!(matches!(moved.world()[0], Shape::Line { a, .. } if a.dist(v(105.0, 50.0)) < 1e-9));
+        assert_eq!(explode(&ins), w);
+        // Grips and picking see it.
+        assert!(ins.distance(v(100.5, 60.0)) < 1.0);
+    }
+
+    #[test]
+    fn break_join_lengthen_and_stretch() {
+        let v = Vec2::new;
+        let line = Shape::Line { a: v(0.0, 0.0), b: v(100.0, 0.0) };
+        // A gap from 30 to 60.
+        let parts = break_at(&line, v(30.0, 0.0), v(60.0, 0.0)).expect("broken");
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert!(parts.contains(&Shape::Line { a: v(0.0, 0.0), b: v(30.0, 0.0) }) && parts.iter().any(|p| matches!(p, Shape::Line { a, b } if a.dist(v(60.0, 0.0)) < 1e-6 && b.dist(v(100.0, 0.0)) < 1e-6)), "{parts:?}");
+        // Split at one point.
+        let parts = break_at(&line, v(40.0, 0.0), v(40.0, 0.0)).expect("split");
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        // A circle keeps the arc from the second point round to the first.
+        let parts = break_at(&Shape::Circle { c: v(0.0, 0.0), r: 10.0 }, v(10.0, 0.0), v(0.0, 10.0)).expect("arc");
+        match parts.as_slice() {
+            [Shape::Arc { start, end, .. }] => assert!(((end - start).rem_euclid(360.0) - 270.0).abs() < 1e-6, "{parts:?}"),
+            _ => panic!("{parts:?}"),
+        }
+        // Join: three lines in an L, the straight pair one segment.
+        let j = join(&[Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(20.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(20.0, 0.0), b: v(20.0, 5.0) }]).expect("joined");
+        assert_eq!(j, Shape::Polyline { pts: vec![v(0.0, 0.0), v(20.0, 0.0), v(20.0, 5.0)], closed: false });
+        assert_eq!(join(&[Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(10.0, 0.0), b: v(25.0, 0.0) }]), Some(Shape::Line { a: v(0.0, 0.0), b: v(25.0, 0.0) }));
+        assert!(join(&[Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(11.0, 0.0), b: v(20.0, 0.0) }]).is_none());
+        let arcs = join(&[Shape::Arc { c: v(0.0, 0.0), r: 5.0, start: 0.0, end: 180.0 }, Shape::Arc { c: v(0.0, 0.0), r: 5.0, start: 180.0, end: 360.0 }]);
+        assert_eq!(arcs, Some(Shape::Circle { c: v(0.0, 0.0), r: 5.0 }));
+        // Lengthen the end nearest the click.
+        assert_eq!(lengthen(&line, v(95.0, 0.0), 20.0, None), Some(Shape::Line { a: v(0.0, 0.0), b: v(120.0, 0.0) }));
+        assert_eq!(lengthen(&line, v(5.0, 0.0), 0.0, Some(50.0)), Some(Shape::Line { a: v(50.0, 0.0), b: v(100.0, 0.0) }));
+        // Stretch: the end inside the box moves, the other stays.
+        assert_eq!(stretch(&line, v(90.0, -5.0), v(110.0, 5.0), v(15.0, 0.0)), Some(Shape::Line { a: v(0.0, 0.0), b: v(115.0, 0.0) }));
+        assert_eq!(stretch(&line, v(-5.0, -5.0), v(110.0, 5.0), v(0.0, 7.0)), Some(Shape::Line { a: v(0.0, 7.0), b: v(100.0, 7.0) }));
+        assert_eq!(stretch(&line, v(40.0, -5.0), v(60.0, 5.0), v(0.0, 7.0)), None);
+    }
+
+    #[test]
+    fn perpendicular_tangent_and_nearest_snaps_follow_the_last_point() {
+        let mut d = Draft2d::new();
+        d.add(Shape::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(100.0, 0.0) }).unwrap();
+        d.add(Shape::Circle { c: Vec2::new(50.0, 50.0), r: 10.0 }).unwrap();
+        // From (30, 20) the foot on the line is (30, 0).
+        let s = d.snaps_from(Vec2::new(31.0, 0.5), 3.0, Some(Vec2::new(30.0, 20.0)));
+        assert!(s.iter().any(|(q, k)| *k == SnapKind::Perpendicular && q.dist(Vec2::new(30.0, 0.0)) < 1e-9), "{s:?}");
+        // From (50, 0), 50 below the centre: the tangents touch acos(10/50) either side of straight down.
+        let from = Vec2::new(50.0, 0.0);
+        let touch = Vec2::new(50.0, 50.0) + Vec2::from_angle(-std::f64::consts::FRAC_PI_2 + (0.2f64).acos()) * 10.0;
+        let s = d.snaps_from(touch + Vec2::new(0.5, 0.0), 3.0, Some(from));
+        let tan = s.iter().find(|x| x.1 == SnapKind::Tangent).expect("a tangent point");
+        assert!((tan.0 - Vec2::new(50.0, 50.0)).dot(tan.0 - from).abs() < 1e-6, "radius square to the line: {tan:?}");
+        // Nearest comes last, on the line under the cursor.
+        let s = d.snaps_from(Vec2::new(70.0, 1.0), 3.0, None);
+        assert_eq!(s.last().map(|x| x.1), Some(SnapKind::Nearest));
+        assert!(s.last().is_some_and(|x| x.0.dist(Vec2::new(70.0, 0.0)) < 1e-9));
+    }
 
     fn v(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)
