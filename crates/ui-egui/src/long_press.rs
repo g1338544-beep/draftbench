@@ -97,19 +97,37 @@ mod tests {
     #[test]
     fn a_held_finger_right_clicks_once_and_its_lift_releases_nothing_more() {
         let mut lp = LongPress::default();
-        let press = egui::Event::PointerButton { pos: egui::pos2(50.0, 50.0), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
+        let press = egui::Event::PointerButton {
+            pos: egui::pos2(50.0, 50.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        };
         frame(&mut lp, 0.0, vec![touch(7, egui::TouchPhase::Start, 50.0), press]);
         assert!(lp.waiting());
         assert_eq!(right_clicks(&frame(&mut lp, 0.5, vec![])), 0, "not yet");
         let held = frame(&mut lp, 0.9, vec![]);
         assert_eq!(right_clicks(&held), 1, "held: a right click");
-        assert!(held.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. })), "the left press is let go of");
+        assert!(
+            held.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. })),
+            "the left press is let go of"
+        );
         assert_eq!(right_clicks(&frame(&mut lp, 1.5, vec![])), 0, "once");
-        let release = egui::Event::PointerButton { pos: egui::pos2(50.0, 50.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE };
+        let release = egui::Event::PointerButton {
+            pos: egui::pos2(50.0, 50.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        };
         let lifted = frame(&mut lp, 2.0, vec![touch(7, egui::TouchPhase::End, 50.0), release]);
         assert!(!lifted.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. })), "nothing more released: {lifted:?}");
         // The next tap is an ordinary tap again.
-        let tap = egui::Event::PointerButton { pos: egui::pos2(50.0, 50.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE };
+        let tap = egui::Event::PointerButton {
+            pos: egui::pos2(50.0, 50.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        };
         frame(&mut lp, 3.0, vec![touch(8, egui::TouchPhase::Start, 50.0)]);
         let up = frame(&mut lp, 3.1, vec![touch(8, egui::TouchPhase::End, 50.0), tap]);
         assert_eq!(up.len(), 2, "a quick tap passes through: {up:?}");

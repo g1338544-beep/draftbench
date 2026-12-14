@@ -522,7 +522,13 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
         {
             painter.circle_stroke(s, 6.0, egui::Stroke::new(2.0, accent));
             painter.circle_filled(s, 2.0, accent);
-            painter.text(s + vec2(9.0, 16.0), egui::Align2::LEFT_TOP, coords_text(app, h), egui::FontId::proportional(Tokens::get().font_body), accent);
+            painter.text(
+                s + vec2(9.0, 16.0),
+                egui::Align2::LEFT_TOP,
+                coords_text(app, h),
+                egui::FontId::proportional(Tokens::get().font_body),
+                accent,
+            );
         }
         if let [(a, _), (b, _)] = markers.as_slice()
             && let (Some(sa), Some(sb)) = (proj.to_screen(*a), proj.to_screen(*b))

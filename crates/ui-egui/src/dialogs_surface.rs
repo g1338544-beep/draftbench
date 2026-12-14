@@ -328,7 +328,11 @@ pub fn rows(ui: &mut egui::Ui, k: &mut Surf) -> bool {
         }
         Surf::CfTrimlines { gaps } => {
             enter |= crate::ui_kit::text_row(ui, "Gaps (mm)", gaps, "0.5, 1, 2, 3, 6").0;
-            crate::ui_kit::caption(ui, "Gaps (mm)", crate::i18n::tr_label("A list (0.5, 1, 2, 3, 6) or a range (0.5-6 step 0.5). One 3D sketch per gap, named Trimline <gap>."));
+            crate::ui_kit::caption(
+                ui,
+                "Gaps (mm)",
+                crate::i18n::tr_label("A list (0.5, 1, 2, 3, 6) or a range (0.5-6 step 0.5). One 3D sketch per gap, named Trimline <gap>."),
+            );
         }
         Surf::CfBlock { gap, margin, depth, flip } => {
             enter |= expr_row(ui, "Gap (block to part)", gap);
@@ -401,7 +405,9 @@ pub fn rows(ui: &mut egui::Ui, k: &mut Surf) -> bool {
 pub(crate) fn trimline_gaps(text: &str) -> Result<Vec<(&'static str, Value)>, String> {
     let t = text.trim().replace("mm", "");
     let num = |x: &str| x.trim().parse::<f64>().map_err(|_| format!("`{}` is not a number", x.trim()));
-    if let Some((range, step)) = t.split_once("step").map(|(a, b)| (a.to_string(), Some(b.to_string()))).or_else(|| t.contains('-').then(|| (t.clone(), None))) {
+    if let Some((range, step)) =
+        t.split_once("step").map(|(a, b)| (a.to_string(), Some(b.to_string()))).or_else(|| t.contains('-').then(|| (t.clone(), None)))
+    {
         let (from, to) = range.split_once('-').ok_or("a range is written 0.5-6")?;
         let step = step.as_deref().map(num).transpose()?.unwrap_or(0.5);
         return Ok(vec![("from", json!(num(from)?)), ("to", json!(num(to)?)), ("step", json!(step))]);
@@ -649,7 +655,11 @@ pub fn commands(app: &SolveApp, k: &Surf, inputs: &[SelInput], extra: &Map<Strin
                     let Some((a, b)) = ends else { continue };
                     let near = |p: Vec3, q: Vec3| p.dist(q) < 1e-4;
                     let joined = order.iter_mut().find_map(|sec| match sec {
-                        Sec::Edges(bn, list) if bn == body && list.iter().any(|(_, s, e)| near(*s, a) || near(*s, b) || near(*e, a) || near(*e, b)) => Some(list),
+                        Sec::Edges(bn, list)
+                            if bn == body && list.iter().any(|(_, s, e)| near(*s, a) || near(*s, b) || near(*e, a) || near(*e, b)) =>
+                        {
+                            Some(list)
+                        }
                         _ => None,
                     });
                     match joined {

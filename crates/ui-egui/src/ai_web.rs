@@ -151,7 +151,12 @@ fn send(app: &mut SolveApp, ctx: &egui::Context) {
     let ctx = ctx.clone();
     post(
         URL,
-        &[("x-api-key", &key), ("anthropic-version", "2023-06-01"), ("content-type", "application/json"), ("anthropic-dangerous-direct-browser-access", "true")],
+        &[
+            ("x-api-key", &key),
+            ("anthropic-version", "2023-06-01"),
+            ("content-type", "application/json"),
+            ("anthropic-dangerous-direct-browser-access", "true"),
+        ],
         body.to_string(),
         Box::new(move |r| {
             tx.send(r).ok();
@@ -257,7 +262,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let moved = crate::frame::dock_offset(ctx, "ai_web");
     let drag_bounds = crate::shell::tool_drag_rect(app, viewport);
     let anchor = crate::frame::offset_anchor(docked, moved, drag_bounds, side);
-    let panel = ui_kit::Panel::new(title, egui::Id::new("sc_ai_web"), anchor, drag_bounds, side, ui_kit::Panel::feature_frame(ctx, app.ui.layout, side));
+    let panel =
+        ui_kit::Panel::new(title, egui::Id::new("sc_ai_web"), anchor, drag_bounds, side, ui_kit::Panel::feature_frame(ctx, app.ui.layout, side));
     let t = Tokens::get();
     let mut close = false;
     let mut send_now: Option<String> = None;
@@ -284,12 +290,19 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                         }
                     });
                 }
-                ui.label(RichText::new(tr_label("Your key stays in this browser; messages go straight to Anthropic (console.anthropic.com gives a key).")).small().color(t.text_dim));
+                ui.label(
+                    RichText::new(tr_label("Your key stays in this browser; messages go straight to Anthropic (console.anthropic.com gives a key)."))
+                        .small()
+                        .color(t.text_dim),
+                );
                 ui_kit::choice_row(ui, "Model", "ai_model", &mut w.model, &MODELS);
                 ui.separator();
                 egui::ScrollArea::vertical().max_height(360.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
                     if w.items.is_empty() {
-                        ui.label(RichText::new(tr_label("Ask for a part, e.g. \"a 100 × 60 × 10 plate with four 8 mm holes 10 mm from the corners\".")).color(t.text_dim));
+                        ui.label(
+                            RichText::new(tr_label("Ask for a part, e.g. \"a 100 × 60 × 10 plate with four 8 mm holes 10 mm from the corners\"."))
+                                .color(t.text_dim),
+                        );
                     }
                     for (user, text) in w.items.iter().rev().take(400).rev() {
                         let rich = if *user { RichText::new(text).strong().color(t.accent) } else { RichText::new(text).color(t.text) };
@@ -304,7 +317,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     }
                 });
                 ui.separator();
-                let edit = ui.add(egui::TextEdit::multiline(&mut w.input).hint_text(tr_label("Message")).desired_rows(3).desired_width(f32::INFINITY));
+                let edit =
+                    ui.add(egui::TextEdit::multiline(&mut w.input).hint_text(tr_label("Message")).desired_rows(3).desired_width(f32::INFINITY));
                 let enter = edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
                 ui.horizontal(|ui| {
                     let can = has_key && w.rx.is_none();

@@ -2917,7 +2917,14 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         let parts: Vec<Sel> = app
             .dialog
             .take()
-            .map(|d| d.inputs.iter().take(2).flat_map(|i| i.items.iter()).filter_map(|x| crate::dialogs_assembly::body_of(x).map(|b| Sel::Body { name: b.to_string() })).collect())
+            .map(|d| {
+                d.inputs
+                    .iter()
+                    .take(2)
+                    .flat_map(|i| i.items.iter())
+                    .filter_map(|x| crate::dialogs_assembly::body_of(x).map(|b| Sel::Body { name: b.to_string() }))
+                    .collect()
+            })
             .unwrap_or_default();
         let mut seen = std::collections::HashSet::new();
         app.session.selection = parts.into_iter().filter(|x| seen.insert(format!("{x:?}"))).collect();

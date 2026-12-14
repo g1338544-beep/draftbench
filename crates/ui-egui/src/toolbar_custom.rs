@@ -90,7 +90,9 @@ impl ToolbarCustom {
         } else {
             BTreeMap::new()
         };
-        let names = |v: &Value| -> Vec<String> { v.as_array().map(|a| a.iter().take(50).filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default() };
+        let names = |v: &Value| -> Vec<String> {
+            v.as_array().map(|a| a.iter().take(50).filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
         self.tab_order = v.get("tab_order").map(names).unwrap_or_default();
         self.panel_order = v
             .get("panel_order")
@@ -361,7 +363,8 @@ pub fn window(app: &mut SolveApp, ctx: &egui::Context) {
                 }
                 ui.separator();
                 ui_kit::text(ui, &format!("{} {}", crate::i18n::tr_label("Groups of"), app.tr_label(&tab)), ui_kit::Text::Hint("groups"));
-                let panels: Vec<&str> = ordered(crate::workspace::panels(&tab), app.toolbar_custom.panel_order.get(&tab).map_or(&[][..], Vec::as_slice));
+                let panels: Vec<&str> =
+                    ordered(crate::workspace::panels(&tab), app.toolbar_custom.panel_order.get(&tab).map_or(&[][..], Vec::as_slice));
                 for name in &panels {
                     ui.horizontal(|ui| {
                         if ui_kit::button(ui, "◀", ui_kit::Button::Small).clicked() {

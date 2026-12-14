@@ -57,7 +57,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 });
             }
             // Select by (owner): keep the selected bodies' like, then make a layer of them.
-            ui_kit::text(ui, crate::i18n::tr_label("Select by (from the selection; Solids/Surfaces only from all when none)"), ui_kit::Text::Hint("layers"));
+            ui_kit::text(
+                ui,
+                crate::i18n::tr_label("Select by (from the selection; Solids/Surfaces only from all when none)"),
+                ui_kit::Text::Hint("layers"),
+            );
             ui.horizontal_wrapped(|ui| {
                 for (key, label) in crate::layer_filters::FILTERS {
                     if ui_kit::button(ui, crate::i18n::tr_label(label), ui_kit::Button::Small).clicked() {

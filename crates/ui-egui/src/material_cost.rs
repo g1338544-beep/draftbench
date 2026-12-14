@@ -145,10 +145,18 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     Ok(r) => {
                         if let Some(items) = r["items"].as_array().filter(|i| i.len() > 1) {
                             for it in items.iter().take(50) {
-                                let size = it["size"].as_array().map(|a| a.iter().filter_map(Value::as_f64).map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" × ")).unwrap_or_default();
+                                let size = it["size"]
+                                    .as_array()
+                                    .map(|a| a.iter().filter_map(Value::as_f64).map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" × "))
+                                    .unwrap_or_default();
                                 ui_kit::text(
                                     ui,
-                                    &format!("{}  {size} mm  {:.2} kg  {}", it["name"].as_str().unwrap_or(""), it["mass_kg"].as_f64().unwrap_or(0.0), baht(it["price"].as_f64().unwrap_or(0.0))),
+                                    &format!(
+                                        "{}  {size} mm  {:.2} kg  {}",
+                                        it["name"].as_str().unwrap_or(""),
+                                        it["mass_kg"].as_f64().unwrap_or(0.0),
+                                        baht(it["price"].as_f64().unwrap_or(0.0))
+                                    ),
                                     ui_kit::Text::Report("cost_item", false),
                                 );
                             }
@@ -156,8 +164,16 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                             let size = size.iter().filter_map(Value::as_f64).map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" × ");
                             ui_kit::text(ui, &format!("{}  {size} mm", tr_label("Stock")), ui_kit::Text::Report("cost_size", false));
                         }
-                        ui_kit::text(ui, &format!("{}  {:.3} kg", tr_label("Weight"), r["mass_kg"].as_f64().unwrap_or(0.0)), ui_kit::Text::Report("cost_mass", false));
-                        ui_kit::text(ui, &format!("{}  {}", tr_label("Estimated price"), baht(r["price"].as_f64().unwrap_or(0.0))), ui_kit::Text::Report("cost_price", false));
+                        ui_kit::text(
+                            ui,
+                            &format!("{}  {:.3} kg", tr_label("Weight"), r["mass_kg"].as_f64().unwrap_or(0.0)),
+                            ui_kit::Text::Report("cost_mass", false),
+                        );
+                        ui_kit::text(
+                            ui,
+                            &format!("{}  {}", tr_label("Estimated price"), baht(r["price"].as_f64().unwrap_or(0.0))),
+                            ui_kit::Text::Report("cost_price", false),
+                        );
                     }
                     Err(e) => {
                         ui_kit::text(ui, &e, ui_kit::Text::Report("cost_error", true));

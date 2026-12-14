@@ -11,12 +11,13 @@ use crate::ui_kit::{Container, Surface};
 
 pub mod access;
 pub mod agent_chat;
-pub mod ai_web;
 pub mod agent_cursor;
+pub mod ai_web;
 pub mod bom_panel;
 pub mod browser;
 pub mod browser_canvas;
 pub mod browser_prompts;
+mod cam_sheet;
 pub mod canvas;
 #[cfg(test)]
 mod colour_tokens_tests;
@@ -31,8 +32,6 @@ pub mod crash_ui;
 pub mod deferred;
 pub mod delete;
 pub mod design_properties;
-pub mod draft2d_sim;
-pub mod draft2d_ui;
 mod dialog_descriptor;
 pub mod dialogs;
 pub mod dialogs_appearance;
@@ -54,6 +53,8 @@ pub mod dim_view;
 #[cfg(test)]
 mod dimension_create_ui_tests;
 pub mod documents;
+pub mod draft2d_sim;
+pub mod draft2d_ui;
 pub mod drag_snap;
 pub mod edit_clipboard;
 #[cfg(test)]
@@ -95,6 +96,7 @@ mod look_at_tests;
 mod manage_dialogs_tests;
 mod material_card_review;
 mod material_cost;
+mod mold_ui;
 pub mod relation_bar;
 pub mod reveal;
 pub mod script_panel;
@@ -439,6 +441,9 @@ pub struct SolveApp {
     material_card_review: Option<material_card_review::ReviewWindow>,
     /// The Material Cost window, when open.
     pub material_cost: Option<material_cost::CostWindow>,
+    /// The MOLD tab's window, when open, and how the 3D view shows a mold check or fill.
+    pub mold: Option<mold_ui::MoldWindow>,
+    pub mold_show: mold_ui::MoldShowOptions,
     /// The web AI assistant's panel and conversation.
     pub ai_web: ai_web::AiWeb,
     /// Context menus, rename box and Properties window.
@@ -612,6 +617,8 @@ impl SolveApp {
             script: None,
             material_card_review: None,
             material_cost: None,
+            mold: None,
+            mold_show: Default::default(),
             ai_web: Default::default(),
             menu: context_menu::MenuState::default(),
             gesture: mouse_gesture::State::default(),
@@ -1035,6 +1042,11 @@ impl SolveApp {
             if let Some(item) = context_menu::items(self, &target).into_iter().find(|item| item.id == "ui.moveOccurrence") {
                 context_menu::run_item(self, &item, egui::Pos2::ZERO);
             }
+            return;
+        }
+        if let Some(w) = mold_ui::MoldWindow::for_command(id) {
+            self.mold = Some(w);
+            self.home.open = false;
             return;
         }
         if id == "cf.material_cost" {
@@ -2091,6 +2103,7 @@ impl SolveApp {
         script_panel::show(self, ui.ctx());
         material_card_review::show(self, ui.ctx());
         material_cost::show(self, ui.ctx());
+        mold_ui::show(self, ui.ctx());
         ai_web::show(self, ui.ctx());
         recovery_ui::show(self, ui.ctx());
         stand_up::show(self, ui.ctx());

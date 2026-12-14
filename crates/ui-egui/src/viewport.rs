@@ -1051,21 +1051,22 @@ fn finished_sketch_lines(
     }
     let view = crate::sketch_display::pixel_view(proj, ppp);
     let mut budget = solidcraft_engine::render::SamplingBudget::new(400_000, 2_000_000);
-    let lines: Lines = std::sync::Arc::new(sketch_lines_with_sampler(&ss.sketch, &ss.plane, false, &ss.report.curve_determined, |sk, index, plane| {
-        let segs = sk.exact_segs(index).unwrap_or_else(|| sk.segs(index));
-        let mut parts: Vec<Vec<Vec3>> = Vec::new();
-        for seg in &segs {
-            let path = solidcraft_engine::render::sample_segment_unclipped(seg, plane, &view, &mut budget);
-            for part in path.parts {
-                // Pieces of one curve run on from each other.
-                match parts.last_mut() {
-                    Some(last) if last.last().zip(part.first()).is_some_and(|(a, b)| a.dist(*b) < 1e-9) => last.extend(part.into_iter().skip(1)),
-                    _ => parts.push(part),
+    let lines: Lines =
+        std::sync::Arc::new(sketch_lines_with_sampler(&ss.sketch, &ss.plane, false, &ss.report.curve_determined, |sk, index, plane| {
+            let segs = sk.exact_segs(index).unwrap_or_else(|| sk.segs(index));
+            let mut parts: Vec<Vec<Vec3>> = Vec::new();
+            for seg in &segs {
+                let path = solidcraft_engine::render::sample_segment_unclipped(seg, plane, &view, &mut budget);
+                for part in path.parts {
+                    // Pieces of one curve run on from each other.
+                    match parts.last_mut() {
+                        Some(last) if last.last().zip(part.first()).is_some_and(|(a, b)| a.dist(*b) < 1e-9) => last.extend(part.into_iter().skip(1)),
+                        _ => parts.push(part),
+                    }
                 }
             }
-        }
-        parts
-    }));
+            parts
+        }));
     if let Ok(mut cache) = CACHE.lock() {
         let map = cache.get_or_insert_with(std::collections::HashMap::new);
         if map.len() > 4096 {
@@ -4250,6 +4251,7 @@ fn circle_of(pts: &[Vec3]) -> Option<(f64, bool)> {
 }
 
 fn overlays(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
+    crate::mold_ui::overlay(app, painter, proj);
     let t = Tokens::get();
     let st = crate::open_meshing::shown_world(app);
     // Owner: an edge picked with no command open says its size in the lower right (NX's quick
@@ -8080,5 +8082,4 @@ mod standalone_point_tests {
         };
         assert!(cylinder_side_lines(&flat).is_empty());
     }
-
 }

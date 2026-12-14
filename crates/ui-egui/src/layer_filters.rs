@@ -127,7 +127,8 @@ mod tests {
     fn layer_filters_select_matching_bodies() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
         for (name, x, l) in [("Bolt 1", 0, 10), ("Bolt 2", 30, 10), ("Plate", 60, 40)] {
-            app.run("solid.box", json!({"length": l, "width": 10, "height": 10, "corner": [x, 0, 0], "operation": "new", "body_name": name})).unwrap();
+            app.run("solid.box", json!({"length": l, "width": 10, "height": 10, "corner": [x, 0, 0], "operation": "new", "body_name": name}))
+                .unwrap();
         }
         app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [10, 0, 0], "operation": "new", "body_name": "Nut"})).unwrap();
         app.run("appearance.assign", json!({"bodies": ["Plate"], "color": [1.0, 0.0, 0.0]})).ok();

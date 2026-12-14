@@ -1265,7 +1265,12 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         "ui.toolbarPin" | "ui.toolbarRemove" | "ui.toolbarReset" | "ui.toolbarCustomize" | "ui.shortcutPin" => {
             crate::toolbar_custom::run(app, &item.id, &p)
         }
-        "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.drawing" | "ui.workspace.draft2d" | "ui.workspace.manufacture" => {
+        "ui.workspace"
+        | "ui.workspace.design"
+        | "ui.workspace.render"
+        | "ui.workspace.drawing"
+        | "ui.workspace.draft2d"
+        | "ui.workspace.manufacture" => {
             if let Some(workspace) = p.get("workspace").and_then(Value::as_str) {
                 let page = workspace == "draft2d" || workspace == "manufacture";
                 if !page {

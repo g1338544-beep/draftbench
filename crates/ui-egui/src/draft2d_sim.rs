@@ -4,10 +4,10 @@
 //! stock with the tool and its holder.
 
 use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
-use serde_json::json;
-use solidcraft_engine::doc::cam2d::{self, CamKind, Outline};
+use serde_json::{Value, json};
 use solidcraft_engine::doc::cam_sim::{self, Bar, Cutter, Sim, SimKind, Stock};
 use solidcraft_engine::doc::cam_tools::CamTool;
+use solidcraft_engine::doc::cam2d::{self, CamKind, Outline};
 use solidcraft_engine::geom::Vec2;
 
 use crate::SolveApp;
@@ -29,6 +29,37 @@ pub struct SimState {
     pub pitch: f64,
     /// 3D view: how close (1: the whole stock; more: closer, following the tool).
     pub zoom: f64,
+    /// Path preview, before anything moves: every tool path drawn in its tool's colour for a
+    /// check (the safety look before the program runs); Run ends it.
+    pub preview: bool,
+    /// In the preview: only this tool's paths (an operation clicked on the control's screen);
+    /// none: all of them.
+    pub preview_tool: Option<u32>,
+    /// Tool path lines over the 3D view while it plays (off to see the part clear).
+    pub lines: bool,
+    /// How the cut faces are coloured.
+    pub colouring: Colouring,
+    /// The operation being changed on the 3D view (index into the page's operations), its
+    /// settings as they are being changed, and the area picked on the model for it.
+    pub edit_op: Option<usize>,
+    pub draft: Option<EditDraft>,
+    /// Where the card for changing an operation was last drawn (the view is not turned from it).
+    pub edit_card: Option<Rect>,
+    pub picking: bool,
+    pub picked: Vec<[f64; 3]>,
+    /// The camera of the last 3D picture: eye, target, field of view, aspect, where it is drawn.
+    pub(crate) view_cam: Option<([f32; 3], [f32; 3], f32, f32, Rect)>,
+    /// Only the setup shown (no program yet).
+    pub setup_only: bool,
+    /// Where the program's zero (G54) is in the drawing (the moves are shown in the drawing's
+    /// place; the position read out from G54).
+    pub zero: [f64; 3],
+    /// How deep a layer is in the colouring by layer (mm): the roughing step down.
+    layer_step: f64,
+    /// The part's height seen from above (3D programs), to compare the stock with.
+    part: Option<solidcraft_engine::doc::cam3d::SurfaceMap>,
+    /// The tools in the order the program uses them (their colours in the preview).
+    tool_order: Vec<u32>,
     pub(crate) stock: Option<Stock>,
     bar: Option<Bar>,
     /// The fresh stock and bar, to start again from when going back.
@@ -50,6 +81,33 @@ pub struct SimState {
     profile: Vec<Vec2>,
 }
 
+/// An operation's settings being changed on the 3D view, applied together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditDraft {
+    pub tool: u32,
+    pub rpm: f64,
+    pub feed: f64,
+    pub plunge: f64,
+    /// Sideways step (mm) and step down (mm), material left (mm).
+    pub stepover_mm: f64,
+    pub step_down: f64,
+    pub stock: f64,
+}
+
+/// How the machined faces are coloured while it plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Colouring {
+    /// Bright metal where cut, darker the deeper.
+    #[default]
+    Plain,
+    /// Each face in the colour of the tool that cut it last.
+    ByTool,
+    /// Each layer of depth (a roughing step down) in its own colour.
+    ByLayer,
+    /// Against the part: on size green, material left pale to dark blue, cut into the part red.
+    Compare,
+}
+
 /// How the stock is held on a mill.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Hold {
@@ -69,8 +127,87 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
     let hold = if app.draft2d.cam_hold == Hold::Clamps { "clamps" } else { "vise" };
     let r = app.run("cam.gcode", json!({"hold": hold})).map_err(|e| e.to_string())?;
     let code = r["gcode"].as_str().unwrap_or_default().to_string();
+    let ops: Vec<_> = app.session.doc.draft2d.cam.iter().filter(|o| o.enabled).cloned().collect();
+    start_with(app, &code, &r, ops)
+}
+
+/// How far the stock's top stands over Z0: as set up, else the deepest facing.
+fn stock_top(r: &Value, ops: &[cam2d::CamOp]) -> f64 {
+    r["stock"]["top"].as_f64().unwrap_or_else(|| ops.iter().filter(|o| o.kind == CamKind::Face).map(|o| o.depth).fold(0.0, f64::max))
+}
+
+impl SimState {
+    /// The setup the stock is held in, and every move that would hit it.
+    pub(crate) fn set_fixture(&mut self, fx: cam_sim::Fixture) {
+        let (lo, hi) = (Vec2::new(fx.x0, fx.y0), Vec2::new(fx.x1, fx.y1));
+        let tool = |t: u32| {
+            let c = self.cutter(t);
+            let lib = self.tools.iter().find(|x| x.number == t);
+            (c.r, lib.map_or(40.0, |x| x.stickout), lib.map_or(25.0, |x| x.holder_diameter / 2.0))
+        };
+        self.fx_alarms = fx.check(&self.sim.segs, &tool, (lo, hi));
+        self.fixture = Some(fx);
+        self.dirty = true;
+    }
+
+    /// The clamps put again: by hand (`specs`) or left to the setup (None). A vise stays.
+    pub(crate) fn refit_clamps(&mut self, specs: Option<&[cam_sim::ClampSpec]>) {
+        let Some(old) = self.fixture.clone().filter(|f| f.vise.is_none()) else { return };
+        let (lo, hi) = (Vec2::new(old.x0, old.y0), Vec2::new(old.x1, old.y1));
+        let radius = |t: u32| self.cutter(t).r;
+        let fx = match specs {
+            Some(specs) => cam_sim::Fixture::with_clamps(&self.sim.segs, &radius, lo, hi, old.bottom, old.top, specs),
+            None => cam_sim::Fixture::place(&self.sim.segs, &radius, lo, hi, old.bottom, old.top),
+        };
+        self.set_fixture(fx);
+    }
+
+    /// How many moves hit the setup.
+    pub(crate) fn fixture_alarm_count(&self) -> usize {
+        self.fx_alarms.len()
+    }
+
+    /// Where the clamps are now, as they would be put by hand.
+    pub(crate) fn clamp_specs(&self) -> Vec<cam_sim::ClampSpec> {
+        let Some(f) = self.fixture.as_ref() else { return Vec::new() };
+        let radius = |t: u32| self.cutter(t).r;
+        f.auto_specs(&self.sim.segs, &radius)
+    }
+}
+
+/// The setup before any program: the stock round the 3D model with its allowances, held as
+/// chosen (vise or clamps), on the machine in 3D, the tool parked above it.
+pub fn start_setup(app: &mut SolveApp) -> Result<(), String> {
+    let map = solidcraft_engine::cmd::cam2d::surface_map(&app.session).ok_or("show the 3D model first: the setup is made round it")?;
+    let part = cam2d::PartBox { lo: map.lo, hi: map.lo + map.size, height: -map.floor };
+    let stock = app.session.doc.draft2d.stock_or_default();
+    let b = stock.around(&part);
+    let vise = match app.draft2d.cam_hold {
+        Hold::Vise => true,
+        Hold::Clamps => false,
+        Hold::Auto => -part.height - b.bottom >= 3.0,
+    };
+    let zero = stock.zero_point(&b, &part, vise);
+    let r = json!({"stock": {"lo": [b.lo.x, b.lo.y], "hi": [b.hi.x, b.hi.y], "top": b.top, "bottom": b.bottom, "part": {"lo": [part.lo.x, part.lo.y], "hi": [part.hi.x, part.hi.y], "height": part.height}}, "zero": zero});
+    let (cx, cy) = ((b.lo.x + b.hi.x) / 2.0, (b.lo.y + b.hi.y) / 2.0);
+    let code = cam2d::shift_program(&format!("%\nO0001 (SETUP)\nG21 G90 G54\nG00 X{cx:.3} Y{cy:.3} Z260.\nG00 Z250.\nM30\n%\n"), zero);
+    let ops = vec![cam2d::CamOp { tool: 0, ..cam2d::CamOp::new(CamKind::Rough3d) }];
+    start_with(app, &code, &r, ops)?;
+    if let Some(st) = app.draft2d.sim.as_mut() {
+        st.playing = false;
+        st.view3d = true;
+        st.head = false;
+        st.lines = false;
+        st.setup_only = true;
+        // The spindle parked high over the stock, out of the way.
+        st.time = st.sim.minutes;
+    }
+    Ok(())
+}
+
+fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>) -> Result<(), String> {
+    let code = code.to_string();
     let page = app.session.doc.draft2d.clone();
-    let ops: Vec<_> = page.cam.iter().filter(|o| o.enabled).cloned().collect();
     let kind = if ops.iter().any(|o| o.kind == CamKind::Turn) {
         SimKind::Lathe
     } else if ops.iter().all(|o| o.kind == CamKind::Cut) {
@@ -79,7 +216,17 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
         SimKind::Mill
     };
     let machine = page.machine_or_default();
-    let sim = cam_sim::read(&code, kind, &machine);
+    let mut sim = cam_sim::read(&code, kind, &machine);
+    // The program is written from its zero: its moves put back in the drawing's place.
+    let zero = [0, 1, 2].map(|k| r["zero"].get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0));
+    if kind != SimKind::Lathe {
+        for q in &mut sim.segs {
+            for (k, z) in zero.iter().enumerate() {
+                q.a[k] += z;
+                q.b[k] += z;
+            }
+        }
+    }
     if sim.segs.is_empty() {
         return Err("the program has no moves".into());
     }
@@ -96,6 +243,26 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
         head: true,
         yaw: -35.0,
         zoom: 1.0,
+        preview: false,
+        preview_tool: None,
+        lines: true,
+        colouring: Colouring::Plain,
+        edit_op: None,
+        draft: None,
+        edit_card: None,
+        picking: false,
+        picked: Vec::new(),
+        view_cam: None,
+        setup_only: false,
+        zero: if kind == SimKind::Lathe { [0.0; 3] } else { zero },
+        layer_step: ops
+            .iter()
+            .filter(|o| o.kind == CamKind::Rough3d || o.kind == CamKind::Pocket || o.kind == CamKind::Profile)
+            .map(|o| o.step_down)
+            .fold(0.0, f64::max)
+            .clamp(0.0, 50.0),
+        part: None,
+        tool_order: Vec::new(),
         pitch: 55.0,
         stock: None,
         bar: None,
@@ -153,7 +320,11 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
                 }
             }
             if !lo.is_finite() {
-                return Err("the program cuts nothing".into());
+                if r["stock"]["lo"].is_null() {
+                    return Err("the program cuts nothing".into());
+                }
+                // The setup alone (no cuts yet): the stock as set up stands for them.
+                (lo, hi) = (Vec2::ZERO, Vec2::ZERO);
             }
             // Room round the cuts for the clamps to hold it clear of the tool.
             let margin = if kind == SimKind::Beam { rmax + 5.0 } else { rmax * 2.0 + 25.0 };
@@ -182,7 +353,8 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
             let (parts, _) = cam2d::outlines(&page, &ids_of(&[CamKind::Profile, CamKind::Cut]));
             let (pockets, _) = cam2d::outlines(&page, &ids_of(&[CamKind::Pocket, CamKind::Drill]));
             if !parts.is_empty() {
-                let inside = move |p: Vec2| parts.iter().filter(|o| o.contains(p)).count() % 2 == 1 && !pockets.iter().any(|o: &Outline| o.contains(p));
+                let inside =
+                    move |p: Vec2| parts.iter().filter(|o| o.contains(p)).count() % 2 == 1 && !pockets.iter().any(|o: &Outline| o.contains(p));
                 stock.set_keep(&inside);
             }
             if kind == SimKind::Mill {
@@ -194,23 +366,23 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
                     Hold::Vise => true,
                     Hold::Clamps => false,
                     // Left to itself: a vise when material is left under the part to hold by.
-                    Hold::Auto => through <= 0.6 || r["stock"]["part"]["height"].as_f64().zip(r["stock"]["bottom"].as_f64()).is_some_and(|(h, b)| -h - b >= 3.0),
+                    Hold::Auto => {
+                        through <= 0.6 || r["stock"]["part"]["height"].as_f64().zip(r["stock"]["bottom"].as_f64()).is_some_and(|(h, b)| -h - b >= 3.0)
+                    }
                 };
+                // The clamps stand on the stock's top (above Z0 by what is to be faced).
+                let top = stock_top(r, &ops).max(0.0);
                 let fx = if vise {
-                    cam_sim::Fixture::in_vise(&st.sim.segs, &radius, slo, shi, stock.bottom)
+                    cam_sim::Fixture::in_vise(&st.sim.segs, &radius, slo, shi, stock.bottom, top)
+                } else if let Some(specs) = &app.draft2d.cam_clamps {
+                    cam_sim::Fixture::with_clamps(&st.sim.segs, &radius, slo, shi, stock.bottom, top, specs)
                 } else {
-                    cam_sim::Fixture::place(&st.sim.segs, &radius, slo, shi, stock.bottom)
+                    cam_sim::Fixture::place(&st.sim.segs, &radius, slo, shi, stock.bottom, top)
                 };
-                let tool = |t: u32| {
-                    let c = st.cutter(t);
-                    let lib = st.tools.iter().find(|x| x.number == t);
-                    (c.r, lib.map_or(40.0, |x| x.stickout), lib.map_or(25.0, |x| x.holder_diameter / 2.0))
-                };
-                st.fx_alarms = fx.check(&st.sim.segs, &tool, (slo, shi));
-                st.fixture = Some(fx);
+                st.set_fixture(fx);
             }
             // A top to be faced stands that much above Z0.
-            let top = r["stock"]["top"].as_f64().unwrap_or_else(|| ops.iter().filter(|o| o.kind == CamKind::Face).map(|o| o.depth).fold(0.0, f64::max));
+            let top = stock_top(r, &ops);
             if top > 0.0 {
                 stock.raise(top);
             }
@@ -222,6 +394,14 @@ pub fn start(app: &mut SolveApp) -> Result<(), String> {
         // From in front, the chuck to the left.
         st.yaw = 12.0;
         st.pitch = 22.0;
+    }
+    if ops.iter().any(|o| o.kind.is_3d()) {
+        st.part = solidcraft_engine::cmd::cam2d::surface_map(&app.session);
+    }
+    for seg in &st.sim.segs {
+        if !st.tool_order.contains(&seg.tool) {
+            st.tool_order.push(seg.tool);
+        }
     }
     app.draft2d.sim = Some(st);
     app.draft2d.panel_open = true;
@@ -239,6 +419,59 @@ impl SimState {
             c = Cutter { r: c.r.max(cell * 0.75), corner: 0.0, half_angle: 0.0 };
         }
         c
+    }
+
+    /// The point of the part (or, with none, of Z0) under a point of the 3D picture.
+    fn ray_hit(&self, at: Pos2) -> Option<[f64; 3]> {
+        let (eye, target, fov, aspect, rect) = self.view_cam?;
+        let fwd = sr_norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
+        let right = sr_norm(sr_cross(fwd, [0.0, 0.0, 1.0]));
+        let up = sr_cross(right, fwd);
+        let f = 1.0 / (fov / 2.0).tan();
+        let nx = ((at.x - rect.min.x) / rect.width() - 0.5) * 2.0;
+        let ny = (0.5 - (at.y - rect.min.y) / rect.height()) * 2.0;
+        let (dx, dy) = (nx * aspect / f, ny / f);
+        let dir = sr_norm([right[0] * dx + up[0] * dy + fwd[0], right[1] * dx + up[1] * dy + fwd[1], right[2] * dx + up[2] * dy + fwd[2]]);
+        let e = [f64::from(eye[0]), f64::from(eye[1]), f64::from(eye[2])];
+        let d = [f64::from(dir[0]), f64::from(dir[1]), f64::from(dir[2])];
+        let height = |x: f64, y: f64| -> Option<f64> {
+            let m = self.part.as_ref()?;
+            let (i, j) = (((x - m.lo.x) / m.cell).round(), ((y - m.lo.y) / m.cell).round());
+            if i < 0.0 || j < 0.0 || i >= m.nx as f64 || j >= m.ny as f64 {
+                return None;
+            }
+            m.z.get(j as usize * m.nx + i as usize).copied().flatten().map(f64::from)
+        };
+        // Along the ray in half-millimetre steps until it is under the part's top there.
+        let mut prev = 0.0;
+        for k in 1..8000 {
+            let t = f64::from(k) * 0.5;
+            let p = [e[0] + d[0] * t, e[1] + d[1] * t, e[2] + d[2] * t];
+            let under = match height(p[0], p[1]) {
+                Some(z) => p[2] <= z,
+                None => self.part.is_none() && p[2] <= 0.0,
+            };
+            if under {
+                // Back to where it crossed.
+                let (mut a, mut b) = (prev, t);
+                for _ in 0..20 {
+                    let m = (a + b) / 2.0;
+                    let q = [e[0] + d[0] * m, e[1] + d[1] * m, e[2] + d[2] * m];
+                    let below = height(q[0], q[1]).map_or(q[2] <= 0.0, |z| q[2] <= z);
+                    if below {
+                        b = m;
+                    } else {
+                        a = m;
+                    }
+                }
+                return Some([e[0] + d[0] * b, e[1] + d[1] * b, e[2] + d[2] * b]);
+            }
+            if p[2] < -2000.0 {
+                break;
+            }
+            prev = t;
+        }
+        None
     }
 
     /// Cut the stock up to the current time (from the start again when going back).
@@ -288,7 +521,6 @@ impl SimState {
     pub fn alarms_now(&self) -> Vec<(usize, String, Vec2)> {
         self.alarms()
     }
-
 
     fn alarms(&self) -> Vec<(usize, String, Vec2)> {
         let mut v = self.stock.as_ref().map(|s| s.alarms.clone()).or_else(|| self.bar.as_ref().map(|b| b.alarms.clone())).unwrap_or_default();
@@ -412,7 +644,11 @@ pub fn draw(app: &mut SolveApp, painter: &egui::Painter, to_screen: &dyn Fn(Vec2
         if st.kind == SimKind::Lathe {
             // An insert's tip at the point, pointing at the work.
             let s = 14.0;
-            painter.add(egui::Shape::convex_polygon(vec![at, at + vec2(s * 0.5, -s), at + vec2(s * 1.2, -s * 0.4)], colour, Stroke::new(1.0, Color32::BLACK)));
+            painter.add(egui::Shape::convex_polygon(
+                vec![at, at + vec2(s * 0.5, -s), at + vec2(s * 1.2, -s * 0.4)],
+                colour,
+                Stroke::new(1.0, Color32::BLACK),
+            ));
         } else {
             let r = (c.r as f32 * px_per_mm).max(3.0);
             painter.circle(at, r, colour.gamma_multiply(0.55), Stroke::new(1.5, colour));
@@ -429,30 +665,86 @@ fn time_text(minutes: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// The controls along the top of the page, the line being run and the alarms.
-pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, canvas: Rect) {
-    let Some(st) = app.draft2d.sim.as_mut() else { return };
-    let h = 64.0 + 18.0 * st.alarms().len().min(3) as f32;
-    let bar = Rect::from_min_size(canvas.min + vec2(8.0, 8.0), vec2((canvas.width() - 16.0).min(760.0), h));
-    ui.painter().rect_filled(bar, 6.0, Color32::from_rgba_unmultiplied(18, 22, 28, 235));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink(6.0)));
-    let mut close = false;
-    child.horizontal(|ui| {
-        if ui.button("⏮").on_hover_text("Back to the start").clicked() {
-            st.time = 0.0;
+/// Where the simulation's parts go in the part of the page that shows (`vis`): the controls
+/// along the top, the control's screen (program, position, state) down the right, the view in
+/// between.
+pub fn layout(vis: Rect) -> (Rect, Rect, Rect) {
+    let bar = Rect::from_min_size(vis.min + vec2(8.0, 8.0), vec2((vis.width() - 16.0).max(200.0), 40.0));
+    let w = (vis.width() * 0.3).clamp(250.0, 340.0);
+    let panel = Rect::from_min_max(pos2(vis.max.x - w - 8.0, bar.max.y + 8.0), pos2(vis.max.x - 8.0, vis.max.y - 8.0));
+    let view = Rect::from_min_max(pos2(vis.min.x, bar.max.y + 4.0), pos2(panel.min.x - 6.0, vis.max.y));
+    (bar, panel, view)
+}
+
+/// The motion mode in force at a line (G00, G01, G02, G03 or a drilling cycle), read back
+/// through the program.
+fn modal(lines: &[String], at: usize) -> String {
+    if lines.is_empty() {
+        return "G00".into();
+    }
+    for l in lines[..=at.min(lines.len().saturating_sub(1))].iter().rev().take(2000) {
+        let code = l.split('(').next().unwrap_or("");
+        let mut found = None;
+        for w in code.split_whitespace() {
+            if let Some(n) = w.strip_prefix('G').and_then(|n| n.parse::<u32>().ok())
+                && matches!(n, 0 | 1 | 2 | 3 | 33 | 70 | 71 | 73 | 74 | 76 | 80 | 81 | 82 | 83 | 84 | 85)
+            {
+                found = Some(n);
+            }
         }
-        if ui.button(if st.playing { "⏸" } else { "▶" }).clicked() {
+        if let Some(n) = found {
+            return format!("G{n:02}");
+        }
+    }
+    "G00".into()
+}
+
+/// The controls along the top of the page, and the machine control's screen on the right: the
+/// program running (the line being run lit, a click on a line goes there), the position, the
+/// distance to go, the tool, speed, feed and mode, how far through, and the alarms.
+pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
+    let Some(st) = app.draft2d.sim.as_mut() else { return };
+    let (bar, panel, _) = layout(vis);
+    ui.painter().rect_filled(bar, 6.0, Color32::from_rgba_unmultiplied(18, 22, 28, 235));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 6.0))));
+    let mut close = false;
+    child.horizontal_centered(|ui| {
+        // Light text on dark buttons, whatever the theme (the bar is always dark).
+        let v = ui.visuals_mut();
+        v.override_text_color = Some(Color32::from_gray(232));
+        for (w, g) in [(&mut v.widgets.inactive, 52u8), (&mut v.widgets.hovered, 72), (&mut v.widgets.active, 90), (&mut v.widgets.open, 72)] {
+            w.bg_fill = Color32::from_gray(g);
+            w.weak_bg_fill = Color32::from_gray(g);
+            w.bg_stroke = Stroke::new(1.0, Color32::from_gray(g + 30));
+            w.fg_stroke = Stroke::new(1.0, Color32::from_gray(232));
+        }
+        v.extreme_bg_color = Color32::from_gray(40);
+        v.selection.bg_fill = Color32::from_rgb(60, 140, 90);
+        if ui.button("|< Start").on_hover_text("Back to the start").clicked() {
+            st.time = 0.0;
+            st.playing = false;
+        }
+        if ui.button("< Line").on_hover_text("Back one line").clicked() {
+            let i = st.sim.at(st.time).map_or(0, |(_, i)| i);
+            let line = st.sim.segs.get(i).map_or(0, |s| s.line);
+            if let Some(n) = st.sim.segs.iter().rev().find(|s| s.line < line) {
+                st.time = n.t0 + 1e-9;
+            }
+            st.playing = false;
+        }
+        if ui.button(if st.playing { "|| Hold" } else { "> Run" }).on_hover_text("Cycle start / feed hold").clicked() {
             if st.time >= st.sim.minutes {
                 st.time = 0.0;
             }
             st.playing = !st.playing;
+            st.preview = false;
         }
-        if ui.button("⏭").on_hover_text("To the next line").clicked() {
+        if ui.button("Line >").on_hover_text("Single block: the next line").clicked() {
             let line = st.sim.at(st.time).and_then(|(_, i)| st.sim.segs.get(i)).map_or(0, |s| s.line);
             if let Some(n) = st.sim.segs.iter().find(|s| s.line > line) {
                 st.time = n.t0 + 1e-9;
-                st.playing = false;
             }
+            st.playing = false;
         }
         egui::ComboBox::from_id_salt("sim_speed").width(64.0).selected_text(format!("{}×", st.speed)).show_ui(ui, |ui| {
             for s in [1.0, 5.0, 20.0, 100.0, 500.0, 2000.0] {
@@ -461,59 +753,523 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, canvas: Rect) {
         });
         let total = st.sim.minutes.max(1e-9);
         let mut t = st.time;
-        let w = (ui.available_width() - 260.0).max(80.0);
+        let w = (ui.available_width() - 520.0).max(60.0);
         ui.spacing_mut().slider_width = w;
         if ui.add(egui::Slider::new(&mut t, 0.0..=total).show_value(false)).changed() {
             st.time = t;
             st.playing = false;
         }
         ui.label(format!("{} / {}", time_text(st.time), time_text(total)));
-        ui.checkbox(&mut st.material, "Material");
+        ui.checkbox(&mut st.preview, "Paths").on_hover_text("Every tool path in its tool's colour, to check before it runs");
+        ui.checkbox(&mut st.lines, "Lines").on_hover_text("The tool path lines while it plays: off to see the part clear");
+        egui::ComboBox::from_id_salt("sim_colouring")
+            .width(78.0)
+            .selected_text(match st.colouring {
+                Colouring::Plain => "Metal",
+                Colouring::ByTool => "By tool",
+                Colouring::ByLayer => "By layer",
+                Colouring::Compare => "Compare",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut st.colouring, Colouring::Plain, "Metal").on_hover_text("Cut faces bright, darker the deeper");
+                ui.selectable_value(&mut st.colouring, Colouring::ByTool, "By tool").on_hover_text("Each face in the colour of the tool that cut it");
+                ui.selectable_value(&mut st.colouring, Colouring::ByLayer, "By layer")
+                    .on_hover_text("Each layer of depth (a roughing step down) in its own colour");
+                if st.part.is_some() {
+                    ui.selectable_value(&mut st.colouring, Colouring::Compare, "Compare")
+                        .on_hover_text("Against the part: green on size, blue material left, red cut into the part");
+                }
+            });
+        ui.checkbox(&mut st.material, "Stock");
         ui.checkbox(&mut st.view3d, "3D");
         if st.view3d {
             ui.checkbox(&mut st.head, "Head").on_hover_text("The machine's spindle head: off to see the part from above");
         }
-        if ui.button("✕").on_hover_text("End the simulation").clicked() {
+        if ui.button("Close").on_hover_text("End the simulation").clicked() {
             close = true;
         }
     });
-    if let Some((p, i)) = st.sim.at(st.time)
-        && let Some(s) = st.sim.segs.get(i).copied()
-    {
-        let text = st.sim.lines.get(s.line).cloned().unwrap_or_default();
-        let pos = if st.kind == SimKind::Lathe {
-            format!("X{:.3} Z{:.3}", p[1] * 2.0, p[0])
-        } else {
-            format!("X{:.3} Y{:.3} Z{:.3}", p[0], p[1], p[2])
-        };
-        let feed = if s.rapid { "rapid".to_string() } else { format!("F{:.0}", s.feed) };
-        child.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("N{:<4} {}", s.line + 1, text)).monospace().color(Color32::from_rgb(255, 225, 120)));
-            ui.label(egui::RichText::new(format!("   T{}  S{:.0}  {feed}  {pos}", s.tool, s.rpm)).monospace().color(Color32::from_gray(200)));
-        });
+    // Only the setup: no program to show yet.
+    if st.setup_only {
+        if close {
+            app.draft2d.sim = None;
+        }
+        return;
     }
+    // The control's screen.
+    let navy = Color32::from_rgb(14, 30, 70);
+    let strip = Color32::from_rgb(38, 72, 150);
+    let ink = Color32::from_rgb(222, 236, 255);
+    let dim = Color32::from_rgb(130, 152, 196);
+    let p = ui.painter_at(panel);
+    p.rect_filled(panel, 6.0, navy);
+    p.rect_stroke(panel, 6.0, Stroke::new(1.5, Color32::from_rgb(90, 120, 190)), egui::StrokeKind::Inside);
+    let mono = |size: f32| egui::FontId::monospace(size);
+    let x0 = panel.min.x + 10.0;
+    let mut y = panel.min.y + 6.0;
+    let pos = st.sim.at(st.time);
+    let seg = pos.and_then(|(_, i)| st.sim.segs.get(i).copied());
+    let cur = seg.map_or(0, |s| s.line);
+    let n_lines = st.sim.lines.len().max(1);
+    // Header: the program, the line, the operation.
+    let head = Rect::from_min_size(pos2(panel.min.x, y - 6.0), vec2(panel.width(), 22.0));
+    p.rect_filled(head, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, strip);
+    p.text(pos2(x0, y + 5.0), egui::Align2::LEFT_CENTER, "PROGRAM  O0001", mono(12.0), Color32::WHITE);
+    p.text(pos2(panel.max.x - 10.0, y + 5.0), egui::Align2::RIGHT_CENTER, format!("N{:05}", cur + 1), mono(12.0), Color32::from_rgb(255, 225, 120));
+    y += 20.0;
+    // The operations: the one running lit, a click goes to the start of one.
+    let mut jump = None;
+    let heads: Vec<(usize, String)> = st
+        .sim
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with('(') && l.contains(" - T") && l.contains(" D"))
+        .map(|(i, l)| (i, l.trim_start_matches('(').trim_end_matches(')').to_string()))
+        .take(12)
+        .collect();
+    let now = heads.iter().rposition(|(l, _)| *l <= cur);
+    for (k, (line, text)) in heads.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(panel.min.x + 4.0, y + k as f32 * 15.0), vec2(panel.width() - 8.0, 14.0));
+        let on = Some(k) == now;
+        if on {
+            p.rect_filled(r, 2.0, Color32::from_rgb(40, 110, 70));
+        }
+        let tool = text.split(" - T").nth(1).and_then(|r| r.split_whitespace().next()).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        p.rect_filled(Rect::from_min_size(pos2(r.max.x - 12.0, r.min.y + 3.0), vec2(8.0, 8.0)), 2.0, tool_colour(&st.tool_order, tool));
+        let mut t = format!("{} {}", if on { "▶" } else { " " }, text);
+        if t.chars().count() > 42 {
+            t = t.chars().take(41).collect::<String>() + "…";
+        }
+        p.text(
+            pos2(r.min.x + 4.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            t,
+            mono(11.0),
+            if on { Color32::WHITE } else { Color32::from_rgb(130, 230, 160) },
+        );
+        if ui.interact(r, ui.id().with(("nc_op", k)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if st.preview {
+                st.preview_tool = Some(tool);
+            } else {
+                jump = Some(*line);
+            }
+            // And it opens for changing on the 3D view.
+            st.edit_op = Some(k);
+            st.draft = None;
+            st.picked.clear();
+            st.picking = false;
+        }
+    }
+    if st.preview {
+        let r = Rect::from_min_size(pos2(panel.min.x + 4.0, y + heads.len() as f32 * 15.0), vec2(panel.width() - 8.0, 14.0));
+        let all = st.preview_tool.is_none();
+        if all {
+            p.rect_filled(r, 2.0, Color32::from_rgb(40, 110, 70));
+        }
+        p.text(
+            pos2(r.min.x + 4.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            "  ALL TOOL PATHS",
+            mono(11.0),
+            if all { Color32::WHITE } else { Color32::from_rgb(130, 230, 160) },
+        );
+        if ui.interact(r, ui.id().with("nc_op_all"), egui::Sense::click()).clicked() {
+            st.preview_tool = None;
+        }
+        y += 15.0;
+    }
+    y += heads.len().max(1) as f32 * 15.0 + 4.0;
+    // The program, the line being run lit, a third of the way down.
+    let state_h = 236.0;
+    let list = Rect::from_min_max(pos2(panel.min.x + 4.0, y), pos2(panel.max.x - 4.0, (panel.max.y - state_h).max(y + 60.0)));
+    p.rect_filled(list, 2.0, Color32::from_rgb(8, 20, 50));
+    let row = 15.0;
+    let rows = ((list.height() - 4.0) / row).floor().max(1.0) as usize;
+    let first = cur.saturating_sub(rows / 3).min(n_lines.saturating_sub(rows));
+    for k in 0..rows {
+        let li = first + k;
+        let Some(text) = st.sim.lines.get(li) else { break };
+        let r = Rect::from_min_size(pos2(list.min.x, list.min.y + 2.0 + k as f32 * row), vec2(list.width(), row));
+        let lit = li == cur;
+        if lit {
+            p.rect_filled(r, 2.0, Color32::from_rgb(255, 214, 80));
+        }
+        let colour = if lit {
+            Color32::from_rgb(10, 20, 40)
+        } else if text.trim_start().starts_with('(') {
+            Color32::from_rgb(110, 210, 140)
+        } else if li < cur {
+            dim
+        } else {
+            ink
+        };
+        let mut t = format!("{:>5} {}", li + 1, text);
+        let max_chars = ((r.width() - 10.0) / 6.9).max(8.0) as usize;
+        if t.chars().count() > max_chars {
+            t = t.chars().take(max_chars.saturating_sub(1)).collect::<String>() + "…";
+        }
+        p.text(pos2(r.min.x + 4.0, r.center().y), egui::Align2::LEFT_CENTER, t, mono(11.5), colour);
+        if ui.interact(r, ui.id().with(("nc_line", li)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            jump = Some(li);
+        }
+    }
+    // The position, the distance to go and the state.
+    let mut y = list.max.y + 8.0;
+    let lathe = st.kind == SimKind::Lathe;
+    let (here, to) = match (pos, seg) {
+        (Some((q, _)), Some(s)) => ([q[0] - st.zero[0], q[1] - st.zero[1], q[2] - st.zero[2]], [s.b[0] - q[0], s.b[1] - q[1], s.b[2] - q[2]]),
+        _ => ([0.0; 3], [0.0; 3]),
+    };
+    let axes: Vec<(&str, f64, f64)> = if lathe {
+        vec![("X", here[1] * 2.0, to[1] * 2.0), ("Z", here[0], to[0])]
+    } else {
+        vec![("X", here[0], to[0]), ("Y", here[1], to[1]), ("Z", here[2], to[2])]
+    };
+    p.text(pos2(x0, y), egui::Align2::LEFT_TOP, "ABSOLUTE", mono(10.5), dim);
+    p.text(pos2(panel.max.x - 10.0, y), egui::Align2::RIGHT_TOP, "DIST TO GO", mono(10.5), dim);
+    y += 14.0;
+    for (name, v, d) in &axes {
+        p.text(pos2(x0, y), egui::Align2::LEFT_TOP, format!("{name}{v:>10.3}"), mono(19.0), Color32::WHITE);
+        p.text(pos2(panel.max.x - 10.0, y + 4.0), egui::Align2::RIGHT_TOP, format!("{d:>9.3}"), mono(13.0), Color32::from_rgb(160, 200, 255));
+        y += 24.0;
+    }
+    y += 4.0;
+    p.line_segment([pos2(x0, y), pos2(panel.max.x - 10.0, y)], Stroke::new(1.0, Color32::from_rgb(60, 90, 160)));
+    y += 6.0;
+    let (tool, rpm, feed, rapid) = seg.map_or((0, 0.0, 0.0, true), |s| (s.tool, s.rpm, s.feed, s.rapid));
+    let mode = if rapid { "G00".to_string() } else { modal(&st.sim.lines, cur) };
+    let cells =
+        [("T", format!("{tool:02}")), ("S", format!("{rpm:.0}")), ("F", if rapid { "RAPID".into() } else { format!("{feed:.0}") }), ("MODE", mode)];
+    let cw = (panel.width() - 20.0) / 4.0;
+    for (k, (name, v)) in cells.iter().enumerate() {
+        let cx = x0 + k as f32 * cw;
+        p.text(pos2(cx, y), egui::Align2::LEFT_TOP, *name, mono(10.0), dim);
+        let c = if *name == "F" && rapid { Color32::from_rgb(255, 120, 120) } else { Color32::from_rgb(255, 225, 120) };
+        p.text(pos2(cx, y + 12.0), egui::Align2::LEFT_TOP, v, mono(14.0), c);
+    }
+    y += 34.0;
+    // How far through.
+    let total = st.sim.minutes.max(1e-9);
+    let frac = (st.time / total).clamp(0.0, 1.0) as f32;
+    let track = Rect::from_min_size(pos2(x0, y), vec2(panel.width() - 20.0, 8.0));
+    p.rect_filled(track, 4.0, Color32::from_rgb(30, 50, 100));
+    p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * frac, 8.0)), 4.0, Color32::from_rgb(80, 210, 130));
+    y += 12.0;
+    p.text(
+        pos2(x0, y),
+        egui::Align2::LEFT_TOP,
+        format!("RUN {}  /  {}   {:.0}%   LINE {}/{}", time_text(st.time), time_text(total), frac * 100.0, cur + 1, n_lines),
+        mono(10.5),
+        ink,
+    );
+    y += 16.0;
     let alarms = st.alarms();
     if alarms.is_empty() {
-        child.label(egui::RichText::new("No alarms so far").small().color(Color32::from_rgb(120, 210, 140)));
+        p.text(pos2(x0, y), egui::Align2::LEFT_TOP, "NO ALARM", mono(11.0), Color32::from_rgb(120, 220, 150));
     }
-    let mut jump = None;
-    for (line, what, _) in alarms.iter().take(3) {
-        if child.link(egui::RichText::new(format!("⚠ line {}: {what}", line + 1)).color(Color32::from_rgb(255, 110, 110)).small()).clicked() {
+    for (k, (line, what, _)) in alarms.iter().take(2).enumerate() {
+        let r = Rect::from_min_size(pos2(x0, y + k as f32 * 15.0), vec2(panel.width() - 20.0, 14.0));
+        let mut t = format!("ALARM N{}: {what}", line + 1);
+        if t.chars().count() > 40 {
+            t = t.chars().take(39).collect::<String>() + "…";
+        }
+        p.text(r.left_center(), egui::Align2::LEFT_CENTER, t, mono(10.5), Color32::from_rgb(255, 110, 110));
+        if ui.interact(r, ui.id().with(("nc_alarm", k)), egui::Sense::click()).clicked() {
             jump = Some(*line);
         }
     }
-    if alarms.len() > 3 {
-        child.label(egui::RichText::new(format!("… {} more", alarms.len() - 3)).small());
-    }
     if let Some(l) = jump
-        && let Some(s) = st.sim.segs.iter().find(|s| s.line == l)
+        && let Some(s) = st.sim.segs.iter().find(|s| s.line >= l)
     {
-        st.time = s.t1;
+        st.time = s.t0 + 1e-9;
         st.playing = false;
+    }
+    // The operation picked on the control's screen, to change on the spot: its tool, speeds,
+    // steps and the area it cuts (picked on the model), applied and the program made again.
+    let mut apply: Option<(usize, Value, Option<Vec<[f64; 2]>>, bool)> = None;
+    if let Some(k) = st.edit_op
+        && st.view3d
+    {
+        let page = &app.session.doc.draft2d;
+        let enabled: Vec<usize> = page.cam.iter().enumerate().filter(|(_, o)| o.enabled).map(|(i, _)| i).collect();
+        if let Some(&index) = enabled.get(k)
+            && let Some(op) = page.cam.get(index)
+        {
+            let lib = page.tool_library();
+            let draft = st.draft.get_or_insert(EditDraft {
+                tool: op.tool,
+                rpm: op.rpm,
+                feed: op.feed,
+                plunge: op.plunge,
+                stepover_mm: op.stepover * op.diameter,
+                step_down: op.step_down,
+                stock: op.stock,
+            });
+            let (_, _, view) = layout(vis);
+            let r = Rect::from_min_size(view.min + vec2(10.0, 46.0), vec2(270.0, 330.0));
+            st.edit_card = Some(r);
+            ui.painter().rect_filled(r, 8.0, Color32::from_rgba_unmultiplied(20, 26, 36, 238));
+            ui.painter().rect_stroke(r, 8.0, Stroke::new(1.0, Color32::from_rgb(90, 120, 190)), egui::StrokeKind::Inside);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)));
+            let v = child.visuals_mut();
+            v.override_text_color = Some(Color32::from_gray(232));
+            for (w, g) in [(&mut v.widgets.inactive, 52u8), (&mut v.widgets.hovered, 72), (&mut v.widgets.active, 90), (&mut v.widgets.open, 72)] {
+                w.bg_fill = Color32::from_gray(g);
+                w.weak_bg_fill = Color32::from_gray(g);
+                w.fg_stroke = Stroke::new(1.0, Color32::from_gray(232));
+            }
+            v.extreme_bg_color = Color32::from_gray(40);
+            let mut close_edit = false;
+            child.horizontal(|ui| {
+                ui.strong(format!("EDIT  {}", op.name));
+                if ui.small_button("x").on_hover_text("Close").clicked() {
+                    close_edit = true;
+                }
+            });
+            let is3d = op.kind.is_3d();
+            egui::Grid::new("sim_edit_grid").num_columns(2).min_col_width(100.0).spacing([8.0, 4.0]).show(&mut child, |ui| {
+                ui.label("Tool");
+                let now = lib.iter().find(|t| t.number == draft.tool).map_or(format!("T{}", draft.tool), |t| format!("T{} {}", t.number, t.name));
+                egui::ComboBox::from_id_salt("sim_edit_tool").width(140.0).selected_text(now).show_ui(ui, |ui| {
+                    for t in &lib {
+                        ui.selectable_value(&mut draft.tool, t.number, format!("T{} {}", t.number, t.name));
+                    }
+                });
+                ui.end_row();
+                ui.label("Spindle S (rpm)");
+                ui.add(egui::DragValue::new(&mut draft.rpm).range(0.0..=60_000.0).speed(10.0));
+                ui.end_row();
+                ui.label("Feed F (mm/min)");
+                ui.add(egui::DragValue::new(&mut draft.feed).range(1.0..=60_000.0).speed(5.0));
+                ui.end_row();
+                ui.label("Plunge (mm/min)");
+                ui.add(egui::DragValue::new(&mut draft.plunge).range(0.0..=60_000.0).speed(5.0));
+                ui.end_row();
+                ui.label("Stepover (mm)");
+                ui.add(egui::DragValue::new(&mut draft.stepover_mm).range(0.02..=100.0).speed(0.05));
+                ui.end_row();
+                ui.label("Step down (mm)");
+                ui.add(egui::DragValue::new(&mut draft.step_down).range(0.02..=100.0).speed(0.05));
+                ui.end_row();
+                ui.label("Leave (mm)");
+                ui.add(egui::DragValue::new(&mut draft.stock).range(0.0..=10.0).speed(0.01));
+                ui.end_row();
+            });
+            if is3d {
+                child.separator();
+                child.label(if op.ids.is_empty() {
+                    "Area: the whole part".to_string()
+                } else {
+                    format!("Area: inside {} picked outline(s)", op.ids.len())
+                });
+                child.horizontal_wrapped(|ui| {
+                    if ui
+                        .selectable_label(st.picking, "Pick area on 3D")
+                        .on_hover_text("Click round the area to cut on the model, then Apply")
+                        .clicked()
+                    {
+                        st.picking = !st.picking;
+                    }
+                    if !st.picked.is_empty() && ui.small_button(format!("Undo point ({})", st.picked.len())).clicked() {
+                        st.picked.pop();
+                    }
+                    if (!op.ids.is_empty() || !st.picked.is_empty()) && ui.small_button("Whole part").clicked() {
+                        st.picked.clear();
+                        apply = Some((index, json!({"index": index, "ids": []}), None, false));
+                    }
+                });
+            }
+            child.horizontal(|ui| {
+                if ui.button("Apply and make again").clicked() {
+                    let tool = lib.iter().find(|t| t.number == draft.tool);
+                    let dia = tool.map_or(op.diameter, |t| t.diameter);
+                    let mut p = json!({
+                        "index": index, "tool": draft.tool, "diameter": dia, "rpm": draft.rpm, "feed": draft.feed, "plunge": draft.plunge,
+                        "stepover": (draft.stepover_mm / dia.max(0.01)).clamp(0.01, 1.0), "stock": draft.stock,
+                    });
+                    if op.kind != CamKind::Finish3d {
+                        p["step_down"] = json!(draft.step_down);
+                    }
+                    let area = (st.picked.len() >= 3).then(|| st.picked.iter().map(|q| [q[0], q[1]]).collect());
+                    apply = Some((index, p, area, true));
+                }
+            });
+            if close_edit {
+                st.edit_op = None;
+                st.draft = None;
+                st.picking = false;
+                st.picked.clear();
+            }
+        }
     }
     if close {
         app.draft2d.sim = None;
+        return;
     }
+    if let Some((index, p, area, keep)) = apply {
+        apply_edit(app, index, p, area, keep);
+    }
+}
+
+/// An operation changed on the 3D view: its settings (`p`, as for cam.edit), the area picked on
+/// the model as its boundary, then the program made again and the simulation set as it was
+/// looked at (still showing the paths with `keep`).
+pub(crate) fn apply_edit(app: &mut SolveApp, index: usize, p: Value, area: Option<Vec<[f64; 2]>>, keep: bool) {
+    if let Some(pts) = area
+        && let Ok(r) = app.run("draft2d.add", json!({"shapes": [{"kind": "polyline", "pts": pts, "closed": true}]}))
+        && let Some(id) = r["ids"].get(0).and_then(Value::as_str)
+    {
+        let _ = app.run("cam.edit", json!({"index": index, "ids": [id]}));
+    }
+    if let Err(e) = app.run("cam.edit", p) {
+        app.set_status(format!("CAM: {e}"), true);
+    }
+    remake(app, keep);
+}
+
+/// The program made again (after a change), the simulation as it was looked at; the setup
+/// alone shown again when there is no program yet.
+pub(crate) fn remake(app: &mut SolveApp, keep: bool) {
+    if app.draft2d.sim.as_ref().is_some_and(|s| s.setup_only) {
+        let view = app.draft2d.sim.as_ref().map(|s| (s.yaw, s.pitch, s.zoom));
+        if let Err(e) = start_setup(app) {
+            app.set_status(format!("SETUP: {e}"), true);
+        }
+        if let (Some(s), Some(v)) = (app.draft2d.sim.as_mut(), view) {
+            (s.yaw, s.pitch, s.zoom) = v;
+        }
+        return;
+    }
+    let (yaw, pitch, zoom, colouring, preview, preview_tool, lines, head, edit) = match app.draft2d.sim.as_ref() {
+        Some(s) => (s.yaw, s.pitch, s.zoom, s.colouring, s.preview, s.preview_tool, s.lines, s.head, s.edit_op),
+        None => return,
+    };
+    match start(app) {
+        Ok(()) => {
+            if let Some(s) = app.draft2d.sim.as_mut() {
+                s.view3d = true;
+                s.playing = false;
+                (s.yaw, s.pitch, s.zoom, s.colouring, s.lines, s.head) = (yaw, pitch, zoom, colouring, lines, head);
+                s.preview = preview || keep;
+                s.preview_tool = preview_tool;
+                s.edit_op = edit;
+            }
+            app.set_status("CAM: the program made again", false);
+        }
+        Err(e) => app.set_status(format!("CAM: {e}"), true),
+    }
+}
+
+/// The colour of a machined cell: by the tool that cut it, or against the part (`left`: the stock
+/// over the part there, mm; None where there is no part under it).
+fn face_colour(mode: Colouring, order: &[u32], by: u32, left: Option<f32>) -> Option<Color32> {
+    match mode {
+        Colouring::Plain | Colouring::ByLayer => None,
+        Colouring::ByTool if by > 0 => Some(tool_colour(order, by)),
+        Colouring::ByTool => None,
+        Colouring::Compare => left.map(|d| {
+            // The usual convention: green in tolerance, blues for material left (paler when
+            // little), red where it cut into the part.
+            if d < -0.05 {
+                Color32::from_rgb(230, 50, 50)
+            } else if d <= 0.08 {
+                Color32::from_rgb(70, 200, 110)
+            } else if d <= 0.6 {
+                Color32::from_rgb(110, 180, 255)
+            } else {
+                Color32::from_rgb(40, 90, 220)
+            }
+        }),
+    }
+}
+
+/// How far the stock at (x, y), `h` high, stands off the part (mm): over the part's highest point
+/// round it (material left, positive) or under its lowest (cut into it, negative); 0 between
+/// them, where a cell of the stock straddles a wall or a slope. None where there is no part.
+fn part_gap(m: &solidcraft_engine::doc::cam3d::SurfaceMap, x: f64, y: f64, cell: f64, h: f32) -> Option<f32> {
+    let n = ((cell.max(m.cell) / m.cell).ceil() as i64).clamp(1, 8);
+    let (ci, cj) = (((x - m.lo.x) / m.cell).round() as i64, ((y - m.lo.y) / m.cell).round() as i64);
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut any_empty = false;
+    for dj in -n..=n {
+        for di in -n..=n {
+            let (a, b) = (ci + di, cj + dj);
+            if a < 0 || b < 0 || a >= m.nx as i64 || b >= m.ny as i64 {
+                any_empty = true;
+                continue;
+            }
+            match m.z.get(b as usize * m.nx + a as usize).copied().flatten() {
+                Some(z) => {
+                    lo = lo.min(z);
+                    hi = hi.max(z);
+                }
+                None => any_empty = true,
+            }
+        }
+    }
+    if !hi.is_finite() {
+        return None;
+    }
+    // By the part's edge the stock may go down past it (round the outside).
+    if any_empty {
+        lo = f32::NEG_INFINITY;
+    }
+    Some(if h > hi {
+        h - hi
+    } else if h < lo {
+        h - lo
+    } else {
+        0.0
+    })
+}
+
+/// The colour of a cut face `h` deep (below Z0) by its layer, `step` mm a layer.
+fn layer_colour(h: f32, step: f64) -> Option<Color32> {
+    const LAYERS: [Color32; 8] = [
+        Color32::from_rgb(90, 200, 255),
+        Color32::from_rgb(110, 230, 140),
+        Color32::from_rgb(255, 220, 90),
+        Color32::from_rgb(255, 150, 70),
+        Color32::from_rgb(240, 100, 150),
+        Color32::from_rgb(170, 120, 255),
+        Color32::from_rgb(80, 150, 240),
+        Color32::from_rgb(200, 240, 90),
+    ];
+    if h > -0.01 || step <= 0.0 {
+        return None;
+    }
+    let k = ((f64::from(-h) - 1e-6) / step).floor().max(0.0) as usize;
+    Some(LAYERS[k % LAYERS.len()])
+}
+
+/// The colour of a tool's paths in the preview (by its turn in the program).
+fn tool_colour(order: &[u32], tool: u32) -> Color32 {
+    const COLOURS: [Color32; 8] = [
+        Color32::from_rgb(80, 200, 255),
+        Color32::from_rgb(255, 170, 60),
+        Color32::from_rgb(230, 100, 255),
+        Color32::from_rgb(255, 235, 90),
+        Color32::from_rgb(90, 230, 120),
+        Color32::from_rgb(140, 140, 255),
+        Color32::from_rgb(255, 120, 170),
+        Color32::from_rgb(180, 255, 90),
+    ];
+    let k = order.iter().position(|t| *t == tool).unwrap_or(0);
+    COLOURS[k % COLOURS.len()]
+}
+
+fn sr_dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sr_cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn sr_norm(a: [f32; 3]) -> [f32; 3] {
+    let l = sr_dot(a, a).sqrt().max(1e-9);
+    [a[0] / l, a[1] / l, a[2] / l]
 }
 
 fn hash(n: u64) -> f32 {
@@ -571,7 +1327,15 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             if let Some(p) = p3 {
                 sc.cuboid([p[0] - 40.0, ty0 - 40.0, 140.0], [p[0] + 40.0, ty1 + 40.0, 210.0], mats::PAINT);
                 sc.cuboid([p[0] - 45.0, ty0 - 40.0, 140.0], [p[0] + 45.0, ty1 + 40.0, 146.0], mats::ACCENT);
-                sc.revolve([p[0], p[1], 3.0], [0.0, 0.0, 1.0], &[(2.0, 0.0), (8.0, 14.0), (14.0, 24.0), (22.0, 30.0), (22.0, 140.0)], 32, mats::STEEL, None, None);
+                sc.revolve(
+                    [p[0], p[1], 3.0],
+                    [0.0, 0.0, 1.0],
+                    &[(2.0, 0.0), (8.0, 14.0), (14.0, 24.0), (22.0, 30.0), (22.0, 140.0)],
+                    32,
+                    mats::STEEL,
+                    None,
+                    None,
+                );
                 if cutting {
                     for k in 0..40u64 {
                         let seed = (wall * 30.0) as u64 * 97 + k;
@@ -587,7 +1351,8 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             // The table a parallel's height under the stock, the parallels, the clamps where
             // they were put clear of the moves.
             let tt = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
-            sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], 63.0);
+            let slot_y = st.fixture.as_ref().map_or(centre[1], |f| f.slot_y as f32);
+            sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], cam_sim::SLOT_PITCH as f32, slot_y);
             if let Some(fx) = &st.fixture {
                 let pb = zb - cam_sim::PARALLEL_H as f32;
                 for y in &fx.parallels {
@@ -597,15 +1362,16 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                 if let Some(v) = &fx.vise {
                     sr::vise(&mut sc, v.xc as f32, v.width as f32, v.y0 as f32, v.y1 as f32, v.jaw_top as f32, pb, tt);
                 }
-                for (cx, edge, dir) in &fx.clamps {
-                    sr::clamp(&mut sc, [*cx as f32, *edge as f32, tt], 0.0, *dir as f32);
+                for c in &fx.clamps {
+                    sr::clamp(&mut sc, c, fx.top as f32, tt);
                 }
             }
             // The column behind the table.
             let cy0 = ty1 + 140.0;
             sc.cuboid([centre[0] - 220.0, cy0, tt - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
             sc.cuboid([centre[0] - 221.0, cy0 - 1.0, 300.0], [centre[0] + 221.0, cy0 + 10.0, 330.0], mats::ACCENT);
-            if let Some(p) = p3 {
+            // (No tool in the path preview: nothing moves yet, and the paths show clear.)
+            if let Some(p) = p3.filter(|_| !st.preview) {
                 let t = tool.as_ref();
                 let stick = t.map_or(30.0, |t| t.stickout) as f32;
                 let look = match t.map(|t| t.kind) {
@@ -658,7 +1424,8 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             && let Some(p) = p3
         {
             let half = size / st.zoom as f32 * 0.9;
-            let (ci, cj, hc) = (((p[0] - x0) / stock.cell as f32) as i64, ((p[1] - y0) / stock.cell as f32) as i64, (half / stock.cell as f32) as i64);
+            let (ci, cj, hc) =
+                (((p[0] - x0) / stock.cell as f32) as i64, ((p[1] - y0) / stock.cell as f32) as i64, (half / stock.cell as f32) as i64);
             i0 = (ci - hc).clamp(0, stock.nx as i64) as usize;
             i1 = (ci + hc).clamp(0, stock.nx as i64) as usize;
             j0 = (cj - hc).clamp(0, stock.ny as i64) as usize;
@@ -678,6 +1445,26 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                 pts.push([x0 + (*i as f32 + 0.5) * stock.cell as f32, y0 + (*j as f32 + 0.5) * stock.cell as f32, floor]);
                 ms.push(if h <= zb + 0.01 {
                     if beam { mats::IRON } else { mats::TABLE }
+                } else if let Some(c) =
+                    if st.colouring == Colouring::ByLayer { layer_colour(h, if st.layer_step > 0.0 { st.layer_step } else { 2.0 }) } else { None }
+                        .or_else(|| {
+                            face_colour(
+                                st.colouring,
+                                &st.tool_order,
+                                stock.by.get(j * stock.nx + i).copied().unwrap_or(0),
+                                st.part.as_ref().and_then(|m| {
+                                    part_gap(
+                                        m,
+                                        f64::from(x0) + (*i as f64 + 0.5) * stock.cell,
+                                        f64::from(y0) + (*j as f64 + 0.5) * stock.cell,
+                                        stock.cell,
+                                        h,
+                                    )
+                                }),
+                            )
+                        })
+                {
+                    sr::Mat { col: [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0], ..mats::CUT }
                 } else if h < -0.01 {
                     // Machined faces, a shade darker the deeper they are.
                     let f = 1.0 - 0.25 * (h / zb).clamp(0.0, 1.0);
@@ -736,7 +1523,15 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         }
         prof.push((last.max(0.0), x1 - x0));
         let streak = move |t: f32, _h: f32| if ((t + spin) * 9.0).sin() > 0.97 { mats::CUT } else { mats::STEEL };
-        sc.revolve([x0 - 10.0, 0.0, 0.0], [1.0, 0.0, 0.0], &prof.iter().map(|(r, x)| (*r, x + 10.0)).collect::<Vec<_>>(), 56, mats::STEEL, None, Some(&streak));
+        sc.revolve(
+            [x0 - 10.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            &prof.iter().map(|(r, x)| (*r, x + 10.0)).collect::<Vec<_>>(),
+            56,
+            mats::STEEL,
+            None,
+            Some(&streak),
+        );
         if let Some(p) = p3 {
             sr::turning_tool(&mut sc, [p[0], p[1], 0.0]);
             if cutting {
@@ -768,6 +1563,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     // Sharper (four samples a pixel) when standing still.
     let ss = if st.playing { 1 } else { 2 };
     let img = sr::render(&sc, &cam, w, h, ss);
+    st.view_cam = Some((cam.eye, cam.target, cam.fov, w as f32 / h as f32, rect));
     let opts = egui::TextureOptions::LINEAR;
     match st.tex3d.as_mut() {
         Some(t) => t.set(img, opts),
@@ -777,14 +1573,292 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     if let Some(t) = &st.tex3d {
         painter.image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
-    // Closeness, turn and tilt on the right.
-    for (k, (value, range, tip, log)) in
-        [(&mut st.zoom, 1.0..=4.0, "Closer: follow the tool", true), (&mut st.yaw, -180.0..=180.0, "Turn", false), (&mut st.pitch, 5.0..=89.0, "Tilt", false)].into_iter().enumerate()
+    // The tool path over the picture, as the camera sees it: the operation being run (cut so far
+    // in green, rapids in red, what is still to come faint), and the work's X Y Z at G54.
     {
-        let r = Rect::from_min_size(pos2(rect.max.x - 150.0 + 48.0 * k as f32, rect.min.y + 96.0), vec2(40.0, (rect.height() - 120.0).max(60.0)));
+        let fwd = sr_norm([cam.target[0] - cam.eye[0], cam.target[1] - cam.eye[1], cam.target[2] - cam.eye[2]]);
+        let right = sr_norm(sr_cross(fwd, [0.0, 0.0, 1.0]));
+        let up = sr_cross(right, fwd);
+        let f = 1.0 / (cam.fov / 2.0).tan();
+        let aspect = w as f32 / h as f32;
+        let to_screen = |q: [f64; 3]| -> Option<Pos2> {
+            let d = [q[0] as f32 - cam.eye[0], q[1] as f32 - cam.eye[1], q[2] as f32 - cam.eye[2]];
+            let c = [sr_dot(d, right), sr_dot(d, up), sr_dot(d, fwd)];
+            if c[2] < 1.0 {
+                return None;
+            }
+            let nx = (c[0] * f / aspect / c[2]) * 0.5 + 0.5;
+            let ny = 0.5 - (c[1] * f / c[2]) * 0.5;
+            Some(pos2(rect.min.x + nx * rect.width(), rect.min.y + ny * rect.height()))
+        };
+        // The path preview: every move of the program, each tool in its colour, rapids dashed red.
+        if st.setup_only {
+            let msg = match st.fixture.as_ref().map(|f| f.vise.is_some()) {
+                Some(true) => "SETUP  -  the stock in the vise (fixed jaw at the back, handle to the front);  then  Auto CAM 3D",
+                Some(false) => "SETUP  -  the stock on the table under strap clamps;  then  Auto CAM 3D",
+                None => "SETUP  -  the stock;  then  Auto CAM 3D",
+            };
+            let at = pos2(rect.center().x, rect.min.y + 22.0);
+            let galley = painter.layout_no_wrap(msg.to_string(), egui::FontId::proportional(15.0), Color32::from_rgb(255, 230, 120));
+            let r = Rect::from_center_size(at, galley.size() + vec2(24.0, 12.0));
+            painter.rect_filled(r, 6.0, Color32::from_rgba_unmultiplied(20, 24, 30, 220));
+            painter.galley(r.min + vec2(12.0, 6.0), galley, Color32::WHITE);
+        }
+        if st.preview && !st.setup_only {
+            let all = st.sim.segs.len();
+            // Every move (thinned only for a very long program), faint where passes lie close,
+            // so the part shows through them.
+            let stride = (all / 150_000).max(1);
+            let mut run: Vec<Pos2> = Vec::new();
+            let mut colour = Color32::WHITE;
+            let mut k = 0;
+            while k < all {
+                let Some(s) = st.sim.segs.get(k) else { break };
+                if s.rapid {
+                    if run.len() > 1 {
+                        painter.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(0.9, colour)));
+                    }
+                    run.clear();
+                    if st.preview_tool.is_some_and(|t| t != s.tool) {
+                        k += 1;
+                        continue;
+                    }
+                    if let (Some(a), Some(b)) = (to_screen(s.a), to_screen(s.b)) {
+                        painter.extend(egui::Shape::dashed_line(
+                            &[a, b],
+                            Stroke::new(0.8, Color32::from_rgba_unmultiplied(255, 80, 80, 140)),
+                            4.0,
+                            4.0,
+                        ));
+                    }
+                    k += 1;
+                    continue;
+                }
+                if st.preview_tool.is_some_and(|t| t != s.tool) {
+                    if run.len() > 1 {
+                        painter.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(0.9, colour)));
+                    }
+                    run.clear();
+                    k += 1;
+                    continue;
+                }
+                let c = tool_colour(&st.tool_order, s.tool).gamma_multiply(if st.preview_tool.is_some() { 0.9 } else { 0.4 });
+                if c != colour && run.len() > 1 {
+                    painter.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(0.9, colour)));
+                    run.clear();
+                }
+                colour = c;
+                if run.is_empty()
+                    && let Some(a) = to_screen(s.a)
+                {
+                    run.push(a);
+                }
+                if let Some(b) = to_screen(s.b) {
+                    run.push(b);
+                }
+                k += stride;
+            }
+            if run.len() > 1 {
+                painter.add(egui::Shape::line(run, Stroke::new(0.9, colour)));
+            }
+            let msg = match st.preview_tool {
+                Some(t) => format!("PATH PREVIEW  T{t}  -  click another operation on the right, or ALL;  then press  > Run"),
+                None => "PATH PREVIEW  -  all tool paths; click an operation on the right to see its own;  then press  > Run".to_string(),
+            };
+            let at = pos2(rect.center().x, rect.min.y + 22.0);
+            let galley = painter.layout_no_wrap(msg, egui::FontId::proportional(15.0), Color32::from_rgb(255, 230, 120));
+            let r = Rect::from_center_size(at, galley.size() + vec2(24.0, 12.0));
+            painter.rect_filled(r, 6.0, Color32::from_rgba_unmultiplied(20, 24, 30, 220));
+            painter.galley(r.min + vec2(12.0, 6.0), galley, Color32::WHITE);
+        }
+        // The whole program faint (the cuts only), so the other operations show where they go.
+        if !st.preview && st.lines {
+            let all = st.sim.segs.len();
+            let stride = (all / 20_000).max(1);
+            let faint = Stroke::new(0.8, Color32::from_rgba_unmultiplied(150, 190, 255, 38));
+            let mut run: Vec<Pos2> = Vec::new();
+            let mut k = 0;
+            while k < all {
+                let Some(s) = st.sim.segs.get(k) else { break };
+                if s.rapid {
+                    if run.len() > 1 {
+                        painter.add(egui::Shape::line(std::mem::take(&mut run), faint));
+                    }
+                    run.clear();
+                    k += 1;
+                    continue;
+                }
+                if run.is_empty()
+                    && let Some(a) = to_screen(s.a)
+                {
+                    run.push(a);
+                }
+                if let Some(b) = to_screen(s.b) {
+                    run.push(b);
+                }
+                k += stride;
+            }
+            if run.len() > 1 {
+                painter.add(egui::Shape::line(run, faint));
+            }
+        }
+        if let Some((_, i)) = pos.filter(|_| !st.preview && st.lines) {
+            let tool_now = st.sim.segs.get(i).map_or(0, |s| s.tool);
+            let mut i0 = i;
+            while i0 > 0 && st.sim.segs.get(i0 - 1).is_some_and(|s| s.tool == tool_now) {
+                i0 -= 1;
+            }
+            let mut i1 = i;
+            while st.sim.segs.get(i1 + 1).is_some_and(|s| s.tool == tool_now) {
+                i1 += 1;
+            }
+            let step = ((i1 - i0 + 1) / 12_000).max(1);
+            // 0: done cutting, 1: done rapid, 2: to come.
+            let class = |k: usize, s: &cam_sim::Seg| {
+                if k > i {
+                    2
+                } else if s.rapid {
+                    1
+                } else {
+                    0
+                }
+            };
+            let stroke = |c: u8| match c {
+                0 => Stroke::new(1.0, Color32::from_rgba_unmultiplied(70, 230, 120, 150)),
+                1 => Stroke::new(1.0, Color32::from_rgb(255, 80, 90)),
+                _ => Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 70)),
+            };
+            let mut run: Vec<Pos2> = Vec::new();
+            let mut run_class = 255u8;
+            let mut k = i0;
+            while k <= i1 {
+                let Some(s) = st.sim.segs.get(k) else { break };
+                let c = class(k, s);
+                // The segment being cut ends at the tool.
+                let b = if k == i { pos.map_or(s.b, |(q, _)| q) } else { s.b };
+                if c != run_class {
+                    if run.len() > 1 {
+                        painter.add(egui::Shape::line(std::mem::take(&mut run), stroke(run_class)));
+                    }
+                    run.clear();
+                    if let Some(a) = to_screen(s.a) {
+                        run.push(a);
+                    }
+                    run_class = c;
+                }
+                match to_screen(b) {
+                    Some(q) => run.push(q),
+                    None => {
+                        if run.len() > 1 {
+                            painter.add(egui::Shape::line(std::mem::take(&mut run), stroke(run_class)));
+                        }
+                        run.clear();
+                    }
+                }
+                k += if s.rapid || k == i || k + step > i1 { 1 } else { step };
+            }
+            if run.len() > 1 {
+                painter.add(egui::Shape::line(run, stroke(run_class)));
+            }
+        }
+        // The area being picked on the model: its corners and edges, closed.
+        if !st.picked.is_empty() {
+            let pts: Vec<Pos2> = st.picked.iter().filter_map(|q| to_screen(*q)).collect();
+            if pts.len() > 1 {
+                let mut ring = pts.clone();
+                if pts.len() > 2 {
+                    ring.push(pts[0]);
+                }
+                painter.add(egui::Shape::line(ring, Stroke::new(2.5, Color32::from_rgb(255, 220, 60))));
+            }
+            for q in &pts {
+                painter.circle(*q, 5.0, Color32::from_rgb(255, 220, 60), Stroke::new(1.5, Color32::BLACK));
+            }
+        }
+        // The work's axes at the program's zero (G54 X0 Y0 Z0).
+        let len = (size * 0.18) as f64;
+        let z0 = st.zero;
+        if let Some(o) = to_screen(z0) {
+            painter.circle(o, 4.0, Color32::from_rgb(230, 60, 60), Stroke::new(1.5, Color32::WHITE));
+            painter.text(o + egui::vec2(-8.0, 10.0), egui::Align2::RIGHT_TOP, "G54", egui::FontId::monospace(12.0), Color32::from_rgb(255, 120, 120));
+            for (d, c, n) in [
+                ([z0[0] + len, z0[1], z0[2]], Color32::from_rgb(255, 80, 80), "X"),
+                ([z0[0], z0[1] + len, z0[2]], Color32::from_rgb(90, 230, 110), "Y"),
+                ([z0[0], z0[1], z0[2] + len], Color32::from_rgb(90, 150, 255), "Z"),
+            ] {
+                if let Some(e) = to_screen(d) {
+                    painter.arrow(o, e - o, Stroke::new(2.0, c));
+                    painter.text(e + (e - o).normalized() * 9.0, egui::Align2::CENTER_CENTER, n, egui::FontId::monospace(12.0), c);
+                }
+            }
+        }
+    }
+    // Dragged round with the mouse; closer or further with the slider on the right.
+    // Not over the card for changing an operation: its number fields are dragged, not the view.
+    let over_card = st.edit_op.is_some() && st.edit_card.zip(ui.ctx().pointer_latest_pos()).is_some_and(|(c, p)| c.contains(p));
+    let sense = if over_card { egui::Sense::hover() } else { egui::Sense::click_and_drag() };
+    let drag = ui.interact(rect, ui.id().with("sim3d_orbit"), sense);
+    if st.picking
+        && drag.clicked()
+        && let Some(p) = drag.interact_pointer_pos()
+        && let Some(hit) = st.ray_hit(p)
+        && st.picked.len() < 200
+    {
+        st.picked.push(hit);
+    }
+    if drag.dragged() {
+        let d = drag.drag_delta();
+        st.yaw = (st.yaw - f64::from(d.x) * 0.4).rem_euclid(360.0);
+        if st.yaw > 180.0 {
+            st.yaw -= 360.0;
+        }
+        st.pitch = (st.pitch + f64::from(d.y) * 0.3).clamp(5.0, 89.0);
+    }
+    // Closeness, turn and tilt on the right.
+    for (k, (value, range, tip, log)) in [
+        (&mut st.zoom, 0.6..=4.0, "Closer: follow the tool", true),
+        (&mut st.yaw, -180.0..=180.0, "Turn", false),
+        (&mut st.pitch, 5.0..=89.0, "Tilt", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r =
+            Rect::from_min_size(pos2(rect.max.x - 120.0 + 36.0 * k as f32, rect.min.y + 16.0), vec2(30.0, (rect.height() * 0.4).clamp(60.0, 180.0)));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         child.spacing_mut().slider_width = (r.height() - 30.0).max(40.0);
         child.add(egui::Slider::new(value, range).vertical().logarithmic(log).show_value(false)).on_hover_text(tip);
+    }
+    // The key of the colours.
+    let key: Vec<(Color32, String)> = match st.colouring {
+        Colouring::Plain => Vec::new(),
+        Colouring::ByTool => st.tool_order.iter().map(|t| (tool_colour(&st.tool_order, *t), format!("T{t}"))).collect(),
+        Colouring::ByLayer => {
+            let step = if st.layer_step > 0.0 { st.layer_step } else { 2.0 };
+            let deepest = st.stock.as_ref().map_or(10.0, |s| -s.bottom);
+            let n = ((deepest / step).ceil() as usize).clamp(1, 8);
+            (0..n)
+                .filter_map(|k| {
+                    layer_colour(-(step * k as f64 + step * 0.5) as f32, step)
+                        .map(|c| (c, format!("Z-{}", (step * (k + 1) as f64 * 10.0).round() / 10.0)))
+                })
+                .collect()
+        }
+        Colouring::Compare => vec![
+            (Color32::from_rgb(70, 200, 110), "on size".into()),
+            (Color32::from_rgb(110, 180, 255), "up to 0.6 left".into()),
+            (Color32::from_rgb(40, 90, 220), "more left".into()),
+            (Color32::from_rgb(230, 50, 50), "into the part".into()),
+        ],
+    };
+    let mut kx = rect.min.x + 14.0;
+    for (c, name) in &key {
+        let y = rect.max.y - 34.0;
+        painter.rect_filled(Rect::from_min_size(pos2(kx, y - 5.0), vec2(10.0, 10.0)), 2.0, *c);
+        let g = painter.layout_no_wrap(name.clone(), egui::FontId::monospace(12.0), Color32::from_gray(230));
+        let w = g.size().x;
+        painter.galley(pos2(kx + 14.0, y - g.size().y / 2.0), g, Color32::from_gray(230));
+        kx += w + 30.0;
     }
     if rpm > 0.0 {
         painter.text(
@@ -799,5 +1873,273 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         ui.ctx().request_repaint();
     } else {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_control_screen_reads_the_mode_back_through_the_program() {
+        let lines: Vec<String> =
+            ["%", "O1000", "(3D ROUGH - T3 D12)", "G00 X0 Y0", "G01 Z-1 F200", "X10", "(DRILL - T16 D8)", "G81 Z-20 R2 F100", "X20"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        assert_eq!(modal(&lines, 5), "G01");
+        assert_eq!(modal(&lines, 3), "G00");
+        assert_eq!(modal(&lines, 8), "G81");
+        assert_eq!(modal(&[], 0), "G00");
+        // The parts of the screen stay inside what shows and apart.
+        let (bar, panel, view) = layout(Rect::from_min_size(pos2(0.0, 100.0), vec2(1200.0, 600.0)));
+        assert!(bar.max.y < panel.min.y && view.max.x < panel.min.x && panel.max.x <= 1200.0);
+    }
+
+    #[test]
+    fn the_stock_is_compared_with_the_part_by_its_heights_round_each_cell() {
+        // A part 20 × 20 with its top at Z0 and a step down to Z-5 for X over 10.
+        let mut tris = Vec::new();
+        for (x0, x1, z) in [(0.0, 10.0, 0.0), (10.0, 20.0, -5.0)] {
+            tris.push([[x0, 0.0, z], [x1, 0.0, z], [x1, 20.0, z]]);
+            tris.push([[x0, 0.0, z], [x1, 20.0, z], [x0, 20.0, z]]);
+        }
+        let m = solidcraft_engine::doc::cam3d::SurfaceMap::from_triangles(&tris, 0.25).unwrap();
+        assert_eq!(part_gap(&m, 5.0, 10.0, 0.3, 0.0), Some(0.0));
+        assert!((part_gap(&m, 5.0, 10.0, 0.3, 0.4).unwrap() - 0.4).abs() < 1e-4);
+        assert!((part_gap(&m, 5.0, 10.0, 0.3, -0.5).unwrap() + 0.5).abs() < 1e-4);
+        // On the step's wall either height is on size.
+        assert_eq!(part_gap(&m, 10.0, 10.0, 0.3, -2.0), Some(0.0));
+        // Off the part: nothing to compare.
+        assert_eq!(part_gap(&m, 40.0, 10.0, 0.3, -9.0), None);
+        let order = [3, 7];
+        assert_eq!(face_colour(Colouring::ByTool, &order, 7, None), Some(tool_colour(&order, 7)));
+        assert_eq!(face_colour(Colouring::Compare, &order, 7, Some(-0.2)), Some(Color32::from_rgb(230, 50, 50)));
+        assert_eq!(face_colour(Colouring::Compare, &order, 7, Some(0.0)), Some(Color32::from_rgb(70, 200, 110)));
+        assert_eq!(face_colour(Colouring::Plain, &order, 7, Some(0.0)), None);
+    }
+
+    /// A part with a curved top and a dish, programmed with one press and played to the end:
+    /// compared with the part, nowhere is it cut into (the passes go up a wall before going on,
+    /// the waterline keeps off it).
+    #[test]
+    fn the_whole_program_on_a_curved_part_cuts_nowhere_into_it() {
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        for (id, p) in [
+            ("solid.box", r#"{"length": 120, "width": 80, "height": 35}"#),
+            ("solid.cylinder", r#"{"diameter": 300, "height": 140, "base": [-10, 40, -115], "axis": "X", "operation": "intersect"}"#),
+            ("solid.sphere", r#"{"diameter": 60, "center": [40, 40, 55], "operation": "cut"}"#),
+        ] {
+            app.run(id, serde_json::from_str(p).unwrap()).unwrap();
+        }
+        crate::draft2d_ui::enter_cam(&mut app).unwrap();
+        crate::draft2d_ui::ribbon(&mut app, "draft2d.ribbon.cam_3d");
+        let st = app.draft2d.sim.as_mut().unwrap();
+        st.time = st.sim.minutes;
+        st.advance();
+        let (stock, m) = (st.stock.as_ref().unwrap(), st.part.as_ref().unwrap());
+        let mut into = Vec::new();
+        let mut on_size = 0;
+        for j in 0..stock.ny {
+            for i in 0..stock.nx {
+                let h = stock.h[j * stock.nx + i];
+                let c = stock.centre(i, j);
+                match part_gap(m, c.x, c.y, stock.cell, h) {
+                    Some(g) if g < -0.05 => into.push((c.x, c.y, h, g, stock.by[j * stock.nx + i])),
+                    Some(g) if g <= 0.08 => on_size += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(into.is_empty(), "{} cells cut into the part, e.g. {:?}", into.len(), &into[..into.len().min(5)]);
+        // And most of the part's top is finished to size.
+        assert!(on_size > stock.nx * stock.ny / 2, "{on_size}");
+    }
+
+    /// An operation changed on the 3D view: new speeds and an area picked on the model; the
+    /// program is made again with the simulation as it was, the area its boundary.
+    #[test]
+    fn an_operation_is_changed_and_given_an_area_picked_on_the_3d_view() {
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        app.run("solid.box", json!({"length": 60, "width": 40, "height": 20})).unwrap();
+        app.run("solid.sphere", json!({"diameter": 30, "center": [30, 20, 25], "operation": "cut"})).unwrap();
+        crate::draft2d_ui::enter_cam(&mut app).unwrap();
+        crate::draft2d_ui::ribbon(&mut app, "draft2d.ribbon.cam_3d");
+        // A point picked: straight down (nearly) on the middle of the dish finds its bottom.
+        let st = app.draft2d.sim.as_mut().unwrap();
+        st.view_cam = Some(([30.0, 19.0, 200.0], [30.0, 20.0, 0.0], 0.6, 1.0, Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))));
+        let hit = st.ray_hit(pos2(200.0, 200.0)).unwrap();
+        assert!((hit[0] - 30.0).abs() < 1.0 && (hit[1] - 20.0).abs() < 1.0 && (hit[2] + 10.0).abs() < 1.0, "{hit:?}");
+        let index = app.session.doc.draft2d.cam.iter().position(|o| o.kind == CamKind::Finish3d).unwrap();
+        st.edit_op = Some(index);
+        let area = vec![[18.0, 8.0], [42.0, 8.0], [42.0, 32.0], [18.0, 32.0]];
+        apply_edit(&mut app, index, json!({"index": index, "rpm": 5000, "feed": 700}), Some(area), true);
+        let op = &app.session.doc.draft2d.cam[index];
+        assert_eq!((op.rpm, op.feed, op.ids.len()), (5000.0, 700.0, 1));
+        let st = app.draft2d.sim.as_ref().expect("the simulation again");
+        assert!(st.preview && st.view3d && !st.playing && st.edit_op == Some(index));
+        // Its passes keep inside the area picked.
+        let g = app.run("cam.gcode", json!({})).unwrap();
+        let code = g["gcode"].as_str().unwrap();
+        let from = code.find("(3D FINISH").unwrap();
+        let xs: Vec<f64> = code[from..]
+            .lines()
+            .take_while(|l| !l.starts_with("M09") && !l.starts_with("M05"))
+            .filter(|l| l.starts_with("G01") || l.starts_with('X'))
+            .filter_map(|l| l.split_whitespace().find(|w| w.starts_with('X')).and_then(|w| w[1..].parse().ok()))
+            .collect();
+        assert!(!xs.is_empty() && xs.iter().all(|x| (17.0..=43.0).contains(x)), "{xs:?}");
+    }
+
+    /// A drag on the card for changing an operation is the card's (its number fields), not a turn of
+    /// the view under it; off the card it turns the view.
+    #[test]
+    fn a_drag_on_the_operation_card_does_not_turn_the_view() {
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        app.run("solid.box", json!({"length": 60, "width": 40, "height": 20})).unwrap();
+        app.run("solid.sphere", json!({"diameter": 30, "center": [30, 20, 25], "operation": "cut"})).unwrap();
+        crate::draft2d_ui::enter_cam(&mut app).unwrap();
+        crate::draft2d_ui::ribbon(&mut app, "draft2d.ribbon.cam_3d");
+        let ctx = egui::Context::default();
+        crate::fonts::setup_bundled_fonts(&ctx);
+        let mut n = 0u32;
+        let mut frame = |app: &mut crate::SolveApp, ev: Vec<egui::Event>| {
+            n += 1;
+            let mut raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1568.0, 820.0))),
+                time: Some(f64::from(n) / 12.0),
+                focused: true,
+                events: ev,
+                ..Default::default()
+            };
+            app.raw_input_hook(&mut raw);
+            let mut out = ctx.run_ui(raw, |ui| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            });
+            out.textures_delta.clear();
+        };
+        let st = app.draft2d.sim.as_mut().expect("the simulation");
+        st.view3d = true;
+        st.edit_op = app.session.doc.draft2d.cam.iter().position(|o| o.kind == CamKind::Finish3d);
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let card = app.draft2d.sim.as_ref().and_then(|s| s.edit_card).expect("the card is drawn");
+        let mut drag = |app: &mut crate::SolveApp, from: Pos2| -> f64 {
+            let yaw = app.draft2d.sim.as_ref().map_or(0.0, |s| s.yaw);
+            let press = |down| egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(app, vec![egui::Event::PointerMoved(from)]);
+            frame(app, vec![press(true)]);
+            for k in 1..=10 {
+                frame(app, vec![egui::Event::PointerMoved(from + vec2(k as f32 * -6.0, 0.0))]);
+            }
+            frame(
+                app,
+                vec![egui::Event::PointerButton {
+                    pos: from + vec2(-60.0, 0.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            app.draft2d.sim.as_ref().map_or(0.0, |s| s.yaw) - yaw
+        };
+        assert_eq!(drag(&mut app, card.center() + vec2(0.0, -60.0)), 0.0, "the view stays put under the card");
+        // The spindle speed is dragged down.
+        let rpm = app.draft2d.sim.as_ref().and_then(|s| s.draft.as_ref()).map_or(0.0, |d| d.rpm);
+        let _ = drag(&mut app, card.min + vec2(150.0, 63.0));
+        let now = app.draft2d.sim.as_ref().and_then(|s| s.draft.as_ref()).map_or(0.0, |d| d.rpm);
+        assert!(now != rpm, "the speed changes when dragged");
+        assert!(drag(&mut app, card.right_center() + vec2(250.0, 0.0)).abs() > 1.0, "off the card the view turns");
+    }
+
+    /// Clamps put by hand: on the stock's top (not sunk into it), their studs in the table's
+    /// slots, turned 45 to hold a corner; kept as put when the program is made.
+    #[test]
+    fn clamps_put_by_hand_stand_on_the_stock_in_the_slots_and_stay_put() {
+        use solidcraft_engine::doc::cam_sim::{ClampSpec, SLOT_PITCH, Side};
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        crate::draft2d_ui::enter_cam(&mut app).unwrap();
+        app.run("solid.box", json!({"length": 100, "width": 60, "height": 20})).unwrap();
+        app.draft2d.cam_hold = Hold::Clamps;
+        start_setup(&mut app).unwrap();
+        let f = app.draft2d.sim.as_ref().and_then(|s| s.fixture.clone()).unwrap();
+        // The stock's top stands 1 over Z0 (to be faced): the straps stand on it.
+        assert!(f.top > 0.5, "{f:?}");
+        let straps: Vec<_> = f.boxes().into_iter().filter(|b| b.2 == "clamp").collect();
+        assert!(!straps.is_empty() && straps.iter().all(|b| b.0[2] >= f.top), "{straps:?}");
+        let on_slot = |y: f64| ((y - f.slot_y) / SLOT_PITCH - ((y - f.slot_y) / SLOT_PITCH).round()).abs() < 1e-9;
+        assert!(f.clamps.iter().all(|c| on_slot(c.stud_at().y)), "{:?}", f.clamps);
+        // By hand: one turned 45 on the front, one on the left lying along a slot.
+        let specs = vec![ClampSpec { side: Side::Front, along: 10.0, angle: 45.0 }, ClampSpec { side: Side::Left, along: 20.0, angle: 0.0 }];
+        app.draft2d.cam_clamps = Some(specs.clone());
+        app.draft2d.sim.as_mut().unwrap().refit_clamps(Some(&specs));
+        let f = app.draft2d.sim.as_ref().and_then(|s| s.fixture.clone()).unwrap();
+        assert_eq!(f.clamps.len(), 2);
+        assert!((f.clamps[0].dir.angle().to_degrees() + 45.0).abs() < 1e-6, "{:?}", f.clamps[0]);
+        assert!(f.clamps.iter().all(|c| on_slot(c.stud_at().y)), "{:?}", f.clamps);
+        // The program made: the clamps are where they were put.
+        app.run("cam.auto3d", json!({})).unwrap();
+        let g = app.run("cam.gcode", json!({})).unwrap();
+        let ops = app.session.doc.draft2d.cam.clone();
+        start_with(&mut app, g["gcode"].as_str().unwrap(), &g, ops).unwrap();
+        let after = app.draft2d.sim.as_ref().and_then(|s| s.fixture.clone()).unwrap();
+        assert_eq!(after.clamps.len(), 2);
+        assert!((after.clamps[0].dir.angle().to_degrees() + 45.0).abs() < 1e-6);
+    }
+
+    /// The program written from a zero chosen on the stock: the same moves in the same place on
+    /// the machine, the position read out from that zero, the setup showing it.
+    #[test]
+    fn a_zero_chosen_on_the_stock_moves_the_program_not_the_cuts() {
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        crate::draft2d_ui::enter_cam(&mut app).unwrap();
+        app.run("solid.box", json!({"length": 60, "width": 40, "height": 20})).unwrap();
+        app.run("cam.auto3d", json!({})).unwrap();
+        start(&mut app).unwrap();
+        // The cutting moves (going home is the machine's own place, not the work's).
+        let before: Vec<[f64; 3]> = app.draft2d.sim.as_ref().unwrap().sim.segs.iter().filter(|q| !q.rapid).map(|q| q.b).collect();
+        let code0 = app.draft2d.sim.as_ref().unwrap().sim.lines.join("\n");
+        app.run("cam.stock", json!({"zero_xy": "stock_front_left", "zero_z": "stock_top"})).unwrap();
+        remake(&mut app, true);
+        let st = app.draft2d.sim.as_ref().unwrap();
+        let f = st.fixture.as_ref().unwrap();
+        assert_eq!(st.zero, [f.x0, f.y0, f.top], "the zero at the stock's front left corner, on its top");
+        let after: Vec<[f64; 3]> = st.sim.segs.iter().filter(|q| !q.rapid).map(|q| q.b).collect();
+        assert_eq!(before.len(), after.len());
+        assert!(before.iter().zip(&after).all(|(a, b)| (0..3).all(|k| (a[k] - b[k]).abs() < 2e-3)), "the cuts stay where they were");
+        assert_ne!(code0, st.sim.lines.join("\n"), "the program's numbers are from the new zero");
+        // The setup alone shows it too.
+        start_setup(&mut app).unwrap();
+        let st = app.draft2d.sim.as_ref().unwrap();
+        assert!(st.zero[0] < 0.0 && st.zero[2] > 0.0, "{:?}", st.zero);
+    }
+
+    /// Before any program: the stock round the model, held as chosen, shown on the machine.
+    #[test]
+    fn the_setup_shows_before_any_program_held_as_chosen() {
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        crate::draft2d_ui::enter_cam(&mut app).unwrap();
+        assert!(start_setup(&mut app).is_err(), "no model: nothing to set up");
+        app.run("solid.box", json!({"length": 80, "width": 50, "height": 20})).unwrap();
+        app.draft2d.cam_hold = Hold::Vise;
+        start_setup(&mut app).unwrap();
+        let st = app.draft2d.sim.as_ref().unwrap();
+        assert!(st.setup_only && st.view3d && !st.playing);
+        assert!(st.fixture.as_ref().is_some_and(|f| f.vise.is_some()));
+        // The stock: the part and its allowances (2.5 a side, rounded up to the mm).
+        let stock = st.stock.as_ref().unwrap();
+        let w = stock.nx as f64 * stock.cell;
+        assert!((w - 85.0).abs() < 1.0, "{w}");
+        app.draft2d.cam_hold = Hold::Clamps;
+        start_setup(&mut app).unwrap();
+        let st = app.draft2d.sim.as_ref().unwrap();
+        assert!(st.fixture.as_ref().is_some_and(|f| f.vise.is_none() && !f.clamps.is_empty()));
+        assert!(app.session.doc.draft2d.cam.is_empty(), "the setup makes no program");
     }
 }

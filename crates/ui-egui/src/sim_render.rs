@@ -137,7 +137,9 @@ impl Scene {
 
     /// A box from `lo` to `hi`, its edges broken by a small chamfer `ch`.
     pub fn cuboid(&mut self, lo: V3, hi: V3, m: Mat) {
-        let p = |x: usize, y: usize, z: usize| [if x == 0 { lo[0] } else { hi[0] }, if y == 0 { lo[1] } else { hi[1] }, if z == 0 { lo[2] } else { hi[2] }];
+        let p = |x: usize, y: usize, z: usize| {
+            [if x == 0 { lo[0] } else { hi[0] }, if y == 0 { lo[1] } else { hi[1] }, if z == 0 { lo[2] } else { hi[2] }]
+        };
         for (a, b, c, d) in [
             (p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)),
             (p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)),
@@ -153,7 +155,16 @@ impl Scene {
     /// A solid of revolution round the axis from `base` along `axis` (unit): `profile` is
     /// (radius, distance along the axis); `shape(angle, along)` scales the radius (flutes,
     /// knurls); `seg` steps round.
-    pub fn revolve(&mut self, base: V3, axis: V3, profile: &[(f32, f32)], seg: usize, m: Mat, shape: Option<&dyn Fn(f32, f32) -> f32>, mats: Option<&dyn Fn(f32, f32) -> Mat>) {
+    pub fn revolve(
+        &mut self,
+        base: V3,
+        axis: V3,
+        profile: &[(f32, f32)],
+        seg: usize,
+        m: Mat,
+        shape: Option<&dyn Fn(f32, f32) -> f32>,
+        mats: Option<&dyn Fn(f32, f32) -> Mat>,
+    ) {
         // A sharp turn in the profile is an edge: each smooth run is its own surface.
         let mut runs: Vec<Vec<(f32, f32)>> = vec![Vec::new()];
         for (k, p) in profile.iter().enumerate() {
@@ -181,7 +192,16 @@ impl Scene {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn revolve_smooth(&mut self, base: V3, axis: V3, profile: &[(f32, f32)], seg: usize, m: Mat, shape: Option<&dyn Fn(f32, f32) -> f32>, mats: Option<&dyn Fn(f32, f32) -> Mat>) {
+    fn revolve_smooth(
+        &mut self,
+        base: V3,
+        axis: V3,
+        profile: &[(f32, f32)],
+        seg: usize,
+        m: Mat,
+        shape: Option<&dyn Fn(f32, f32) -> f32>,
+        mats: Option<&dyn Fn(f32, f32) -> Mat>,
+    ) {
         let a = norm(axis);
         let u = norm(if a[2].abs() < 0.9 { cross(a, [0.0, 0.0, 1.0]) } else { cross(a, [1.0, 0.0, 0.0]) });
         let v = cross(a, u);
@@ -212,7 +232,8 @@ impl Scene {
             add(add(base, mul(a, z)), add(mul(u, t.cos() * rr), mul(v, t.sin() * rr)))
         };
         // Close the ends with flat discs.
-        for (idx, (r, z)) in [(0usize, profile.first().copied()), (rows - 1, profile.last().copied())].iter().filter_map(|(i, p)| p.map(|p| (*i, p))) {
+        for (idx, (r, z)) in [(0usize, profile.first().copied()), (rows - 1, profile.last().copied())].iter().filter_map(|(i, p)| p.map(|p| (*i, p)))
+        {
             if r < 1e-4 {
                 continue;
             }
@@ -524,41 +545,93 @@ pub fn spindle_head(s: &mut Scene, at: V3, hd: f32, back_y: f32) {
     s.cuboid([at[0] - hw * 0.8, fy - 1.0, z0 + 60.0], [at[0] + hw * 0.8, fy + 2.0, z0 + 70.0], mats::ACCENT);
 }
 
-/// A machine table from `lo` to `hi` (its top at `hi[2]`) with T-slots along X every `pitch`.
-pub fn table(s: &mut Scene, lo: V3, hi: V3, pitch: f32) {
+/// A machine table from `lo` to `hi` (its top at `hi[2]`) with T-slots along X every `pitch`,
+/// one of them with its middle at `slot_y`.
+pub fn table(s: &mut Scene, lo: V3, hi: V3, pitch: f32, slot_y: f32) {
     let top = hi[2];
     let (y0, y1) = (lo[1], hi[1]);
     s.cuboid([lo[0], lo[1], lo[2]], [hi[0], hi[1], top - 18.0], mats::TABLE);
-    // The top in strips with slots between.
     let slot = 18.0f32;
+    let pitch = pitch.max(slot * 2.0);
+    // The first slot's middle at or after the table's front edge.
+    let mut c = slot_y - ((slot_y - y0) / pitch).floor() * pitch;
     let mut y = y0;
     let mut k = 0;
-    while y < y1 - 1e-3 && k < 40 {
-        let next = (y0 + pitch * (k + 1) as f32 - slot / 2.0).min(y1);
-        let land_end = if next >= y1 { y1 } else { next };
-        s.cuboid([lo[0], y, top - 18.0], [hi[0], land_end, top], mats::TABLE);
+    while y < y1 - 1e-3 && k < 60 {
+        let land_end = (c - slot / 2.0).clamp(y, y1);
+        if land_end > y {
+            s.cuboid([lo[0], y, top - 18.0], [hi[0], land_end, top], mats::TABLE);
+        }
         if land_end < y1 {
             // The slot: narrow at the top, wide below.
-            s.cuboid([lo[0], land_end, top - 18.0], [hi[0], land_end + slot, top - 16.0], mats::IRON);
+            s.cuboid([lo[0], land_end, top - 18.0], [hi[0], (land_end + slot).min(y1), top - 16.0], mats::IRON);
         }
         y = land_end + slot;
+        c += pitch;
         k += 1;
     }
 }
 
-/// A strap clamp over the stock's edge at `at` (on the table, top at `top`), pointing along `dir`
-/// (+1 or -1 in Y).
-pub fn clamp(s: &mut Scene, at: V3, top: f32, dir: f32) {
-    let (x, y, tz) = (at[0], at[1], at[2]);
-    // Strap from over the stock back to a step block.
-    let (ya, yb) = if dir > 0.0 { (y - 18.0, y + 55.0) } else { (y - 55.0, y + 18.0) };
-    s.cuboid([x - 11.0, ya, top + 0.5], [x + 11.0, yb, top + 10.0], mats::DARK_STEEL);
-    let by = y + dir * 48.0;
-    s.cuboid([x - 12.0, by - 8.0, tz], [x + 12.0, by + 8.0, top + 0.5], mats::IRON);
-    // The stud and its nut.
-    let sy = y + dir * 22.0;
-    s.revolve([x, sy, tz], [0.0, 0.0, 1.0], &[(5.0, 0.0), (5.0, top - tz + 28.0)], 16, mats::STEEL, None, None);
-    s.revolve([x, sy, top + 10.0], [0.0, 0.0, 1.0], &[(9.0, 0.0), (9.0, 8.0)], 6, mats::STEEL, None, None);
+/// A box in plan from `a` to `b` (any direction), `hw` either side, from `z0` up to `z1`.
+pub fn plan_box(s: &mut Scene, a: [f32; 2], b: [f32; 2], hw: f32, z0: f32, z1: f32, m: Mat) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = (dx * dx + dy * dy).sqrt();
+    if !(l > 1e-4) {
+        return;
+    }
+    let (ux, uy) = (dx / l, dy / l);
+    let (nx, ny) = (-uy, ux);
+    let p = |x: usize, y: usize, z: usize| {
+        let t = if x == 0 { 0.0 } else { l };
+        let w = if y == 0 { -hw } else { hw };
+        [a[0] + ux * t + nx * w, a[1] + uy * t + ny * w, if z == 0 { z0 } else { z1 }]
+    };
+    for (q0, q1, q2, q3) in [
+        (p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)),
+        (p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)),
+        (p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)),
+        (p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), p(1, 1, 0)),
+        (p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)),
+        (p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)),
+    ] {
+        s.quad(q0, q1, q2, q3, m);
+    }
+}
+
+/// A strap clamp as it stands: the strap from its nose on the stock's top (`top`) out over the
+/// stud (in its T-slot, from the table at `tt`) to the step block under the heel, the nut and
+/// washer on the strap.
+pub fn clamp(s: &mut Scene, c: &solidcraft_engine::doc::cam_sim::Clamp, top: f32, tt: f32) {
+    let at = |d: f64| {
+        let p = c.nose + c.dir * d;
+        [p.x as f32, p.y as f32]
+    };
+    let (stud, heel) = (c.stud as f32, c.heel as f32);
+    // The strap, its nose slightly rounded down onto the stock, a slot for the stud.
+    s.plan_strap(at(-4.0), at(f64::from(heel + 14.0)), top, mats::DARK_STEEL);
+    // The step block under the heel, its steps facing the work.
+    let hb = at(f64::from(heel + 12.0));
+    plan_box(s, at(f64::from(heel - 12.0)), hb, 13.0, tt, top + 0.5, mats::IRON);
+    // The stud from its T-nut in the slot up through the strap, the washer and nut on top.
+    let sp = at(f64::from(stud));
+    s.revolve(
+        [sp[0], sp[1], tt - 14.0],
+        [0.0, 0.0, 1.0],
+        &[(7.0, 0.0), (7.0, 12.0), (5.0, 12.0), (5.0, top - tt + 42.0)],
+        16,
+        mats::STEEL,
+        None,
+        None,
+    );
+    s.revolve([sp[0], sp[1], top + 10.5], [0.0, 0.0, 1.0], &[(11.0, 0.0), (11.0, 2.5)], 20, mats::STEEL, None, None);
+    s.revolve([sp[0], sp[1], top + 13.0], [0.0, 0.0, 1.0], &[(9.0, 0.0), (9.0, 10.0)], 6, mats::STEEL, None, None);
+}
+
+impl Scene {
+    /// A clamp's strap: 22 wide, 10 thick, standing on `top` from `a` to `b`.
+    fn plan_strap(&mut self, a: [f32; 2], b: [f32; 2], top: f32, m: Mat) {
+        plan_box(self, a, b, 11.0, top + 0.5, top + 10.5, m);
+    }
 }
 
 /// A machine vise round the stock: its base on the table at `tt`, the fixed jaw at `y0` and
@@ -567,19 +640,21 @@ pub fn clamp(s: &mut Scene, at: V3, top: f32, dir: f32) {
 pub fn vise(s: &mut Scene, xc: f32, w: f32, y0: f32, y1: f32, top: f32, pb: f32, tt: f32) {
     let (xa, xb) = (xc - w / 2.0, xc + w / 2.0);
     let body = Mat::new(0.16, 0.30, 0.52, 0.35, 30.0);
+    // As on the machine: the fixed jaw at the back (+Y, by the column), the moving jaw, its
+    // screw and handle at the front, towards the operator.
     // The base and its bed, the slide the moving jaw runs on.
-    s.cuboid([xa - 12.0, y0 - 70.0, tt], [xb + 12.0, y1 + 150.0, tt + 28.0], body);
-    s.cuboid([xa + 10.0, y0 - 40.0, tt + 28.0], [xb - 10.0, y1 + 140.0, pb], mats::STEEL);
-    // The fixed jaw body and the moving one, with hardened jaw plates facing the stock.
-    s.cuboid([xa, y0 - 70.0, tt + 28.0], [xb, y0 - 8.0, top], body);
-    s.cuboid([xa, y0 - 8.0, pb], [xb, y0, top], mats::STEEL);
-    s.cuboid([xa, y1 + 8.0, pb], [xb, y1 + 70.0, top], body);
+    s.cuboid([xa - 12.0, y0 - 150.0, tt], [xb + 12.0, y1 + 70.0, tt + 28.0], body);
+    s.cuboid([xa + 10.0, y0 - 140.0, tt + 28.0], [xb - 10.0, y1 + 40.0, pb], mats::STEEL);
+    // The fixed jaw body (back) and the moving one (front), with hardened jaw plates facing the stock.
+    s.cuboid([xa, y1 + 8.0, tt + 28.0], [xb, y1 + 70.0, top], body);
     s.cuboid([xa, y1, pb], [xb, y1 + 8.0, top], mats::STEEL);
-    // The screw and its handle.
+    s.cuboid([xa, y0 - 70.0, pb], [xb, y0 - 8.0, top], body);
+    s.cuboid([xa, y0 - 8.0, pb], [xb, y0, top], mats::STEEL);
+    // The screw and its handle, out of the front.
     let zc = (tt + 28.0 + top) / 2.0;
-    s.revolve([xc, y1 + 70.0, zc], [0.0, 1.0, 0.0], &[(9.0, 0.0), (9.0, 90.0)], 20, mats::STEEL, None, None);
-    s.revolve([xc, y1 + 160.0, zc], [0.0, 1.0, 0.0], &[(16.0, 0.0), (16.0, 22.0)], 6, mats::STEEL, None, None);
-    s.revolve([xc - 70.0, y1 + 171.0, zc], [1.0, 0.0, 0.0], &[(6.0, 0.0), (6.0, 140.0)], 16, mats::STEEL, None, None);
+    s.revolve([xc, y0 - 160.0, zc], [0.0, 1.0, 0.0], &[(9.0, 0.0), (9.0, 90.0)], 20, mats::STEEL, None, None);
+    s.revolve([xc, y0 - 182.0, zc], [0.0, 1.0, 0.0], &[(16.0, 0.0), (16.0, 22.0)], 6, mats::STEEL, None, None);
+    s.revolve([xc - 70.0, y0 - 171.0, zc], [1.0, 0.0, 0.0], &[(6.0, 0.0), (6.0, 140.0)], 16, mats::STEEL, None, None);
 }
 
 /// A three-jaw chuck facing +X at `x` (the axis is the X axis), turned by `turn`, its jaws
@@ -595,7 +670,8 @@ pub fn chuck(s: &mut Scene, x: f32, r: f32, grip: f32, turn: f32) {
             let w = 9.0f32;
             let p = |rr: f32, along: f32, side: f32| [x + along, c * rr - sn * side, sn * rr + c * side];
             let (a0, a1) = (0.0f32, *l);
-            let corners = [p(*r0, a0, -w), p(*r1, a0, -w), p(*r1, a0, w), p(*r0, a0, w), p(*r0, a1, -w), p(*r1, a1, -w), p(*r1, a1, w), p(*r0, a1, w)];
+            let corners =
+                [p(*r0, a0, -w), p(*r1, a0, -w), p(*r1, a0, w), p(*r0, a0, w), p(*r0, a1, -w), p(*r1, a1, -w), p(*r1, a1, w), p(*r0, a1, w)];
             let m = if st == 0 { mats::STEEL } else { mats::DARK_STEEL };
             let q = |s: &mut Scene, i: [usize; 4]| s.quad(corners[i[0]], corners[i[1]], corners[i[2]], corners[i[3]], m);
             q(s, [0, 1, 2, 3]);

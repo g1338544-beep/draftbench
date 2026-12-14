@@ -274,7 +274,9 @@ fn size_box(app: &mut SolveApp, ui: &egui::Ui, at: Pos2) {
         let kind = if label.starts_with("Angle") { solidcraft_engine::doc::expr::Kind::Angle } else { solidcraft_engine::doc::expr::Kind::Length };
         // An angle typed as a bare number is degrees; the command takes degrees.
         let value = match kind {
-            solidcraft_engine::doc::expr::Kind::Angle => text.trim().parse::<f64>().ok().or_else(|| app.session.doc.eval(&text, kind).ok().map(f64::to_degrees)),
+            solidcraft_engine::doc::expr::Kind::Angle => {
+                text.trim().parse::<f64>().ok().or_else(|| app.session.doc.eval(&text, kind).ok().map(f64::to_degrees))
+            }
             _ => app.session.doc.eval(&text, kind).ok(),
         };
         match value {

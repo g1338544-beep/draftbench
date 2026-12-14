@@ -786,8 +786,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Asm, inputs: &mut [Se
             if f.as_built && f.editing.is_none() {
                 // A whole layer as the fixed or the moving parts (owner: "pick a layer, the whole
                 // set goes").
-                let layers: Vec<(String, Vec<String>)> =
-                    app.session.visibility.layers.iter().map(|l| (l.name.clone(), l.items.clone())).collect();
+                let layers: Vec<(String, Vec<String>)> = app.session.visibility.layers.iter().map(|l| (l.name.clone(), l.items.clone())).collect();
                 if !layers.is_empty() {
                     let names: Vec<&str> = std::iter::once("—").chain(layers.iter().map(|l| l.0.as_str())).collect();
                     for (input, label, id) in [(0usize, "Fixed parts: a layer", "jt_layer_fixed"), (1, "Moving parts: a layer", "jt_layer_moving")] {
@@ -1043,24 +1042,48 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Asm, inputs: &mut [Se
             enter |= expr_row(ui, "Bore", bore);
             enter |= expr_row(ui, "Stroke", stroke);
             choice_row(ui, "Rod comes out along", "ac_axis", axis, &CYLINDER_AXES);
-            crate::ui_kit::caption(ui, "Bore", crate::i18n::tr_label("The barrel and the rod become components; the rod slides its stroke (drive it, or use it in a Motion Sequence)."));
+            crate::ui_kit::caption(
+                ui,
+                "Bore",
+                crate::i18n::tr_label(
+                    "The barrel and the rod become components; the rod slides its stroke (drive it, or use it in a Motion Sequence).",
+                ),
+            );
         }
         Asm::Spring { radius, wire, turns } => {
             enter |= expr_row(ui, "Coil radius", radius);
             enter |= expr_row(ui, "Wire", wire);
             enter |= expr_row(ui, "Turns", turns);
-            crate::ui_kit::caption(ui, "Coil radius", crate::i18n::tr_label("Each end stays on its part: the spring stretches and squeezes as they move (it shows the motion; it pushes nothing)."));
+            crate::ui_kit::caption(
+                ui,
+                "Coil radius",
+                crate::i18n::tr_label(
+                    "Each end stays on its part: the spring stretches and squeezes as they move (it shows the motion; it pushes nothing).",
+                ),
+            );
         }
         Asm::Roller { direction, length } => {
             choice_row(ui, "Travels along", "rl_dir", direction, &FEED_WAYS);
             enter |= expr_row(ui, "Travel", length);
-            crate::ui_kit::caption(ui, "Travel", crate::i18n::tr_label("Stand the roller on the surface first. Its centre keeps its height over the surface as it goes, up slopes and down again; drive the joint (or use it in a Motion Sequence)."));
+            crate::ui_kit::caption(
+                ui,
+                "Travel",
+                crate::i18n::tr_label(
+                    "Stand the roller on the surface first. Its centre keeps its height over the surface as it goes, up slopes and down again; drive the joint (or use it in a Motion Sequence).",
+                ),
+            );
         }
         Asm::Wedge { a, b } => {
             let s = &app.session;
-            let joints: Vec<(usize, String)> = movable(s).into_iter().filter_map(|i| s.doc.assembly.joints.get(i).map(|j| (i, j.name.clone()))).collect();
+            let joints: Vec<(usize, String)> =
+                movable(s).into_iter().filter_map(|i| s.doc.assembly.joints.get(i).map(|j| (i, j.name.clone()))).collect();
             if joints.len() < 2 {
-                ui.label(RichText::new(crate::i18n::tr_label("Make the joints first: a slider for the wedge (e.g. an Air Cylinder) and a revolute joint for each lever.")).color(t.text_dim));
+                ui.label(
+                    RichText::new(crate::i18n::tr_label(
+                        "Make the joints first: a slider for the wedge (e.g. an Air Cylinder) and a revolute joint for each lever.",
+                    ))
+                    .color(t.text_dim),
+                );
                 return false;
             }
             let names: Vec<&str> = joints.iter().map(|j| j.1.as_str()).collect();
@@ -1069,28 +1092,46 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Asm, inputs: &mut [Se
                 choice_row(ui, label, id, &mut pick, &names);
                 *slot = joints.get(pick).map_or(0, |j| j.0);
             }
-            crate::ui_kit::caption(ui, "Wedge slides on", crate::i18n::tr_label("The roller stays on the wedge as it slides (a spring holds it there), so the lever turns by the wedge's shape. Make one for each lever."));
+            crate::ui_kit::caption(
+                ui,
+                "Wedge slides on",
+                crate::i18n::tr_label(
+                    "The roller stays on the wedge as it slides (a spring holds it there), so the lever turns by the wedge's shape. Make one for each lever.",
+                ),
+            );
         }
         Asm::Feeder { count, gap, direction, time } => {
             enter |= expr_row(ui, "Parts in the queue", count);
             enter |= expr_row(ui, "Gap between parts", gap);
             choice_row(ui, "Feeds along", "pf_dir", direction, &FEED_WAYS[..4]);
             enter |= expr_row(ui, "Seconds per index", time);
-            crate::ui_kit::caption(ui, "Parts in the queue", crate::i18n::tr_label("Makes a track under the part, copies it into a queue behind, and a Motion Sequence that moves them forward one part at a time."));
+            crate::ui_kit::caption(
+                ui,
+                "Parts in the queue",
+                crate::i18n::tr_label(
+                    "Makes a track under the part, copies it into a queue behind, and a Motion Sequence that moves them forward one part at a time.",
+                ),
+            );
         }
         Asm::Gripper { stroke } => {
             enter |= expr_row(ui, "Stroke (each finger)", stroke);
             crate::ui_kit::caption(
                 ui,
                 "Stroke (each finger)",
-                crate::i18n::tr_label("1. Click the gripper's body.  2. Click the fingers.  3. Set how far each finger moves. The fingers close toward the middle together; drive the first finger's joint (or use it in a Motion Sequence) to open and close."),
+                crate::i18n::tr_label(
+                    "1. Click the gripper's body.  2. Click the fingers.  3. Set how far each finger moves. The fingers close toward the middle together; drive the first finger's joint (or use it in a Motion Sequence) to open and close.",
+                ),
             );
         }
         Asm::Sequence { name, moves } => {
             let s = &app.session;
-            let joints: Vec<(usize, String)> = movable(s).into_iter().filter_map(|i| s.doc.assembly.joints.get(i).map(|j| (i, j.name.clone()))).collect();
+            let joints: Vec<(usize, String)> =
+                movable(s).into_iter().filter_map(|i| s.doc.assembly.joints.get(i).map(|j| (i, j.name.clone()))).collect();
             if joints.is_empty() {
-                ui.label(RichText::new(crate::i18n::tr_label("Make the joints first (Joint, or Air Cylinder), then list their moves here.")).color(t.text_dim));
+                ui.label(
+                    RichText::new(crate::i18n::tr_label("Make the joints first (Joint, or Air Cylinder), then list their moves here."))
+                        .color(t.text_dim),
+                );
                 return false;
             }
             crate::ui_kit::row(ui, crate::i18n::tr_label("Name"), |ui| crate::ui_kit::text_field(ui, name, ""));
@@ -1123,20 +1164,28 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Asm, inputs: &mut [Se
         }
         Asm::PickPlace { lift, travel, grip, values } => {
             let s = &app.session;
-            let joints: Vec<(usize, String)> = movable(s).into_iter().filter_map(|i| s.doc.assembly.joints.get(i).map(|j| (i, j.name.clone()))).collect();
+            let joints: Vec<(usize, String)> =
+                movable(s).into_iter().filter_map(|i| s.doc.assembly.joints.get(i).map(|j| (i, j.name.clone()))).collect();
             if joints.len() < 2 {
-                ui.label(RichText::new(crate::i18n::tr_label("Needs a joint that lifts and one that travels (e.g. two Air Cylinders).")).color(t.text_dim));
+                ui.label(
+                    RichText::new(crate::i18n::tr_label("Needs a joint that lifts and one that travels (e.g. two Air Cylinders).")).color(t.text_dim),
+                );
                 return false;
             }
             let names: Vec<&str> = joints.iter().map(|j| j.1.as_str()).collect();
             let mut with_none = names.clone();
             with_none.push("(none)");
-            for (label, id, slot, list) in [("Lift (up and down)", "pp_lift", &mut *lift, &names), ("Travel (across)", "pp_travel", &mut *travel, &names), ("Grip (optional)", "pp_grip", &mut *grip, &with_none)] {
+            for (label, id, slot, list) in [
+                ("Lift (up and down)", "pp_lift", &mut *lift, &names),
+                ("Travel (across)", "pp_travel", &mut *travel, &names),
+                ("Grip (optional)", "pp_grip", &mut *grip, &with_none),
+            ] {
                 let mut pick = joints.iter().position(|j| j.0 == *slot).unwrap_or(joints.len());
                 choice_row(ui, label, id, &mut pick, list);
                 *slot = joints.get(pick).map_or(usize::MAX, |j| j.0);
             }
-            let labels = ["Lift down to", "Lift up to", "Travel to the drop", "Travel back to", "Grip closes to", "Grip opens to", "Seconds per move"];
+            let labels =
+                ["Lift down to", "Lift up to", "Travel to the drop", "Travel back to", "Grip closes to", "Grip opens to", "Seconds per move"];
             for (k, (label, v)) in labels.iter().zip(values.iter_mut()).enumerate() {
                 if k >= 4 && k < 6 && *grip == usize::MAX {
                     continue;
@@ -1463,11 +1512,8 @@ pub(crate) fn slot_centre_line(m: &solidcraft_engine::geom::Mesh, face: usize) -
     // pairs (a point paired across a cap sits nearer the cap).
     let mut closed = ring.clone();
     closed.extend(ring.first().copied());
-    let mid: Vec<Vec3> = pairs
-        .into_iter()
-        .filter(|p| p.1 >= full * 0.97 && nearest_on(p.0, &closed).dist(p.0) >= p.1 * 0.5 * 0.97)
-        .map(|p| p.0)
-        .collect();
+    let mid: Vec<Vec3> =
+        pairs.into_iter().filter(|p| p.1 >= full * 0.97 && nearest_on(p.0, &closed).dist(p.0) >= p.1 * 0.5 * 0.97).map(|p| p.0).collect();
     (mid.len() >= 2 && len(&mid) > 1e-6).then_some(mid)
 }
 
@@ -1481,7 +1527,8 @@ fn loops_of(mut parts: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
             if head.dist(tail) < tol && line.len() > 2 {
                 break;
             }
-            let Some(i) = parts.iter().position(|p| p.first().is_some_and(|q| q.dist(tail) < tol) || p.last().is_some_and(|q| q.dist(tail) < tol)) else {
+            let Some(i) = parts.iter().position(|p| p.first().is_some_and(|q| q.dist(tail) < tol) || p.last().is_some_and(|q| q.dist(tail) < tol))
+            else {
                 break;
             };
             let mut next = parts.remove(i);
@@ -1528,7 +1575,6 @@ fn point_at(pts: &[Vec3], at: f64) -> Option<Vec3> {
     }
     pts.last().copied()
 }
-
 
 /// A Pin in Path joint's travel from the pin to each end of the slot (the `path` and `at` of its
 /// command, in the world).
@@ -1831,7 +1877,9 @@ pub fn commands(app: &SolveApp, k: &Asm, inputs: &[SelInput]) -> Result<Vec<(Str
         }
         Asm::Wedge { a, b } => {
             let js = &s.doc.assembly.joints;
-            let (Some(ja), Some(jb)) = (js.get(*a).map(|j| j.id), js.get(*b).map(|j| j.id)) else { return Err("pick the wedge's joint and the lever's".into()) };
+            let (Some(ja), Some(jb)) = (js.get(*a).map(|j| j.id), js.get(*b).map(|j| j.id)) else {
+                return Err("pick the wedge's joint and the lever's".into());
+            };
             let wedge = sel_items(inputs, 0).iter().find_map(body_of).ok_or("click the wedge or cone")?;
             let mut p = json!({"a": ja, "b": jb, "wedge": wedge});
             if let Some(roller) = sel_items(inputs, 1).iter().find_map(body_of) {

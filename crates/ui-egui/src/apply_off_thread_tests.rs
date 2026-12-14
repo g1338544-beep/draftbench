@@ -167,7 +167,8 @@ fn another_command_takes_over_from_one_still_computing() {
 fn another_command_ends_an_edit_and_puts_the_marker_back() {
     let mut h = square_on_a_block();
     crate::dialogs::cancel(&mut h.app);
-    let extrude = h.app.session.doc.features.iter().find(|f| matches!(f.kind, solidcraft_engine::doc::FeatureKind::Extrude { .. })).map(|f| f.id).unwrap();
+    let extrude =
+        h.app.session.doc.features.iter().find(|f| matches!(f.kind, solidcraft_engine::doc::FeatureKind::Extrude { .. })).map(|f| f.id).unwrap();
     let before = h.app.session.doc.marker;
     h.app.edit_feature(extrude);
     assert_ne!(h.app.session.doc.marker, before, "the edit rolled the model back");

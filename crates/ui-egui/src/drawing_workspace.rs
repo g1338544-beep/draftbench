@@ -1847,7 +1847,8 @@ fn auto_balloons(app: &mut SolveApp) -> Result<usize, String> {
         return Err("No parts to balloon: the design has no components (make the parts components first)".into());
     }
     let sheet = app.drawing.sheet.as_ref().ok_or("Place a view first, then add the balloons")?;
-    let usable = |i: usize| app.drawing.placed.get(i).is_some_and(|v| v.rot == 0 && v.section.is_none() && v.section_line.is_none() && v.detail.is_none());
+    let usable =
+        |i: usize| app.drawing.placed.get(i).is_some_and(|v| v.rot == 0 && v.section.is_none() && v.section_line.is_none() && v.detail.is_none());
     let pictorial = |i: usize| app.drawing.placed.get(i).is_some_and(|v| v.view >= 6 || v.custom.is_some());
     let bx = sheet
         .boxes
@@ -1857,7 +1858,13 @@ fn auto_balloons(app: &mut SolveApp) -> Result<usize, String> {
         .copied()
         .ok_or("Place a plain view first (not a section or a detail), then add the balloons")?;
     let paper = (sheet.width, sheet.height);
-    let k = sheet.scales.iter().find(|s| s.0 == bx.0).map(|s| s.1).filter(|k| *k > 0.0 && k.is_finite()).ok_or("the view has no scale yet: Update the drawing")?;
+    let k = sheet
+        .scales
+        .iter()
+        .find(|s| s.0 == bx.0)
+        .map(|s| s.1)
+        .filter(|k| *k > 0.0 && k.is_finite())
+        .ok_or("the view has no scale yet: Update the drawing")?;
     let (cx, cy) = sheet.centres.iter().find(|s| s.0 == bx.0).map(|s| (s.1, s.2)).ok_or("the view is not drawn yet: Update the drawing")?;
     let (yaw, pitch) = app.drawing.placed.get(bx.0).map(view_angles).unwrap_or((0.0, 0.0));
     let (right, up, _) = Camera { yaw, pitch, ..Default::default() }.basis();
@@ -1876,7 +1883,8 @@ fn auto_balloons(app: &mut SolveApp) -> Result<usize, String> {
     let mut marks: Vec<(String, Pos2)> = Vec::new();
     for row in rows.iter().take(200) {
         let item = row.get("item").map(|i| i.to_string().trim_matches('"').to_string()).unwrap_or_default();
-        let comps: Vec<u64> = row.get("components").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        let comps: Vec<u64> =
+            row.get("components").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
         // The part's first placement, at any depth (a screw placed four times is ballooned once).
         let at = comps.iter().find_map(|c| {
             // Its whole path from the design down: a part inside a subassembly is found too.
@@ -1906,7 +1914,8 @@ fn auto_balloons(app: &mut SolveApp) -> Result<usize, String> {
             .take(40)
             .map(|r| {
                 let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                let description = [text("description"), text("part_number"), text("definition")].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+                let description =
+                    [text("description"), text("part_number"), text("definition")].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
                 let material = r.get("properties").and_then(|p| p.get("material")).and_then(Value::as_str).unwrap_or("").to_string();
                 let item = r.get("item").map(|i| i.to_string().trim_matches('"').to_string()).unwrap_or_default();
                 let count = r.get("count").map(|c| c.to_string()).unwrap_or_default();
@@ -4105,7 +4114,8 @@ pub(crate) fn keep_in_design(app: &mut SolveApp) {
     }
     let pages = app.drawing.all_pages();
     let any = pages.iter().any(|p| {
-        p.get("views").and_then(Value::as_array).is_some_and(|v| !v.is_empty()) || p.get("dims").and_then(Value::as_array).is_some_and(|v| !v.is_empty())
+        p.get("views").and_then(Value::as_array).is_some_and(|v| !v.is_empty())
+            || p.get("dims").and_then(Value::as_array).is_some_and(|v| !v.is_empty())
     });
     if !any {
         return;

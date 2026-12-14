@@ -1189,7 +1189,10 @@ fn measure_rows(app: &SolveApp, ui: &mut egui::Ui, r: Option<&Value>, show: &mut
             Some("vertex" | "sketch_point") => {
                 // From a moved WCS's origin, along its axes.
                 let p = &it["position"];
-                let at = crate::dialogs_move::world_to_wcs(app, solidcraft_engine::geom::Vec3::new(p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0), p[2].as_f64().unwrap_or(0.0)));
+                let at = crate::dialogs_move::world_to_wcs(
+                    app,
+                    solidcraft_engine::geom::Vec3::new(p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0), p[2].as_f64().unwrap_or(0.0)),
+                );
                 let (x, y, z) = (json!(at.x), json!(at.y), json!(at.z));
                 lines.push(format!("{}  {}, {}, {}", tr("measure.at"), mm(&x), mm(&y), mm(&z)));
             }
