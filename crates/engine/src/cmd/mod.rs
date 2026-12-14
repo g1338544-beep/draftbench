@@ -39,6 +39,7 @@ mod edit;
 mod face;
 mod features;
 mod features_more;
+pub mod frame;
 mod layers;
 pub mod mech;
 pub mod mold;
@@ -285,6 +286,7 @@ pub fn command_specs() -> Vec<&'static CommandSpec> {
     v.extend(cf::COMMANDS.iter());
     v.extend(mold::COMMANDS.iter());
     v.extend(mech::COMMANDS.iter());
+    v.extend(frame::COMMANDS.iter());
     v.extend(motion_kit::COMMANDS.iter());
     v.extend(surface_analysis::COMMANDS.iter());
     v.extend(surface_boundary::COMMANDS.iter());
