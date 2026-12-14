@@ -535,6 +535,8 @@ pub struct Stock {
     /// The top of the raw stock (above Z0 when the top is to be faced).
     pub top: f64,
     pub h: Vec<f32>,
+    /// The tool that last cut each cell (0: not cut), for showing the faces by tool.
+    pub by: Vec<u32>,
     /// Cells the tool may not go below the top in (the part), else empty.
     pub keep: Vec<bool>,
     /// Problems found: (program line, what, where).
@@ -551,7 +553,18 @@ impl Stock {
         let cell = ((w * h / MAX_CELLS as f64).sqrt()).max(0.05);
         let nx = ((w / cell).ceil() as usize).max(1);
         let ny = ((h / cell).ceil() as usize).max(1);
-        Stock { lo, cell, nx, ny, bottom: -thickness.abs().max(0.1), top: 0.0, h: vec![0.0; nx * ny], keep: Vec::new(), alarms: Vec::new() }
+        Stock {
+            lo,
+            cell,
+            nx,
+            ny,
+            bottom: -thickness.abs().max(0.1),
+            top: 0.0,
+            h: vec![0.0; nx * ny],
+            by: vec![0; nx * ny],
+            keep: Vec::new(),
+            alarms: Vec::new(),
+        }
     }
 
     pub fn centre(&self, i: usize, j: usize) -> Vec2 {
@@ -601,13 +614,26 @@ impl Stock {
                 let p = self.centre(i, j);
                 let t = if l2 > 1e-18 { ((p - pa).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
                 let q = pa + ab * t;
-                let Some(lift) = c.lift(p.dist(q)) else { continue };
-                // The lowest the tip gets while this cell is under the cutter (a plunge goes
-                // all the way down where it is).
+                if c.lift(p.dist(q)).is_none() {
+                    continue;
+                }
+                // The lowest the cutter's bottom gets over this cell while it passes: the tip's
+                // height plus its shape's lift at the cell, along the stretch of the move the
+                // cell is under the cutter (a plunge goes all the way down where it is).
                 let dt = if l2 > 1e-18 { r / l2.sqrt() } else { 1.0 };
                 let (ta, tb) = ((t - dt).max(0.0), (t + dt).min(1.0));
-                let zmin = (a[2] + (b[2] - a[2]) * ta).min(a[2] + (b[2] - a[2]) * tb);
-                let z = (zmin + lift) as f32;
+                let mut zmin = f64::INFINITY;
+                for k in 0..=8 {
+                    let u = ta + (tb - ta) * f64::from(k) / 8.0;
+                    let at = pa + ab * u;
+                    if let Some(lift) = c.lift(p.dist(at)) {
+                        zmin = zmin.min(a[2] + (b[2] - a[2]) * u + lift);
+                    }
+                }
+                if !zmin.is_finite() {
+                    continue;
+                }
+                let z = zmin as f32;
                 let k = j * self.nx + i;
                 let Some(cur) = self.h.get(k).copied() else { continue };
                 // A cell cut right through is air: nothing to hit there.
@@ -621,6 +647,9 @@ impl Stock {
                     }
                     if let Some(h) = self.h.get_mut(k) {
                         *h = z.max(self.bottom as f32 - 0.001);
+                    }
+                    if let Some(by) = self.by.get_mut(k) {
+                        *by = s.tool.max(1);
                     }
                 }
             }
@@ -688,21 +717,88 @@ impl Bar {
 }
 
 /// How the stock is held on a mill: on two parallels, clamped down at its edges by strap
-/// clamps (strap, stud and nut, step block), the parallels on the table.
+/// clamps (strap, stud in a T-slot and nut, step block under the heel), the parallels on the
+/// table; or in a vise.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fixture {
-    /// Clamps: along X at, the stock's edge they hold (its Y), and which way they point (-1 at
-    /// the near edge, +1 at the far one).
-    pub clamps: Vec<(f64, f64, f64)>,
+    /// The strap clamps.
+    pub clamps: Vec<Clamp>,
     /// Parallels under the stock: the Y of each one's middle (12 wide, the length of the stock).
     pub parallels: Vec<f64>,
+    /// The stock: X and Y from and to, its top.
     pub x0: f64,
     pub x1: f64,
+    pub y0: f64,
+    pub y1: f64,
+    pub top: f64,
     /// The stock's underside; the table is a parallel's height below it (and a vise's base).
     pub bottom: f64,
+    /// The middle of one of the table's T-slots (they run along X, [`SLOT_PITCH`] apart): the
+    /// stock is set square on the table, its middle over a slot.
+    pub slot_y: f64,
     /// Held in a vise instead of by clamps.
     pub vise: Option<Vise>,
 }
+
+/// A strap clamp as it stands: its nose on the stock at `nose`, the strap out along `dir` (a
+/// unit vector, away from the stock) over the stud (`stud` from the nose, in a T-slot) to the
+/// step block under its heel (`heel` from the nose).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clamp {
+    pub nose: Vec2,
+    pub dir: Vec2,
+    pub stud: f64,
+    pub heel: f64,
+}
+
+impl Clamp {
+    pub fn stud_at(&self) -> Vec2 {
+        self.nose + self.dir * self.stud
+    }
+    pub fn heel_at(&self) -> Vec2 {
+        self.nose + self.dir * self.heel
+    }
+}
+
+/// A side of the stock (seen from above, X to the right, Y away from the operator).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    /// Towards the operator (−Y).
+    #[default]
+    Front,
+    Back,
+    Left,
+    Right,
+}
+
+impl Side {
+    pub const ALL: [Side; 4] = [Side::Front, Side::Back, Side::Left, Side::Right];
+    pub fn label(self) -> &'static str {
+        match self {
+            Side::Front => "Front",
+            Side::Back => "Back",
+            Side::Left => "Left",
+            Side::Right => "Right",
+        }
+    }
+}
+
+/// Where a clamp is put: on which side of the stock, how far along that side (mm from its left
+/// or front end), turned how far from square to the side (degrees, anticlockwise; up to 60 either
+/// way, as 45 to hold a corner).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClampSpec {
+    pub side: Side,
+    pub along: f64,
+    pub angle: f64,
+}
+
+/// The T-slots' pitch, how far a strap's nose reaches onto the stock, how close to the stock a
+/// stud can stand (its nut and washer clear of the edge) and a strap's half width.
+pub const SLOT_PITCH: f64 = 63.0;
+pub const CLAMP_NOSE: f64 = 12.0;
+const STUD_GAP: f64 = 16.0;
+const STRAP_HW: f64 = 11.0;
 
 /// A machine vise across the stock: its jaws on the two long sides (at `y0` and `y1`), `width`
 /// along X round `xc`, their tops at `jaw_top`.
@@ -761,13 +857,18 @@ impl Fixture {
     pub fn boxes(&self) -> Vec<([f64; 3], [f64; 3], &'static str)> {
         let mut out = Vec::new();
         let tt = self.table_top();
-        for (x, edge, dir) in &self.clamps {
-            let (ya, yb) = if *dir > 0.0 { (edge - 18.0, edge + 55.0) } else { (edge - 55.0, edge + 18.0) };
-            out.push(([x - 11.0, ya, 0.5], [x + 11.0, yb, 10.0], "clamp"));
-            let sy = edge + dir * 22.0;
-            out.push(([x - 9.0, sy - 9.0, tt], [x + 9.0, sy + 9.0, 28.0], "clamp stud and nut"));
-            let by = edge + dir * 48.0;
-            out.push(([x - 12.0, by - 8.0, tt], [x + 12.0, by + 8.0, 0.5], "clamp block"));
+        let top = self.top;
+        for c in &self.clamps {
+            // The strap in short pieces along it (it may lie at an angle).
+            let n = ((c.heel + 16.0) / 8.0).ceil().clamp(1.0, 60.0) as usize;
+            for k in 0..=n {
+                let p = c.nose + c.dir * (-4.0 + (c.heel + 16.0) * k as f64 / n as f64);
+                out.push(([p.x - STRAP_HW, p.y - STRAP_HW, top + 0.5], [p.x + STRAP_HW, p.y + STRAP_HW, top + 10.5], "clamp"));
+            }
+            let s = c.stud_at();
+            out.push(([s.x - 9.0, s.y - 9.0, tt], [s.x + 9.0, s.y + 9.0, top + 28.0], "clamp stud and nut"));
+            let h = c.heel_at();
+            out.push(([h.x - 12.0, h.y - 12.0, tt], [h.x + 12.0, h.y + 12.0, top + 0.5], "clamp block"));
         }
         let pb = self.bottom - PARALLEL_H;
         for y in &self.parallels {
@@ -785,8 +886,8 @@ impl Fixture {
     /// The stock held in a vise: the jaws on its long sides, low enough that the deepest cut
     /// near them clears them by 3 mm (holding at least 6 mm of the stock), on parallels clear
     /// of what is cut through.
-    pub fn in_vise(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64) -> Fixture {
-        let mut f = Fixture { clamps: Vec::new(), parallels: Vec::new(), x0: lo.x, x1: hi.x, bottom, vise: None };
+    pub fn in_vise(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64, top: f64) -> Fixture {
+        let mut f = Fixture::bare(lo, hi, bottom, top);
         f.parallels = Fixture::parallels_for(segs, radius, lo, hi, bottom);
         let near = |s: &&Seg| {
             let r = radius(s.tool) + 15.0;
@@ -826,12 +927,105 @@ impl Fixture {
         out
     }
 
-    /// A setup for stock from `lo` to `hi` (`bottom` deep) that keeps clear of the moves: two
-    /// clamps on each long edge where no move comes near, and parallels where nothing is cut through.
-    pub fn place(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64) -> Fixture {
-        let mut f = Fixture { clamps: Vec::new(), parallels: Vec::new(), x0: lo.x, x1: hi.x, bottom, vise: None };
-        // Moves low enough to meet a clamp (its nut is 28 high).
-        let low: Vec<&Seg> = segs.iter().filter(|s| s.a[2].min(s.b[2]) < 30.0).take(200_000).collect();
+    /// The stock on the table with nothing holding it yet.
+    pub fn bare(lo: Vec2, hi: Vec2, bottom: f64, top: f64) -> Fixture {
+        Fixture {
+            clamps: Vec::new(),
+            parallels: Vec::new(),
+            x0: lo.x,
+            x1: hi.x,
+            y0: lo.y,
+            y1: hi.y,
+            top,
+            bottom,
+            slot_y: (lo.y + hi.y) / 2.0,
+            vise: None,
+        }
+    }
+
+    /// The length of a side of the stock.
+    pub fn side_len(&self, side: Side) -> f64 {
+        match side {
+            Side::Front | Side::Back => self.x1 - self.x0,
+            Side::Left | Side::Right => self.y1 - self.y0,
+        }
+    }
+
+    /// The clamp a spec puts on the stock, its stud in a T-slot: a strap square to a slot runs
+    /// out to the first slot clear of the edge; one along a slot (on the left or right side)
+    /// lies over a slot, its place along the side moved onto the nearest one. None when no slot
+    /// can be reached (a strap at most 150 to its stud).
+    pub fn clamp_from(&self, spec: ClampSpec) -> Option<Clamp> {
+        let (start, along, out) = match spec.side {
+            Side::Front => (Vec2::new(self.x0, self.y0), Vec2::X, Vec2::new(0.0, -1.0)),
+            Side::Back => (Vec2::new(self.x0, self.y1), Vec2::X, Vec2::Y),
+            Side::Left => (Vec2::new(self.x0, self.y0), Vec2::Y, Vec2::new(-1.0, 0.0)),
+            Side::Right => (Vec2::new(self.x1, self.y0), Vec2::Y, Vec2::X),
+        };
+        let len = self.side_len(spec.side);
+        if !(len > 2.0 * STRAP_HW) || !spec.along.is_finite() || !spec.angle.is_finite() {
+            return None;
+        }
+        let a = spec.angle.clamp(-60.0, 60.0).to_radians();
+        let mut dir = Vec2::new(out.x * a.cos() - out.y * a.sin(), out.x * a.sin() + out.y * a.cos());
+        let mut at = spec.along.clamp(STRAP_HW, len - STRAP_HW);
+        let slot = |k: f64| self.slot_y + k * SLOT_PITCH;
+        // How far along the strap it takes to clear the edge by the stud's gap.
+        let out_dot = dir.dot(out).max(0.3);
+        let min_t = (CLAMP_NOSE + STUD_GAP) / out_dot;
+        let stud = if dir.y.abs() < 0.05 {
+            // Along a slot: the strap lies over the nearest slot that crosses this side.
+            dir = out;
+            let y = start.y + at;
+            let k = ((y - self.slot_y) / SLOT_PITCH).round();
+            let ys = [k, k - 1.0, k + 1.0]
+                .into_iter()
+                .map(slot)
+                .filter(|y| *y >= self.y0 + STRAP_HW && *y <= self.y1 - STRAP_HW)
+                .min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))?;
+            at = ys - start.y;
+            min_t
+        } else {
+            let nose_y = (start + along * at - out * CLAMP_NOSE).y;
+            // The first slot at least `min_t` out along the strap.
+            let y_min = nose_y + dir.y * min_t;
+            let k = if dir.y > 0.0 { ((y_min - self.slot_y) / SLOT_PITCH).ceil() } else { ((y_min - self.slot_y) / SLOT_PITCH).floor() };
+            (slot(k) - nose_y) / dir.y
+        };
+        if !(min_t - 1e-6..=150.0).contains(&stud) {
+            return None;
+        }
+        let nose = start + along * at - out * CLAMP_NOSE;
+        // The heel as far past the stud as the stud is from the nose (the stud nearer the work).
+        Some(Clamp { nose, dir, stud, heel: stud + stud.max(35.0) })
+    }
+
+    /// The setup with these clamps put by hand (each moved onto a slot as it must be; one that
+    /// cannot reach a slot is left out), on parallels clear of what is cut through.
+    pub fn with_clamps(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64, top: f64, specs: &[ClampSpec]) -> Fixture {
+        let mut f = Fixture::bare(lo, hi, bottom, top);
+        f.clamps = specs.iter().filter_map(|c| f.clamp_from(*c)).take(16).collect();
+        f.parallels = Fixture::parallels_for(segs, radius, lo, hi, bottom);
+        f
+    }
+
+    /// A setup for stock from `lo` to `hi` (`bottom` deep, its top at `top`) that keeps clear of
+    /// the moves: two clamps on each long side where no move comes near, square to the side, their
+    /// studs in the slots, and parallels where nothing is cut through. With `specs` the clamps
+    /// chosen (see [`Fixture::auto_specs`]).
+    pub fn place(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64, top: f64) -> Fixture {
+        let mut f = Fixture::bare(lo, hi, bottom, top);
+        let specs = f.auto_specs(segs, radius);
+        f.clamps = specs.iter().filter_map(|c| f.clamp_from(*c)).collect();
+        f.parallels = Fixture::parallels_for(segs, radius, lo, hi, bottom);
+        f
+    }
+
+    /// Where the clamps go left to itself: on the two long sides, two on each, each in the place
+    /// along its half of the side that keeps clearest of the moves.
+    pub fn auto_specs(&self, segs: &[Seg], radius: &dyn Fn(u32) -> f64) -> Vec<ClampSpec> {
+        // Moves low enough to meet a clamp (its nut stands 28 over the top).
+        let low: Vec<&Seg> = segs.iter().filter(|s| s.a[2].min(s.b[2]) < self.top + 30.0).take(200_000).collect();
         let clearance = |boxes: &[([f64; 3], [f64; 3], &str)]| {
             let mut best = f64::INFINITY;
             for s in &low {
@@ -847,30 +1041,35 @@ impl Fixture {
             }
             best
         };
-        let (w, step) = (hi.x - lo.x, ((hi.x - lo.x) / 60.0).max(2.0));
-        for (edge, dir) in [(lo.y, -1.0), (hi.y, 1.0)] {
-            // The clearest place in each half of the edge.
-            for (from, to) in [(lo.x + 20.0, lo.x + w / 2.0), (lo.x + w / 2.0, hi.x - 20.0)] {
-                let mut best: Option<(f64, f64)> = None;
+        let sides = if self.y1 - self.y0 > (self.x1 - self.x0) * 1.2 { [Side::Left, Side::Right] } else { [Side::Front, Side::Back] };
+        let mut out = Vec::new();
+        for side in sides {
+            let len = self.side_len(side);
+            let step = (len / 60.0).max(2.0);
+            for (from, to) in [(20.0f64.min(len / 4.0), len / 2.0), (len / 2.0, len - 20.0f64.min(len / 4.0))] {
+                let mut best: Option<(ClampSpec, f64)> = None;
                 let mut x = from;
                 while x <= to + 1e-9 {
-                    let one = Fixture { clamps: vec![(x, edge, dir)], parallels: Vec::new(), ..f.clone() };
-                    let c = clearance(&one.boxes());
-                    // Prefer clear, then near the middle of the half.
-                    let score = c.min(15.0) - (x - (from + to) / 2.0).abs() * 0.001;
-                    if best.is_none_or(|b| score > b.1) {
-                        best = Some((x, score));
+                    let spec = ClampSpec { side, along: x, angle: 0.0 };
+                    if let Some(c) = self.clamp_from(spec) {
+                        let one = Fixture { clamps: vec![c], parallels: Vec::new(), vise: None, ..self.clone() };
+                        let c = clearance(&one.boxes());
+                        // Prefer clear, then near the middle of the half.
+                        let score = c.min(15.0) - (x - (from + to) / 2.0).abs() * 0.001;
+                        if best.is_none_or(|b| score > b.1) {
+                            best = Some((spec, score));
+                        }
                     }
                     x += step;
                 }
-                if let Some((x, _)) = best {
-                    f.clamps.push((x, edge, dir));
+                if let Some((spec, _)) = best
+                    && !out.iter().any(|o: &ClampSpec| o.side == spec.side && self.clamp_from(*o) == self.clamp_from(spec))
+                {
+                    out.push(spec);
                 }
             }
         }
-        // Parallels: under the stock, clear of what is cut through it.
-        f.parallels = Fixture::parallels_for(segs, radius, lo, hi, bottom);
-        f
+        out
     }
 
     /// Every move that would hit the setup: the tool (`r`, `stick` out of its holder) or its
@@ -985,20 +1184,56 @@ mod tests {
     }
 
     #[test]
+    fn a_clamp_put_by_hand_stands_in_a_slot_at_any_angle_on_the_stock_top() {
+        // Stock 120 × 80, 30 deep, its top 1 over Z0 (the face to come off).
+        let (lo, hi) = (Vec2::new(0.0, 0.0), Vec2::new(120.0, 80.0));
+        let f = Fixture::with_clamps(&[], &|_| 5.0, lo, hi, -29.0, 1.0, &[]);
+        let on_slot = |p: Vec2| {
+            let k = (p.y - f.slot_y) / SLOT_PITCH;
+            (k - k.round()).abs() < 1e-9
+        };
+        // Square to the front, and turned 45 to hold a corner: the stud in a slot, out past the edge.
+        for angle in [0.0, 45.0, -45.0, 30.0] {
+            let c = f.clamp_from(ClampSpec { side: Side::Front, along: 15.0, angle }).unwrap();
+            assert!(on_slot(c.stud_at()) && c.stud_at().y < -15.0, "{angle}: {c:?}");
+            assert!((c.dir.angle().to_degrees() - (-90.0 + angle)).abs() < 1e-6, "{angle}: {c:?}");
+            assert!(c.nose.y > 0.0 && c.heel > c.stud);
+        }
+        // On the left side the strap lies along a slot: it is moved onto the nearest one.
+        let c = f.clamp_from(ClampSpec { side: Side::Left, along: 10.0, angle: 0.0 }).unwrap();
+        assert!(on_slot(c.nose) && (c.dir.x + 1.0).abs() < 1e-9, "{c:?}");
+        // The strap stands on the stock's top, not into it.
+        let f = Fixture { clamps: vec![c], ..f };
+        let strap = f.boxes().into_iter().find(|b| b.2 == "clamp").unwrap();
+        assert!((strap.0[2] - 1.5).abs() < 1e-9, "{strap:?}");
+        // Nonsense is refused, not a panic.
+        assert!(f.clamp_from(ClampSpec { side: Side::Back, along: f64::NAN, angle: 0.0 }).is_none());
+    }
+
+    #[test]
     fn the_setup_keeps_clear_of_the_moves_and_catches_a_bad_one() {
         // A profile round a 100 × 60 plate (tool Ø10, the path 5 out), 12.5 deep through 12 mm stock.
         let mut code = String::from("T01 M06\nS3000 M03\nG00 X-5. Y-5. Z10.\nG01 Z-12.5 F300\n");
         code.push_str("G01 X105. F600\nG01 Y65.\nG01 X-5.\nG01 Y-5.\nG00 Z10.\n");
         let sim = read(&code, SimKind::Mill, &machine());
         let (lo, hi) = (Vec2::new(-40.0, -40.0), Vec2::new(140.0, 100.0));
-        let f = Fixture::place(&sim.segs, &|_| 5.0, lo, hi, -12.0);
+        let f = Fixture::place(&sim.segs, &|_| 5.0, lo, hi, -12.0, 0.0);
         assert_eq!((f.clamps.len(), f.parallels.len()), (4, 2));
+        // Every stud stands in a slot, clear of the stock, the nose on the stock.
+        for c in &f.clamps {
+            let s = c.stud_at();
+            let k = (s.y - f.slot_y) / SLOT_PITCH;
+            assert!((k - k.round()).abs() < 1e-9, "{c:?}");
+            assert!(s.y < lo.y - 15.0 || s.y > hi.y + 15.0, "{c:?}");
+            assert!(c.nose.y > lo.y && c.nose.y < hi.y, "{c:?}");
+        }
         let alarms = f.check(&sim.segs, &|_| (5.0, 40.0, 25.0), (lo, hi));
         assert!(alarms.is_empty(), "{alarms:?} {f:?}");
         // The path 0.5 below the stock is over the table's top by the parallels' height.
         assert!(f.table_top() < -12.5);
         // A clamp put on the path is hit; a tool that runs into the table is caught.
-        let bad = Fixture { clamps: vec![(50.0, -40.0, -1.0)], parallels: vec![], ..f.clone() };
+        let near = f.clamp_from(ClampSpec { side: Side::Front, along: 90.0, angle: 0.0 }).unwrap();
+        let bad = Fixture { clamps: vec![near], parallels: vec![], ..f.clone() };
         let mut code2 = code.clone();
         code2.push_str("G00 X50. Y-30.\nG01 Z-50. F100\n");
         let sim2 = read(&code2, SimKind::Mill, &machine());
@@ -1006,12 +1241,12 @@ mod tests {
         assert!(a2.iter().any(|a| a.2 == "tool hits the clamp"), "{a2:?}");
         assert!(a2.iter().any(|a| a.2 == "tool cuts into the table"), "{a2:?}");
         // In a vise the jaws sit low enough for the cut near them; a cut through near a jaw hits it.
-        let v = Fixture::in_vise(&sim.segs, &|_| 5.0, lo, hi, -12.0);
+        let v = Fixture::in_vise(&sim.segs, &|_| 5.0, lo, hi, -12.0, 0.0);
         let jaw = v.vise.map_or(0.0, |j| j.jaw_top);
         // Nothing is cut near the jaws here: they come up to 3 mm under the top.
         assert!((jaw + 3.0).abs() < 1e-9, "{jaw}");
         assert!(v.check(&sim.segs, &|_| (5.0, 40.0, 25.0), (lo, hi)).is_empty());
-        let close = Fixture::in_vise(&sim.segs, &|_| 5.0, Vec2::new(-40.0, -8.0), Vec2::new(140.0, 68.0), -12.0);
+        let close = Fixture::in_vise(&sim.segs, &|_| 5.0, Vec2::new(-40.0, -8.0), Vec2::new(140.0, 68.0), -12.0, 0.0);
         let a4 = close.check(&sim.segs, &|_| (5.0, 40.0, 25.0), (lo, hi));
         assert!(a4.iter().any(|a| a.2 == "tool hits the vise jaw"), "{a4:?}");
         // A short tool down a deep cut: its holder goes below the top.

@@ -163,20 +163,39 @@ impl CamTool {
     /// A tool of `kind` and diameter with the usual shape for it.
     pub fn new(number: u32, kind: ToolType, diameter: f64) -> CamTool {
         let d = diameter;
-        let base = CamTool { number, kind, diameter: d, flute_length: (d * 2.5).max(3.0), stickout: (d * 4.0).clamp(15.0, 120.0), ..CamTool::default() };
+        let base =
+            CamTool { number, kind, diameter: d, flute_length: (d * 2.5).max(3.0), stickout: (d * 4.0).clamp(15.0, 120.0), ..CamTool::default() };
         let t = match kind {
             ToolType::FlatMill => CamTool { flutes: if d < 6.0 { 2 } else { 3 }, ..base },
             ToolType::BallMill => CamTool { flutes: 2, corner_radius: d / 2.0, ..base },
             ToolType::BullMill => CamTool { flutes: 4, corner_radius: (d * 0.1).max(0.2), ..base },
-            ToolType::FaceMill => {
-                CamTool { flutes: 5, flute_length: 6.0, stickout: 50.0, holder: "Face mill arbor".into(), holder_diameter: d * 0.6, holder_length: 40.0, ..base }
-            }
+            ToolType::FaceMill => CamTool {
+                flutes: 5,
+                flute_length: 6.0,
+                stickout: 50.0,
+                holder: "Face mill arbor".into(),
+                holder_diameter: d * 0.6,
+                holder_length: 40.0,
+                ..base
+            },
             ToolType::ChamferMill => CamTool { flutes: 4, tip_angle: 90.0, ..base },
             ToolType::Drill => CamTool { grade: Grade::Hss, flutes: 2, flute_length: d * 8.0, stickout: d * 10.0 + 10.0, tip_angle: 118.0, ..base },
             ToolType::SpotDrill => CamTool { grade: Grade::Hss, flutes: 2, tip_angle: 90.0, flute_length: d, stickout: 30.0, ..base },
-            ToolType::Tap => CamTool { grade: Grade::Hss, flutes: 3, pitch: metric_pitch(d), flute_length: d * 2.0, stickout: d * 6.0 + 20.0, holder: "Tapping chuck".into(), ..base },
-            ToolType::Turning => CamTool { flutes: 1, corner_radius: d / 2.0, holder: "Turning holder".into(), holder_diameter: 25.0, holder_length: 100.0, ..base },
-            ToolType::Laser | ToolType::Plasma => CamTool { flutes: 0, holder: "Cutting head".into(), holder_diameter: 30.0, holder_length: 80.0, ..base },
+            ToolType::Tap => CamTool {
+                grade: Grade::Hss,
+                flutes: 3,
+                pitch: metric_pitch(d),
+                flute_length: d * 2.0,
+                stickout: d * 6.0 + 20.0,
+                holder: "Tapping chuck".into(),
+                ..base
+            },
+            ToolType::Turning => {
+                CamTool { flutes: 1, corner_radius: d / 2.0, holder: "Turning holder".into(), holder_diameter: 25.0, holder_length: 100.0, ..base }
+            }
+            ToolType::Laser | ToolType::Plasma => {
+                CamTool { flutes: 0, holder: "Cutting head".into(), holder_diameter: 30.0, holder_length: 80.0, ..base }
+            }
         };
         CamTool { name: t.default_name(), ..t }
     }
@@ -221,8 +240,21 @@ impl CamTool {
 
 /// The coarse ISO metric pitch of a thread (M3 0.5 … M24 3), else a tenth of the size.
 pub fn metric_pitch(d: f64) -> f64 {
-    const COARSE: [(f64, f64); 13] =
-        [(2.0, 0.4), (2.5, 0.45), (3.0, 0.5), (4.0, 0.7), (5.0, 0.8), (6.0, 1.0), (8.0, 1.25), (10.0, 1.5), (12.0, 1.75), (14.0, 2.0), (16.0, 2.0), (20.0, 2.5), (24.0, 3.0)];
+    const COARSE: [(f64, f64); 13] = [
+        (2.0, 0.4),
+        (2.5, 0.45),
+        (3.0, 0.5),
+        (4.0, 0.7),
+        (5.0, 0.8),
+        (6.0, 1.0),
+        (8.0, 1.25),
+        (10.0, 1.5),
+        (12.0, 1.75),
+        (14.0, 2.0),
+        (16.0, 2.0),
+        (20.0, 2.5),
+        (24.0, 3.0),
+    ];
     COARSE.iter().find(|(m, _)| (m - d).abs() < 0.05).map_or((d / 10.0 * 100.0).round() / 100.0, |(_, p)| *p)
 }
 

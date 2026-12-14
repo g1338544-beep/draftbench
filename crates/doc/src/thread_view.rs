@@ -57,7 +57,10 @@ pub fn on_face(t: &ThreadInfo, a: Vec3, b: Vec3, c: Vec3) -> bool {
 /// it, and a ring at each end of the teeth. `None` when the thread is not drawn this way or its
 /// sizes are not usable.
 pub fn thread_mesh(t: &ThreadInfo, wall: (f64, f64)) -> Option<Mesh> {
-    if !t.shown || !(t.pitch > 1e-3 && t.radius > 1e-3 && t.end > t.start) || ![t.pitch, t.radius, t.start, t.end, wall.0, wall.1].iter().all(|v| v.is_finite()) {
+    if !t.shown
+        || !(t.pitch > 1e-3 && t.radius > 1e-3 && t.end > t.start)
+        || ![t.pitch, t.radius, t.start, t.end, wall.0, wall.1].iter().all(|v| v.is_finite())
+    {
         return None;
     }
     let k = *t.axis;

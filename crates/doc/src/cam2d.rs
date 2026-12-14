@@ -71,11 +71,101 @@ pub struct CamStock {
     pub round: f64,
     /// A flat part's height (mm) when it is not a 3D model (the thickness Auto CAM was given).
     pub height: f64,
+    /// Where the program's zero (G54) is set: X0 Y0, Z0, and the point for `custom` (the drawing's
+    /// X, Y and Z, the part's top at Z 0).
+    pub zero_xy: ZeroXy,
+    pub zero_z: ZeroZ,
+    pub zero_at: [f64; 3],
 }
 
 impl Default for CamStock {
     fn default() -> Self {
-        CamStock { fixed: false, side: 2.5, top: 1.0, bottom: 8.0, size: [0.0; 3], round: 1.0, height: 0.0 }
+        CamStock {
+            fixed: false,
+            side: 2.5,
+            top: 1.0,
+            bottom: 8.0,
+            size: [0.0; 3],
+            round: 1.0,
+            height: 0.0,
+            zero_xy: ZeroXy::default(),
+            zero_z: ZeroZ::default(),
+            zero_at: [0.0; 3],
+        }
+    }
+}
+
+/// Where X0 Y0 of the program (G54) is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZeroXy {
+    /// The drawing's (model's) origin.
+    #[default]
+    Drawing,
+    /// Chosen for the holding: in a vise the stock's back left corner (against the fixed jaw),
+    /// on clamps its front left corner.
+    Auto,
+    StockCentre,
+    StockFrontLeft,
+    StockFrontRight,
+    StockBackLeft,
+    StockBackRight,
+    PartCentre,
+    /// `zero_at`'s X and Y.
+    Custom,
+}
+
+/// Where Z0 of the program is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZeroZ {
+    /// The part's top (the stock above it faced off).
+    #[default]
+    PartTop,
+    /// The stock's top as sawn (touched off straight on it).
+    StockTop,
+    /// The stock's underside (on the parallels).
+    StockBottom,
+    /// `zero_at`'s Z.
+    Custom,
+}
+
+impl ZeroXy {
+    pub const ALL: [ZeroXy; 9] = [
+        ZeroXy::Auto,
+        ZeroXy::Drawing,
+        ZeroXy::StockCentre,
+        ZeroXy::StockFrontLeft,
+        ZeroXy::StockFrontRight,
+        ZeroXy::StockBackLeft,
+        ZeroXy::StockBackRight,
+        ZeroXy::PartCentre,
+        ZeroXy::Custom,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            ZeroXy::Drawing => "the drawing's origin",
+            ZeroXy::Auto => "auto (by the holding)",
+            ZeroXy::StockCentre => "the stock's centre",
+            ZeroXy::StockFrontLeft => "the stock's front left corner",
+            ZeroXy::StockFrontRight => "the stock's front right corner",
+            ZeroXy::StockBackLeft => "the stock's back left corner",
+            ZeroXy::StockBackRight => "the stock's back right corner",
+            ZeroXy::PartCentre => "the part's centre",
+            ZeroXy::Custom => "a point (X, Y)",
+        }
+    }
+}
+
+impl ZeroZ {
+    pub const ALL: [ZeroZ; 4] = [ZeroZ::PartTop, ZeroZ::StockTop, ZeroZ::StockBottom, ZeroZ::Custom];
+    pub fn label(self) -> &'static str {
+        match self {
+            ZeroZ::PartTop => "the part's top",
+            ZeroZ::StockTop => "the stock's top",
+            ZeroZ::StockBottom => "the stock's underside",
+            ZeroZ::Custom => "a height (Z)",
+        }
     }
 }
 
@@ -109,6 +199,9 @@ impl CamStock {
         if !(ok(self.side, 100.0) && ok(self.top, 50.0) && ok(self.bottom, 200.0) && ok(self.round, 100.0) && ok(self.height, 2000.0)) {
             return Err("the stock allowances must be 0 to 100 mm (top 50, under the part 200)".into());
         }
+        if !self.zero_at.iter().all(|v| v.is_finite() && v.abs() <= 10_000.0) {
+            return Err("the program's zero must be within 10 m of the drawing's origin".into());
+        }
         if self.fixed && !self.size.iter().all(|v| v.is_finite() && *v > 0.0 && *v <= 5000.0) {
             return Err("a fixed stock needs its length, width and height (mm)".into());
         }
@@ -124,9 +217,131 @@ impl CamStock {
         } else {
             (up(part.hi.x - part.lo.x + 2.0 * self.side), up(part.hi.y - part.lo.y + 2.0 * self.side), up(part.height + self.top + self.bottom))
         };
-        let top = if self.fixed { self.top } else { self.top + (h - (part.height + self.top + self.bottom)) / 2.0 };
+        // What rounding the height up adds goes under the part (more to grip), so the top to face
+        // off stays the allowance set.
+        let top = self.top;
         StockBox { lo: c - Vec2::new(w / 2.0, d / 2.0), hi: c + Vec2::new(w / 2.0, d / 2.0), top, bottom: top - h }
     }
+}
+
+impl CamStock {
+    /// Where the program's zero (G54) is, in the drawing's coordinates (the part's top at Z 0),
+    /// for stock `b` round `part`, held in a vise or not (for `auto`).
+    pub fn zero_point(&self, b: &StockBox, part: &PartBox, vise: bool) -> [f64; 3] {
+        let (lo, hi) = (b.lo, b.hi);
+        let (x, y) = match self.zero_xy {
+            ZeroXy::Drawing => (0.0, 0.0),
+            ZeroXy::Auto if vise => (lo.x, hi.y),
+            ZeroXy::Auto | ZeroXy::StockFrontLeft => (lo.x, lo.y),
+            ZeroXy::StockCentre => ((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0),
+            ZeroXy::StockFrontRight => (hi.x, lo.y),
+            ZeroXy::StockBackLeft => (lo.x, hi.y),
+            ZeroXy::StockBackRight => (hi.x, hi.y),
+            ZeroXy::PartCentre => ((part.lo.x + part.hi.x) / 2.0, (part.lo.y + part.hi.y) / 2.0),
+            ZeroXy::Custom => (self.zero_at[0], self.zero_at[1]),
+        };
+        let z = match self.zero_z {
+            ZeroZ::PartTop => 0.0,
+            ZeroZ::StockTop => b.top,
+            ZeroZ::StockBottom => b.bottom,
+            ZeroZ::Custom => self.zero_at[2],
+        };
+        [x, y, z]
+    }
+
+    /// Where X0 Y0 and Z0 are, in words for the setup.
+    pub fn zero_words(&self, vise: bool) -> (String, String) {
+        let xy = match self.zero_xy {
+            ZeroXy::Auto if vise => "the stock's back left corner (on the fixed jaw)".to_string(),
+            ZeroXy::Auto => ZeroXy::StockFrontLeft.label().to_string(),
+            ZeroXy::Custom => format!("X{} Y{} of the drawing", trim(self.zero_at[0]), trim(self.zero_at[1])),
+            k => k.label().to_string(),
+        };
+        let z = match self.zero_z {
+            ZeroZ::Custom => format!("Z{} of the drawing (the part's top is Z 0)", trim(self.zero_at[2])),
+            k => k.label().to_string(),
+        };
+        (xy, z)
+    }
+}
+
+/// The program moved to its zero: every absolute X, Y and Z (and a drilling cycle's R) less
+/// `off` (the zero in the drawing's coordinates). Comments, moves home (G28) and machine moves
+/// (G53) and incremental moves (G91) stay as they are.
+pub fn shift_program(code: &str, off: [f64; 3]) -> String {
+    if off.iter().all(|v| v.abs() < 1e-9) || !off.iter().all(|v| v.is_finite()) {
+        return code.to_string();
+    }
+    let mut out = String::with_capacity(code.len() + code.len() / 8);
+    let (mut abs, mut cycle) = (true, false);
+    for line in code.lines() {
+        // The words outside comments.
+        let mut words: Vec<(usize, usize)> = Vec::new();
+        let (mut depth, mut start) = (0usize, None::<usize>);
+        let b = line.as_bytes();
+        for (i, c) in line.char_indices() {
+            match c {
+                '(' => {
+                    if let Some(s0) = start.take() {
+                        words.push((s0, i));
+                    }
+                    depth += 1;
+                }
+                ')' => depth = depth.saturating_sub(1),
+                _ if depth == 0 && c.is_ascii_alphabetic() => {
+                    if let Some(s0) = start.take() {
+                        words.push((s0, i));
+                    }
+                    start = Some(i);
+                }
+                _ if depth == 0 && (c == ' ' || c == '\t') => {
+                    if let Some(s0) = start.take() {
+                        words.push((s0, i));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(s0) = start {
+            words.push((s0, b.len()));
+        }
+        let gs: Vec<u32> = words
+            .iter()
+            .filter(|(a, _)| b[*a].eq_ignore_ascii_case(&b'G'))
+            .filter_map(|(a, e)| line.get(a + 1..*e)?.parse::<f64>().ok())
+            .map(|v| v as u32)
+            .collect();
+        for g in &gs {
+            match g {
+                90 => abs = true,
+                91 => abs = false,
+                80 | 0..=3 => cycle = false,
+                73 | 74 | 76 | 81..=89 => cycle = true,
+                _ => {}
+            }
+        }
+        let keep = !abs || gs.iter().any(|g| matches!(g, 28 | 30 | 53 | 92));
+        let mut at = 0;
+        for (a, e) in &words {
+            let letter = b[*a].to_ascii_uppercase();
+            let k = match letter {
+                b'X' => Some(0),
+                b'Y' => Some(1),
+                b'Z' => Some(2),
+                b'R' if cycle => Some(2),
+                _ => None,
+            };
+            if let (false, Some(k), Some(v)) = (keep, k, line.get(a + 1..*e).and_then(|t| t.trim().parse::<f64>().ok())) {
+                out.push_str(line.get(at..*a).unwrap_or(""));
+                out.push(letter as char);
+                out.push_str(&num(v - off[k]));
+                at = *e;
+            }
+        }
+        out.push_str(line.get(at..).unwrap_or(""));
+        out.push('\n');
+    }
+    out
 }
 
 /// The part's box: the 3D model's when it is cut in 3D, else the shapes the operations cut
@@ -137,7 +352,10 @@ pub fn part_box(page: &Draft2d, ops: &[CamOp], surface: Option<&crate::cam3d::Su
     }
     let ids: Vec<String> = ops.iter().filter(|o| o.enabled && !matches!(o.kind, CamKind::Turn | CamKind::Cut)).flat_map(|o| o.ids.clone()).collect();
     let (outs, _) = outlines(page, &ids);
-    let (lo, hi) = outs.iter().filter_map(Outline::bounds).reduce(|a, b| (Vec2::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y)), Vec2::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y))))?;
+    let (lo, hi) = outs
+        .iter()
+        .filter_map(Outline::bounds)
+        .reduce(|a, b| (Vec2::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y)), Vec2::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y))))?;
     let st = page.stock_or_default();
     let height = if st.height > 0.0 {
         st.height
@@ -159,15 +377,39 @@ pub fn setup_notes(page: &Draft2d, part: &PartBox, vise: bool) -> Vec<String> {
     if vise && st.bottom < 5.0 - 1e-9 && !st.fixed {
         out.push(format!("! only {} mm under the part for the vise jaws to hold: leave 5 to 10 mm", trim(st.bottom)));
     }
-    if b.lo.x > part.lo.x + 1e-6 || b.lo.y > part.lo.y + 1e-6 || b.hi.x < part.hi.x - 1e-6 || b.hi.y < part.hi.y - 1e-6 || b.bottom > -part.height + 1e-6 {
+    if b.lo.x > part.lo.x + 1e-6
+        || b.lo.y > part.lo.y + 1e-6
+        || b.hi.x < part.hi.x - 1e-6
+        || b.hi.y < part.hi.y - 1e-6
+        || b.bottom > -part.height + 1e-6
+    {
         out.push("! the stock is smaller than the part".into());
     }
-    out.push(format!("Stock: {} × {} × {} mm {} (the part {} × {} × {})", trim(w), trim(d), trim(h), material.label().to_lowercase(), trim(part.hi.x - part.lo.x), trim(part.hi.y - part.lo.y), trim(part.height)));
     out.push(format!(
-        "Setup 1: {}; G54 X0 Y0 at the drawing's origin, Z0 on the part's top ({} mm of stock above it is faced off)",
-        if vise { format!("in the vise, the jaws on the {} mm left under the part", trim(-part.height - b.bottom)) } else { "clamped on parallels".to_string() },
+        "Stock: {} × {} × {} mm {} (the part {} × {} × {})",
+        trim(w),
+        trim(d),
+        trim(h),
+        material.label().to_lowercase(),
+        trim(part.hi.x - part.lo.x),
+        trim(part.hi.y - part.lo.y),
+        trim(part.height)
+    ));
+    out.push(format!(
+        "Setup 1: {}; G54 X0 Y0 at {}, Z0 on {} ({} mm of stock above the part's top is faced off)",
+        if vise {
+            format!("in the vise, the jaws on the {} mm left under the part", trim(-part.height - b.bottom))
+        } else {
+            "clamped on parallels".to_string()
+        },
+        st.zero_words(vise).0,
+        st.zero_words(vise).1,
         trim(b.top)
     ));
+    let z = st.zero_point(&b, part, vise);
+    if z.iter().any(|v| v.abs() > 1e-9) {
+        out.push(format!("G54 is the drawing's X{} Y{} Z{}: the program is written from there", trim(z[0]), trim(z[1]), trim(z[2])));
+    }
     let under = -part.height - b.bottom;
     if under > 0.05 {
         out.push(format!("Setup 2: turn the part over and face off the {} mm under it (or saw it off and face)", trim(under)));
@@ -264,6 +506,17 @@ pub struct CamOp {
     pub pitch: f64,
     /// 3D operations: the direction of the parallel passes (degrees from X).
     pub angle: f64,
+    /// 3D finishing passes: only where the surface is less steep than this (degrees; 0: all
+    /// over). The steeper walls are left to a waterline operation.
+    pub steep: f64,
+    /// 3D operations: closed shapes on the page covered over for this operation (a hole, slot or
+    /// pocket capped at its rim, so the tool passes over it; it is cut by another operation).
+    pub caps: Vec<String>,
+    /// 3D operations: closed shapes on the page the tool keeps out of.
+    pub avoid: Vec<String>,
+    /// 3D operations: rest machining after a bigger flat end mill of this diameter (mm; 0: off):
+    /// only where that tool could not reach.
+    pub rest: f64,
 }
 
 impl Default for CamOp {
@@ -292,6 +545,10 @@ impl Default for CamOp {
             max_rpm: 2500.0,
             pitch: 0.0,
             angle: 0.0,
+            steep: 0.0,
+            caps: Vec::new(),
+            avoid: Vec::new(),
+            rest: 0.0,
         }
     }
 }
@@ -310,12 +567,55 @@ impl CamOp {
             CamKind::Drill => CamOp { name: "Drill".into(), tool: 2, diameter: 8.0, depth: 10.0, feed: 120.0, rpm: 1200.0, ..base },
             CamKind::Cut => CamOp { name: "Laser cut".into(), tool: 1, diameter: 0.2, depth: 0.0, feed: 2000.0, coolant: false, ..base },
             // Depth of cut a side, finish allowance, surface speed (m/min), feeds (mm/rev).
-            CamKind::Rough3d => CamOp { name: "3D rough".into(), tool: 1, diameter: 10.0, stepover: 0.45, step_down: 3.0, stock: 0.3, safe_z: 15.0, retract: 3.0, ..base },
-            CamKind::Waterline3d => CamOp { name: "3D waterline".into(), tool: 4, diameter: 6.0, stepover: 0.1, step_down: 0.3, stock: 0.0, safe_z: 15.0, retract: 3.0, ..base },
-            CamKind::Finish3d => CamOp { name: "3D finish".into(), tool: 4, diameter: 6.0, stepover: 0.08, step_down: 100.0, stock: 0.0, safe_z: 15.0, retract: 3.0, ..base },
-            CamKind::Face => CamOp { name: "Face".into(), tool: 5, diameter: 50.0, depth: 0.5, step_down: 1.0, stepover: 0.7, rpm: 1500.0, feed: 1000.0, plunge: 300.0, ..base },
+            CamKind::Rough3d => CamOp {
+                name: "3D rough".into(),
+                tool: 1,
+                diameter: 10.0,
+                stepover: 0.45,
+                step_down: 3.0,
+                stock: 0.3,
+                safe_z: 15.0,
+                retract: 3.0,
+                ..base
+            },
+            CamKind::Waterline3d => CamOp {
+                name: "3D waterline".into(),
+                tool: 4,
+                diameter: 6.0,
+                stepover: 0.1,
+                step_down: 0.3,
+                stock: 0.0,
+                safe_z: 15.0,
+                retract: 3.0,
+                ..base
+            },
+            CamKind::Finish3d => CamOp {
+                name: "3D finish".into(),
+                tool: 4,
+                diameter: 6.0,
+                stepover: 0.08,
+                step_down: 100.0,
+                stock: 0.0,
+                safe_z: 15.0,
+                retract: 3.0,
+                ..base
+            },
+            CamKind::Face => CamOp {
+                name: "Face".into(),
+                tool: 5,
+                diameter: 50.0,
+                depth: 0.5,
+                step_down: 1.0,
+                stepover: 0.7,
+                rpm: 1500.0,
+                feed: 1000.0,
+                plunge: 300.0,
+                ..base
+            },
             CamKind::Spot => CamOp { name: "Spot drill".into(), tool: 6, diameter: 10.0, depth: 2.0, feed: 150.0, rpm: 2000.0, ..base },
-            CamKind::Chamfer => CamOp { name: "Chamfer".into(), tool: 14, diameter: 10.0, depth: 0.5, step_down: 100.0, rpm: 4000.0, feed: 600.0, ..base },
+            CamKind::Chamfer => {
+                CamOp { name: "Chamfer".into(), tool: 14, diameter: 10.0, depth: 0.5, step_down: 100.0, rpm: 4000.0, feed: 600.0, ..base }
+            }
             CamKind::Turn => CamOp {
                 name: "Turn".into(),
                 tool: 1,
@@ -384,6 +684,12 @@ impl CamOp {
         }
         if matches!(self.kind, CamKind::Pocket | CamKind::Face) && !(0.05..=1.0).contains(&self.stepover) {
             return Err("the stepover must be between 0.05 and 1 (a share of the diameter)".into());
+        }
+        if !(self.rest.is_finite() && (0.0..=200.0).contains(&self.rest)) {
+            return Err("the rest diameter must be 0 to 200 mm".into());
+        }
+        if !(0.0..=90.0).contains(&self.steep) {
+            return Err("the steep angle must be 0 to 90°".into());
         }
         if self.feed <= 0.0 || self.plunge < 0.0 || self.safe_z <= 0.0 || self.tool > 999 {
             return Err("feeds, the safe height and the tool number must be sensible".into());
@@ -701,9 +1007,15 @@ pub fn op_moves(page: &Draft2d, op: &CamOp) -> Result<(Vec<Move>, Vec<String>), 
     };
     match op.kind {
         CamKind::Turn => return Err("a lathe operation is cut by the lathe program (G71 and G70)".into()),
-        CamKind::Rough3d | CamKind::Finish3d | CamKind::Waterline3d => return Err("a 3D operation needs the 3D model: make its program with cam.gcode".into()),
+        CamKind::Rough3d | CamKind::Finish3d | CamKind::Waterline3d => {
+            return Err("a 3D operation needs the 3D model: make its program with cam.gcode".into());
+        }
         CamKind::Face => {
-            let Some((lo, hi)) = outlines.iter().filter_map(Outline::bounds).reduce(|a, b| (Vec2::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y)), Vec2::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y)))) else {
+            let Some((lo, hi)) = outlines
+                .iter()
+                .filter_map(Outline::bounds)
+                .reduce(|a, b| (Vec2::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y)), Vec2::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y))))
+            else {
                 return Err("select the part's shapes to face over".into());
             };
             // Over the whole stock.
@@ -714,7 +1026,14 @@ pub fn op_moves(page: &Draft2d, op: &CamOp) -> Result<(Vec<Move>, Vec<String>), 
             // A one-pass profile at the depth where the 90° cone, its tip 1 mm off the wall
             // (more by the stock still on it), takes the chamfer's width off the top edge.
             let off = 1.0 + op.stock;
-            let edge = CamOp { kind: CamKind::Profile, diameter: 2.0 * off, stock: 0.0, depth: op.depth + off, step_down: op.depth + off + 1.0, ..op.clone() };
+            let edge = CamOp {
+                kind: CamKind::Profile,
+                diameter: 2.0 * off,
+                stock: 0.0,
+                depth: op.depth + off,
+                step_down: op.depth + off + 1.0,
+                ..op.clone()
+            };
             let (mut mv, n) = op_moves(page, &edge)?;
             if let Some(Move::Comment(c)) = mv.first_mut() {
                 *c = format!("{} - T{} {} MM CHAMFER", op.name, op.tool, num(op.depth));
@@ -867,7 +1186,13 @@ pub fn gcode(page: &Draft2d, ops: &[CamOp], program: u32, title: &str) -> Result
 }
 
 /// The program, with the 3D model's height map for 3D operations.
-pub fn gcode_with(page: &Draft2d, ops: &[CamOp], program: u32, title: &str, surface: Option<&crate::cam3d::SurfaceMap>) -> Result<(String, Vec<String>), String> {
+pub fn gcode_with(
+    page: &Draft2d,
+    ops: &[CamOp],
+    program: u32,
+    title: &str,
+    surface: Option<&crate::cam3d::SurfaceMap>,
+) -> Result<(String, Vec<String>), String> {
     let turns = ops.iter().filter(|o| o.enabled && o.kind == CamKind::Turn).count();
     if turns > 0 {
         if turns != ops.iter().filter(|o| o.enabled).count() {
@@ -892,7 +1217,30 @@ pub fn gcode_with(page: &Draft2d, ops: &[CamOp], program: u32, title: &str, surf
             let map = surface.ok_or_else(|| format!("{}: there is no 3D model to cut", op.name))?;
             let tool = library.iter().find(|t| t.number == op.tool);
             let c = crate::cam_sim::Cutter::of(tool.filter(|t| (t.diameter - op.diameter).abs() < 1e-6), op.diameter);
-            crate::cam3d::moves(op, map, &c).map_err(|e| format!("{}: {e}", op.name))?
+            // Shapes picked for a 3D operation are its boundary: it cuts only inside them; those
+            // to avoid it keeps out of; those to cover it passes over (capped at their rim).
+            let (bound, _) = outlines(page, &op.ids);
+            let (avoid, _) = outlines(page, &op.avoid);
+            let (caps, _) = outlines(page, &op.caps);
+            let capped;
+            let map = if caps.is_empty() {
+                map
+            } else {
+                let mut m = map.clone();
+                for o in &caps {
+                    m.cap_outline(o);
+                }
+                capped = m;
+                &capped
+            };
+            // The bigger tool that went before: a flat end mill before roughing, a ball before
+            // finishing.
+            let rest = (op.rest > op.diameter + 1e-9).then(|| {
+                let r = op.rest / 2.0;
+                crate::cam_sim::Cutter { r, corner: if op.kind == CamKind::Rough3d { 0.0 } else { r }, half_angle: 0.0 }
+            });
+            let limits = crate::cam3d::Limits { bound: &bound, avoid: &avoid, rest };
+            crate::cam3d::moves_limited(op, map, &c, &limits).map_err(|e| format!("{}: {e}", op.name))?
         } else if op.kind == CamKind::Face && op.ids.is_empty() {
             // Facing over the 3D model.
             let map = surface.ok_or_else(|| format!("{}: select the shapes to face over, or show the 3D model", op.name))?;
@@ -1149,8 +1497,21 @@ pub fn preflight(page: &Draft2d, ops: &[CamOp]) -> Vec<Finding> {
             continue;
         }
         // The same T number for two different cutters.
-        if let Some((j, other)) = on.iter().find(|(j, o)| *j < i && o.tool == op.tool && (o.diameter - op.diameter).abs() > 1e-6 && !matches!(o.kind, CamKind::Cut | CamKind::Turn)) {
-            add(Some(i), Severity::Stop, format!("T{} is Ø{} here but Ø{} in operation {}: give each cutter its own number", op.tool, trim(op.diameter), trim(other.diameter), j + 1));
+        if let Some((j, other)) = on
+            .iter()
+            .find(|(j, o)| *j < i && o.tool == op.tool && (o.diameter - op.diameter).abs() > 1e-6 && !matches!(o.kind, CamKind::Cut | CamKind::Turn))
+        {
+            add(
+                Some(i),
+                Severity::Stop,
+                format!(
+                    "T{} is Ø{} here but Ø{} in operation {}: give each cutter its own number",
+                    op.tool,
+                    trim(op.diameter),
+                    trim(other.diameter),
+                    j + 1
+                ),
+            );
         }
         if op.rpm > mach.max_rpm + 0.5 {
             add(Some(i), Severity::Stop, format!("S{} is faster than the spindle's {} rpm", op.rpm.round(), mach.max_rpm.round()));
@@ -1176,22 +1537,38 @@ pub fn preflight(page: &Draft2d, ops: &[CamOp]) -> Vec<Finding> {
             _ => op.depth,
         };
         if !op.kind.is_3d() && reach > t.stickout - 3.0 {
-            add(Some(i), Severity::Stop, format!("{} mm deep but T{} stands out only {} mm: the holder would hit the part", trim(reach), t.number, trim(t.stickout)));
+            add(
+                Some(i),
+                Severity::Stop,
+                format!("{} mm deep but T{} stands out only {} mm: the holder would hit the part", trim(reach), t.number, trim(t.stickout)),
+            );
         }
         if matches!(op.kind, CamKind::Profile | CamKind::Pocket | CamKind::Rough3d) && op.step_down > t.flute_length + 1e-6 {
             add(Some(i), Severity::Stop, format!("step down {} mm is more than the {} mm of flutes", trim(op.step_down), trim(t.flute_length)));
         }
         if matches!(op.kind, CamKind::Drill | CamKind::Spot) && op.depth > t.flute_length + 1e-6 {
-            add(Some(i), Severity::Stop, format!("{} mm deep is past the {} mm of flutes: chips cannot get out", trim(op.depth), trim(t.flute_length)));
+            add(
+                Some(i),
+                Severity::Stop,
+                format!("{} mm deep is past the {} mm of flutes: chips cannot get out", trim(op.depth), trim(t.flute_length)),
+            );
         }
         if matches!(op.kind, CamKind::Profile | CamKind::Pocket) && op.stock < 0.2 && op.step_down > 2.0 * op.diameter + 1e-6 {
             add(Some(i), Severity::Warn, format!("a finishing pass {} mm deep with a Ø{} cutter may chatter", trim(op.step_down), trim(op.diameter)));
         }
         if matches!(op.kind, CamKind::Profile | CamKind::Pocket) && op.stock >= 0.2 && op.step_down > op.diameter + 1e-6 {
-            add(Some(i), Severity::Warn, format!("step down {} mm is more than the cutter's Ø{}: a heavy cut", trim(op.step_down), trim(op.diameter)));
+            add(
+                Some(i),
+                Severity::Warn,
+                format!("step down {} mm is more than the cutter's Ø{}: a heavy cut", trim(op.step_down), trim(op.diameter)),
+            );
         }
         if op.kind == CamKind::Drill && op.pitch == 0.0 && op.depth > 3.0 * op.diameter && op.peck <= 0.0 {
-            add(Some(i), Severity::Warn, format!("a hole {} × its diameter deep without pecking (Q): set a peck so the chips break", trim(op.depth / op.diameter)));
+            add(
+                Some(i),
+                Severity::Warn,
+                format!("a hole {} × its diameter deep without pecking (Q): set a peck so the chips break", trim(op.depth / op.diameter)),
+            );
         }
         if op.kind == CamKind::Drill && op.pitch > 0.0 {
             if t.kind != crate::cam_tools::ToolType::Tap {
@@ -1211,7 +1588,8 @@ pub fn preflight(page: &Draft2d, ops: &[CamOp]) -> Vec<Finding> {
         // Finishing before the roughing of the same shapes.
         if op.stage() > Stage::Semi
             && op.stage() != Stage::Other
-            && let Some((j, _)) = on.iter().find(|(j, o)| *j > i && matches!(o.stage(), Stage::Rough | Stage::Semi) && o.ids.iter().any(|id| op.ids.contains(id)))
+            && let Some((j, _)) =
+                on.iter().find(|(j, o)| *j > i && matches!(o.stage(), Stage::Rough | Stage::Semi) && o.ids.iter().any(|id| op.ids.contains(id)))
         {
             add(Some(i), Severity::Warn, format!("finished before operation {} roughs the same shapes: press Sort", j + 1));
         }
@@ -1338,7 +1716,9 @@ pub fn face_moves(op: &CamOp, lo: Vec2, hi: Vec2) -> Vec<Move> {
 
 /// The standard drill a hole of this diameter is drilled with, if there is one.
 pub fn drill_size(d: f64) -> Option<f64> {
-    DRILLS.iter().copied().find(|x| (x - d).abs() <= 0.05)
+    // The nearest drill within 0.1 mm: a circle read off a model's tessellated (or curved-face)
+    // edge comes out a few hundredths small.
+    DRILLS.iter().copied().filter(|x| (x - d).abs() <= 0.1).min_by(|a, b| (a - d).abs().total_cmp(&(b - d).abs()))
 }
 
 fn r1(v: f64) -> f64 {
@@ -1373,7 +1753,8 @@ impl Default for AutoOptions {
 }
 
 /// Metric coarse threads: tap drill, nominal size, pitch.
-const TAPS: [(f64, f64, f64); 7] = [(2.5, 3.0, 0.5), (3.3, 4.0, 0.7), (4.2, 5.0, 0.8), (5.0, 6.0, 1.0), (6.8, 8.0, 1.25), (8.5, 10.0, 1.5), (10.2, 12.0, 1.75)];
+const TAPS: [(f64, f64, f64); 7] =
+    [(2.5, 3.0, 0.5), (3.3, 4.0, 0.7), (4.2, 5.0, 0.8), (5.0, 6.0, 1.0), (6.8, 8.0, 1.25), (8.5, 10.0, 1.5), (10.2, 12.0, 1.75)];
 
 pub fn auto(page: &Draft2d, machine: Machine, material: Material, thickness: f64) -> Result<(Vec<CamOp>, Vec<String>), String> {
     auto_with(page, machine, material, thickness, &AutoOptions::default())
@@ -1381,7 +1762,13 @@ pub fn auto(page: &Draft2d, machine: Machine, material: Material, thickness: f64
 
 /// Auto CAM: the whole program from the page's closed shapes, in machining order (on a mill:
 /// face, rough, semi-finish, spot, drill, tap, chamfer, then finish, the part cut free last).
-pub fn auto_with(page: &Draft2d, machine: Machine, material: Material, thickness: f64, opt: &AutoOptions) -> Result<(Vec<CamOp>, Vec<String>), String> {
+pub fn auto_with(
+    page: &Draft2d,
+    machine: Machine,
+    material: Material,
+    thickness: f64,
+    opt: &AutoOptions,
+) -> Result<(Vec<CamOp>, Vec<String>), String> {
     if machine == Machine::Lathe {
         return auto_lathe(page, material, thickness);
     }
@@ -1497,7 +1884,18 @@ pub fn auto_with(page: &Draft2d, machine: Machine, material: Material, thickness
                 let n = rpm(vc * 0.8, d);
                 let feed = (n * 5.0 * fz * 12.0).round().clamp(50.0, 5000.0);
                 list.push((
-                    CamOp { name: format!("Face {} mm", trim(face)), ids: ids.clone(), diameter: d, depth: face, step_down: face, rpm: n, feed, plunge: (feed / 3.0).round(), coolant: metal, ..CamOp::new(CamKind::Face) },
+                    CamOp {
+                        name: format!("Face {} mm", trim(face)),
+                        ids: ids.clone(),
+                        diameter: d,
+                        depth: face,
+                        step_down: face,
+                        rpm: n,
+                        feed,
+                        plunge: (feed / 3.0).round(),
+                        coolant: metal,
+                        ..CamOp::new(CamKind::Face)
+                    },
                     format!("face mill Ø{}: face {} mm off the top down to Z0", trim(d), trim(face)),
                 ));
             }
@@ -1518,29 +1916,65 @@ pub fn auto_with(page: &Draft2d, machine: Machine, material: Material, thickness
                 };
                 let n = rpm(vc, d);
                 let feed = (n * flutes * fz * d).round().clamp(20.0, 20_000.0);
-                let base = CamOp { ids: mill_ids.clone(), diameter: d, rpm: n, feed, plunge: (feed / 3.0).round(), coolant: metal, ..CamOp::new(CamKind::Profile) };
+                let base = CamOp {
+                    ids: mill_ids.clone(),
+                    diameter: d,
+                    rpm: n,
+                    feed,
+                    plunge: (feed / 3.0).round(),
+                    coolant: metal,
+                    ..CamOp::new(CamKind::Profile)
+                };
                 // Roughing leaves 0.3 mm on the walls and a 0.3 mm skin under the part, so it is
                 // still held until the finishing pass cuts it free.
                 let roughed = thickness > 1.5;
                 let left = if semi { 0.1 } else { 0.3 };
                 if roughed {
                     let depth = r1(thickness - 0.3).max(0.5);
-                    let op = CamOp { name: format!("Rough D{} end mill", trim(d)), depth, step_down: r1((ap * d).min(depth)).max(0.1), stock: 0.3, ..base.clone() };
-                    let line = format!("end mill Ø{}: rough {} shape(s) {} mm deep, 0.3 mm left on, {} mm a pass, S{n} F{feed}", trim(d), mill_outlines.len(), trim(depth), trim(op.step_down));
+                    let op = CamOp {
+                        name: format!("Rough D{} end mill", trim(d)),
+                        depth,
+                        step_down: r1((ap * d).min(depth)).max(0.1),
+                        stock: 0.3,
+                        ..base.clone()
+                    };
+                    let line = format!(
+                        "end mill Ø{}: rough {} shape(s) {} mm deep, 0.3 mm left on, {} mm a pass, S{n} F{feed}",
+                        trim(d),
+                        mill_outlines.len(),
+                        trim(depth),
+                        trim(op.step_down)
+                    );
                     list.push((op, line));
                     if semi {
-                        let op = CamOp { name: format!("Semi-finish D{} end mill", trim(d)), depth, step_down: r1((2.0 * d).min(depth)).max(0.1), stock: 0.1, ..base.clone() };
+                        let op = CamOp {
+                            name: format!("Semi-finish D{} end mill", trim(d)),
+                            depth,
+                            step_down: r1((2.0 * d).min(depth)).max(0.1),
+                            stock: 0.1,
+                            ..base.clone()
+                        };
                         list.push((op, format!("end mill Ø{}: semi-finish, 0.1 mm left on", trim(d))));
                     }
                 }
                 let steps = (through / (2.0 * d)).ceil().max(1.0);
-                let op = CamOp { name: format!("Finish D{} end mill", trim(d)), depth: through, step_down: r1(through / steps).max(0.1), stock: 0.0, ..base.clone() };
+                let op = CamOp {
+                    name: format!("Finish D{} end mill", trim(d)),
+                    depth: through,
+                    step_down: r1(through / steps).max(0.1),
+                    stock: 0.0,
+                    ..base.clone()
+                };
                 let line = format!(
                     "end mill Ø{}: finish the walls {} mm deep in {} pass(es), holes inside then the outside{}",
                     trim(d),
                     trim(through),
                     steps,
-                    if st.bottom > 0.5 { format!(", 0.5 mm into the {} mm held under the part", trim(st.bottom)) } else { ", cutting the part free last".into() }
+                    if st.bottom > 0.5 {
+                        format!(", 0.5 mm into the {} mm held under the part", trim(st.bottom))
+                    } else {
+                        ", cutting the part free last".into()
+                    }
                 );
                 finish = Some((op, line));
                 if opt.chamfer > 0.0 && opt.chamfer.is_finite() {
@@ -1560,7 +1994,10 @@ pub fn auto_with(page: &Draft2d, machine: Machine, material: Material, thickness
                             coolant: metal,
                             ..CamOp::new(CamKind::Chamfer)
                         };
-                        chamfer = Some((op, format!("chamfer mill 90°: {} mm chamfer on the edges, before the finishing pass so the part is still held", trim(w))));
+                        chamfer = Some((
+                            op,
+                            format!("chamfer mill 90°: {} mm chamfer on the edges, before the finishing pass so the part is still held", trim(w)),
+                        ));
                     } else {
                         lines.push("no chamfer: a part this thin is cut free in its one pass".into());
                     }
@@ -1576,7 +2013,16 @@ pub fn auto_with(page: &Draft2d, machine: Machine, material: Material, thickness
                     let feed = (n * fd * spot_d).round().clamp(10.0, 5_000.0);
                     holes.push((
                         0,
-                        CamOp { name: format!("Spot Ø{}", trim(d)), ids: hole_ids.clone(), diameter: spot_d, depth, rpm: n, feed, coolant: metal, ..CamOp::new(CamKind::Spot) },
+                        CamOp {
+                            name: format!("Spot Ø{}", trim(d)),
+                            ids: hole_ids.clone(),
+                            diameter: spot_d,
+                            depth,
+                            rpm: n,
+                            feed,
+                            coolant: metal,
+                            ..CamOp::new(CamKind::Spot)
+                        },
                         format!("spot drill: {} hole(s) Ø{} started and chamfered 0.2 mm", hole_ids.len(), trim(d)),
                     ));
                 }
@@ -1586,23 +2032,52 @@ pub fn auto_with(page: &Draft2d, machine: Machine, material: Material, thickness
                 let peck = if depth > 3.0 * d { r1(d) } else { 0.0 };
                 holes.push((
                     1,
-                    CamOp { name: format!("Drill Ø{}", trim(d)), ids: hole_ids.clone(), diameter: d, depth, rpm: n, feed, peck, coolant: metal, ..CamOp::new(CamKind::Drill) },
-                    format!("drill Ø{}: {} hole(s), through {depth} mm, S{n} F{feed}{}", trim(d), hole_ids.len(), if peck > 0.0 { format!(", peck {peck}") } else { String::new() }),
+                    CamOp {
+                        name: format!("Drill Ø{}", trim(d)),
+                        ids: hole_ids.clone(),
+                        diameter: d,
+                        depth,
+                        rpm: n,
+                        feed,
+                        peck,
+                        coolant: metal,
+                        ..CamOp::new(CamKind::Drill)
+                    },
+                    format!(
+                        "drill Ø{}: {} hole(s), through {depth} mm, S{n} F{feed}{}",
+                        trim(d),
+                        hole_ids.len(),
+                        if peck > 0.0 { format!(", peck {peck}") } else { String::new() }
+                    ),
                 ));
                 if opt.tap
                     && let Some((_, m, pitch)) = TAPS.iter().find(|t| (t.0 - d).abs() < 1e-6)
                 {
-                    let n = rpm(match material {
-                        Material::Aluminium => 15.0,
-                        Material::Steel => 8.0,
-                        Material::Stainless => 5.0,
-                        Material::Plastic | Material::Wood => 12.0,
-                    }, *m)
+                    let n = rpm(
+                        match material {
+                            Material::Aluminium => 15.0,
+                            Material::Steel => 8.0,
+                            Material::Stainless => 5.0,
+                            Material::Plastic | Material::Wood => 12.0,
+                        },
+                        *m,
+                    )
                     .min(1500.0);
                     let feed = (n * pitch * 100.0).round() / 100.0;
                     holes.push((
                         2,
-                        CamOp { name: format!("Tap M{}", trim(*m)), ids: hole_ids.clone(), diameter: *m, depth: r1(thickness + 1.0), pitch: *pitch, rpm: n, feed, retract: 5.0, coolant: metal, ..CamOp::new(CamKind::Drill) },
+                        CamOp {
+                            name: format!("Tap M{}", trim(*m)),
+                            ids: hole_ids.clone(),
+                            diameter: *m,
+                            depth: r1(thickness + 1.0),
+                            pitch: *pitch,
+                            rpm: n,
+                            feed,
+                            retract: 5.0,
+                            coolant: metal,
+                            ..CamOp::new(CamKind::Drill)
+                        },
                         format!("tap M{}×{}: {} hole(s), rigid tapping G84, S{n} F{feed}", trim(*m), trim(*pitch), hole_ids.len()),
                     ));
                 }
@@ -1716,7 +2191,12 @@ fn turn_profile(page: &Draft2d, op: &CamOp) -> Result<(Vec2, Vec<TurnPiece>), St
     let tol = 1e-4;
     let ends: Vec<Vec2> = pieces.iter().flat_map(|p| [p.0, p.1]).collect();
     let lone = |q: Vec2| ends.iter().filter(|e| e.dist(q) < tol).count() == 1;
-    let start = ends.iter().copied().filter(|q| lone(*q)).max_by(|a, b| a.x.total_cmp(&b.x)).ok_or("the profile is closed: draw only the outline to turn, not a closed shape")?;
+    let start = ends
+        .iter()
+        .copied()
+        .filter(|q| lone(*q))
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .ok_or("the profile is closed: draw only the outline to turn, not a closed shape")?;
     let mut at = start;
     let mut out = Vec::new();
     while !pieces.is_empty() {
@@ -1765,7 +2245,11 @@ fn lathe_gcode(page: &Draft2d, ops: &[CamOp], program: u32, title: &str) -> Resu
     let mut out = String::new();
     let mut notes = Vec::new();
     let title: String = title.chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).take(40).collect::<String>().to_uppercase();
-    out.push_str(&format!("%\nO{:04} ({})\n(MADE BY DRAFTNEW - CHECK BEFORE CUTTING)\n(LATHE: X IS DIAMETER, Z0 AT PAGE X0)\nG21 G18 G40 G99\nG28 U0. W0.\n", program.min(9999), title));
+    out.push_str(&format!(
+        "%\nO{:04} ({})\n(MADE BY DRAFTNEW - CHECK BEFORE CUTTING)\n(LATHE: X IS DIAMETER, Z0 AT PAGE X0)\nG21 G18 G40 G99\nG28 U0. W0.\n",
+        program.min(9999),
+        title
+    ));
     let mut block = 100;
     for op in ops.iter().filter(|o| o.enabled && o.kind == CamKind::Turn) {
         op.check()?;
@@ -1789,7 +2273,10 @@ fn lathe_gcode(page: &Draft2d, ops: &[CamOp], program: u32, title: &str) -> Resu
         let (p_no, q_no) = (block, block + 100);
         block += 200;
         let tool = op.tool.min(99);
-        out.push_str(&format!("({} - T{tool:02}{tool:02})\n", op.name.to_uppercase().chars().filter(|c| c.is_ascii() && *c != '(' && *c != ')').collect::<String>()));
+        out.push_str(&format!(
+            "({} - T{tool:02}{tool:02})\n",
+            op.name.to_uppercase().chars().filter(|c| c.is_ascii() && *c != '(' && *c != ')').collect::<String>()
+        ));
         out.push_str(&format!("T{tool:02}{tool:02}\nG50 S{}\nG96 S{} M03\n", op.max_rpm.round() as i64, op.rpm.round() as i64));
         if op.coolant {
             out.push_str("M08\n");

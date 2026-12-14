@@ -237,10 +237,12 @@ pub enum Shape {
 /// Points round an ellipse (`n` of them, the first repeated last).
 pub fn ellipse_points(c: Vec2, major: Vec2, ratio: f64, n: usize) -> Vec<Vec2> {
     let minor = major.perp() * ratio;
-    (0..=n).map(|i| {
-        let t = TAU * i as f64 / n as f64;
-        c + major * t.cos() + minor * t.sin()
-    }).collect()
+    (0..=n)
+        .map(|i| {
+            let t = TAU * i as f64 / n as f64;
+            c + major * t.cos() + minor * t.sin()
+        })
+        .collect()
 }
 
 /// Points along a smooth curve through `pts` (Catmull-Rom, 12 steps a span).
@@ -249,13 +251,7 @@ pub fn spline_points(pts: &[Vec2], closed: bool) -> Vec<Vec2> {
     if n < 2 {
         return pts.to_vec();
     }
-    let get = |i: isize| -> Vec2 {
-        if closed {
-            pts[i.rem_euclid(n as isize) as usize]
-        } else {
-            pts[i.clamp(0, n as isize - 1) as usize]
-        }
-    };
+    let get = |i: isize| -> Vec2 { if closed { pts[i.rem_euclid(n as isize) as usize] } else { pts[i.clamp(0, n as isize - 1) as usize] } };
     let spans = if closed { n } else { n - 1 };
     let mut out = Vec::with_capacity(spans * 12 + 1);
     for i in 0..spans as isize {
@@ -562,7 +558,8 @@ impl Shape {
             Shape::Ellipse { c, major, ratio } => f(c) && f(major) && major.len() > EPS && ratio.is_finite() && *ratio > 1e-6 && *ratio <= 1.0,
             Shape::Spline { pts, .. } => pts.len() >= 2 && pts.len() <= MAX_POLY_POINTS / 12 && pts.iter().all(f),
             Shape::Insert { block, at, scale, angle, shapes } => {
-                f(at) && scale.is_finite()
+                f(at)
+                    && scale.is_finite()
                     && *scale > 1e-9
                     && *scale < 1e6
                     && angle.is_finite()
@@ -662,7 +659,9 @@ impl Shape {
             Shape::Arc { c, r, start, end } => Shape::Arc { c: f(*c), r: r * k, start: *start, end: *end },
             Shape::Text { at, height, angle, text } => Shape::Text { at: f(*at), height: height * k, angle: *angle, text: text.clone() },
             Shape::Ellipse { c, major, ratio } => Shape::Ellipse { c: f(*c), major: *major * k, ratio: *ratio },
-            Shape::Insert { block, at, scale, angle, shapes } => Shape::Insert { block: block.clone(), at: f(*at), scale: scale * k, angle: *angle, shapes: shapes.clone() },
+            Shape::Insert { block, at, scale, angle, shapes } => {
+                Shape::Insert { block: block.clone(), at: f(*at), scale: scale * k, angle: *angle, shapes: shapes.clone() }
+            }
             other => other.map(&f, 0.0, false),
         }
     }
@@ -746,7 +745,9 @@ pub fn dim_layout(s: &Shape) -> Option<DimLayout> {
         let pts: Vec<Vec2> = (0..=n).map(|i| o + Vec2::from_angle(t0 + sweep * i as f64 / n as f64) * r).collect();
         let mut lines: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
         // Extension lines along the rays out to the arc, when the lines stop short of it.
-        for (t, p) in [(t0, if wrap(t0 - (a - o).angle()) < 1e-9 { a } else { b }), (t0 + sweep, if wrap(t0 - (a - o).angle()) < 1e-9 { b } else { a })] {
+        for (t, p) in
+            [(t0, if wrap(t0 - (a - o).angle()) < 1e-9 { a } else { b }), (t0 + sweep, if wrap(t0 - (a - o).angle()) < 1e-9 { b } else { a })]
+        {
             let u = Vec2::from_angle(t);
             let reach = (p - o).dot(u);
             if reach < r - 1e-9 {
@@ -780,7 +781,12 @@ pub fn dim_layout(s: &Shape) -> Option<DimLayout> {
             let dir = (at - a).normalized()?;
             // A short landing level with the text.
             let land = Vec2::X * if at.x >= a.x { 3.0 } else { -3.0 };
-            Some(DimLayout { lines: vec![(a, at), (at, at + land)], arrows: vec![(a, -dir)], text_at: at + land + Vec2::new(if land.x > 0.0 { 1.0 } else { -1.0 }, -1.25) * 1.0, text_dir: Vec2::X })
+            Some(DimLayout {
+                lines: vec![(a, at), (at, at + land)],
+                arrows: vec![(a, -dir)],
+                text_at: at + land + Vec2::new(if land.x > 0.0 { 1.0 } else { -1.0 }, -1.25) * 1.0,
+                text_dir: Vec2::X,
+            })
         }
         DimKind::Radius | DimKind::Diameter => {
             let dir = (b - a).normalized()?;
@@ -1022,7 +1028,13 @@ impl Draft2d {
             if (da - db).abs() < 1e-9 { rank(a.1).cmp(&rank(b.1)) } else { da.total_cmp(&db) }
         });
         // Last, the nearest point on the nearest object.
-        if let Some(q) = near.iter().flat_map(|e| e.shape.prims()).map(|prim| prim.nearest(p).1).filter(|q| q.dist(p) <= tol).min_by(|a, b| a.dist(p).total_cmp(&b.dist(p))) {
+        if let Some(q) = near
+            .iter()
+            .flat_map(|e| e.shape.prims())
+            .map(|prim| prim.nearest(p).1)
+            .filter(|q| q.dist(p) <= tol)
+            .min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)))
+        {
             out.push((q, SnapKind::Nearest));
         }
         out
@@ -1639,7 +1651,11 @@ pub fn lengthen(s: &Shape, at: Vec2, delta: f64, total: Option<f64>) -> Option<S
             }
             let ps = c + Vec2::from_angle(start.to_radians()) * r;
             let pe = c + Vec2::from_angle(end.to_radians()) * r;
-            Some(if at.dist(ps) < at.dist(pe) { Shape::Arc { c, r, start: start + sweep - new_sweep, end } } else { Shape::Arc { c, r, start, end: start + new_sweep } })
+            Some(if at.dist(ps) < at.dist(pe) {
+                Shape::Arc { c, r, start: start + sweep - new_sweep, end }
+            } else {
+                Shape::Arc { c, r, start, end: start + new_sweep }
+            })
         }
         _ => None,
     }
@@ -1656,7 +1672,9 @@ pub fn stretch(s: &Shape, lo: Vec2, hi: Vec2, by: Vec2) -> Option<Shape> {
     }
     match s {
         Shape::Line { a, b } if inside(a) || inside(b) => Some(Shape::Line { a: mv(*a), b: mv(*b) }),
-        Shape::Polyline { pts, closed } if pts.iter().any(inside) => Some(Shape::Polyline { pts: pts.iter().map(|q| mv(*q)).collect(), closed: *closed }),
+        Shape::Polyline { pts, closed } if pts.iter().any(inside) => {
+            Some(Shape::Polyline { pts: pts.iter().map(|q| mv(*q)).collect(), closed: *closed })
+        }
         Shape::Dim { dim, a, b, at, text, o } if inside(a) || inside(b) => {
             Some(Shape::Dim { dim: *dim, a: mv(*a), b: mv(*b), at: if inside(at) { *at + by } else { *at }, text: text.clone(), o: *o })
         }
@@ -1681,9 +1699,7 @@ pub fn explode(s: &Shape) -> Vec<Shape> {
         // A curve becomes a polyline along it.
         Shape::Ellipse { .. } | Shape::Spline { .. } => vec![Shape::Polyline { pts: sample(s), closed: false }],
         // A hatch becomes its lines (a solid one, its boundary).
-        Shape::Hatch { loops, pattern, .. } if pattern == "SOLID" => {
-            loops.iter().map(|l| Shape::Polyline { pts: l.clone(), closed: true }).collect()
-        }
+        Shape::Hatch { loops, pattern, .. } if pattern == "SOLID" => loops.iter().map(|l| Shape::Polyline { pts: l.clone(), closed: true }).collect(),
         Shape::Hatch { .. } => hatch_lines(s, None).into_iter().filter(|(a, b)| a.dist(*b) > EPS).map(|(a, b)| Shape::Line { a, b }).collect(),
         other => vec![other.clone()],
     }
@@ -1721,7 +1737,6 @@ pub fn area(s: &Shape) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn ellipses_splines_and_placed_blocks() {
@@ -1764,7 +1779,11 @@ mod tests {
         // A gap from 30 to 60.
         let parts = break_at(&line, v(30.0, 0.0), v(60.0, 0.0)).expect("broken");
         assert_eq!(parts.len(), 2, "{parts:?}");
-        assert!(parts.contains(&Shape::Line { a: v(0.0, 0.0), b: v(30.0, 0.0) }) && parts.iter().any(|p| matches!(p, Shape::Line { a, b } if a.dist(v(60.0, 0.0)) < 1e-6 && b.dist(v(100.0, 0.0)) < 1e-6)), "{parts:?}");
+        assert!(
+            parts.contains(&Shape::Line { a: v(0.0, 0.0), b: v(30.0, 0.0) })
+                && parts.iter().any(|p| matches!(p, Shape::Line { a, b } if a.dist(v(60.0, 0.0)) < 1e-6 && b.dist(v(100.0, 0.0)) < 1e-6)),
+            "{parts:?}"
+        );
         // Split at one point.
         let parts = break_at(&line, v(40.0, 0.0), v(40.0, 0.0)).expect("split");
         assert_eq!(parts.len(), 2, "{parts:?}");
@@ -1775,11 +1794,20 @@ mod tests {
             _ => panic!("{parts:?}"),
         }
         // Join: three lines in an L, the straight pair one segment.
-        let j = join(&[Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(20.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(20.0, 0.0), b: v(20.0, 5.0) }]).expect("joined");
+        let j = join(&[
+            Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) },
+            Shape::Line { a: v(20.0, 0.0), b: v(10.0, 0.0) },
+            Shape::Line { a: v(20.0, 0.0), b: v(20.0, 5.0) },
+        ])
+        .expect("joined");
         assert_eq!(j, Shape::Polyline { pts: vec![v(0.0, 0.0), v(20.0, 0.0), v(20.0, 5.0)], closed: false });
-        assert_eq!(join(&[Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(10.0, 0.0), b: v(25.0, 0.0) }]), Some(Shape::Line { a: v(0.0, 0.0), b: v(25.0, 0.0) }));
+        assert_eq!(
+            join(&[Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(10.0, 0.0), b: v(25.0, 0.0) }]),
+            Some(Shape::Line { a: v(0.0, 0.0), b: v(25.0, 0.0) })
+        );
         assert!(join(&[Shape::Line { a: v(0.0, 0.0), b: v(10.0, 0.0) }, Shape::Line { a: v(11.0, 0.0), b: v(20.0, 0.0) }]).is_none());
-        let arcs = join(&[Shape::Arc { c: v(0.0, 0.0), r: 5.0, start: 0.0, end: 180.0 }, Shape::Arc { c: v(0.0, 0.0), r: 5.0, start: 180.0, end: 360.0 }]);
+        let arcs =
+            join(&[Shape::Arc { c: v(0.0, 0.0), r: 5.0, start: 0.0, end: 180.0 }, Shape::Arc { c: v(0.0, 0.0), r: 5.0, start: 180.0, end: 360.0 }]);
         assert_eq!(arcs, Some(Shape::Circle { c: v(0.0, 0.0), r: 5.0 }));
         // Lengthen the end nearest the click.
         assert_eq!(lengthen(&line, v(95.0, 0.0), 20.0, None), Some(Shape::Line { a: v(0.0, 0.0), b: v(120.0, 0.0) }));

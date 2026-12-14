@@ -5,8 +5,8 @@
 
 use solidcraft_geom::Vec2;
 
-use crate::cam2d::{CamKind, CamOp, Move};
 use crate::cam_sim::Cutter;
+use crate::cam2d::{CamKind, CamOp, Move, Outline};
 
 /// The model seen from above: the height of its top surface in each cell (the model's top is
 /// 0, so heights are 0 or below; `None` where there is no model).
@@ -112,6 +112,54 @@ impl SurfaceMap {
         }
     }
 
+    /// Covers a closed outline over: the cells inside it raised to the highest model cell just
+    /// round its edge (its rim), so the tool passes over the hole, slot or pocket.
+    pub fn cap_outline(&mut self, o: &Outline) {
+        let (lo, hi) = match o {
+            Outline::Circle(c, r) => {
+                self.cap(*c, *r);
+                return;
+            }
+            Outline::Polygon(p) => match o.bounds() {
+                Some(b) if p.len() >= 3 => b,
+                _ => return,
+            },
+        };
+        let pad = 3.0 * self.cell;
+        let i0 = (((lo.x - pad - self.lo.x) / self.cell).floor().max(0.0)) as usize;
+        let j0 = (((lo.y - pad - self.lo.y) / self.cell).floor().max(0.0)) as usize;
+        let i1 = ((((hi.x + pad - self.lo.x) / self.cell).ceil()).max(0.0) as usize).min(self.nx.saturating_sub(1));
+        let j1 = ((((hi.y + pad - self.lo.y) / self.cell).ceil()).max(0.0) as usize).min(self.ny.saturating_sub(1));
+        if (i1.saturating_sub(i0)).saturating_mul(j1.saturating_sub(j0)) > MAX_MAP_CELLS {
+            return;
+        }
+        let at = |i: usize, j: usize| self.lo + Vec2::new(i as f64 * self.cell, j as f64 * self.cell);
+        let mut inside = Vec::new();
+        let mut rim: Option<f32> = None;
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let k = j * self.nx + i;
+                if o.contains(at(i, j)) {
+                    inside.push(k);
+                } else {
+                    // A cell just outside: one within three cells of an inside one.
+                    let near =
+                        (j.saturating_sub(3)..=(j + 3).min(j1)).any(|jj| (i.saturating_sub(3)..=(i + 3).min(i1)).any(|ii| o.contains(at(ii, jj))));
+                    if near && let Some(Some(z)) = self.z.get(k) {
+                        rim = Some(rim.map_or(*z, |m: f32| m.max(*z)));
+                    }
+                }
+            }
+        }
+        if let Some(top) = rim {
+            for k in inside {
+                if let Some(z) = self.z.get_mut(k) {
+                    *z = Some(top);
+                }
+            }
+        }
+    }
+
     pub fn hi(&self) -> Vec2 {
         self.lo + Vec2::new((self.nx - 1) as f64 * self.cell, (self.ny - 1) as f64 * self.cell)
     }
@@ -177,9 +225,123 @@ const MAX_POINTS: usize = 3_000_000;
 /// the model (and a tool's radius past it), zig-zag, each following the height the tool may go
 /// to (plus the stock left on); roughing does it level by level `step_down` apart.
 pub fn moves(op: &CamOp, map: &SurfaceMap, c: &Cutter) -> Result<(Vec<Move>, Vec<String>), String> {
+    moves_within(op, map, c, &[])
+}
+
+/// Where a 3D operation may cut.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Limits<'a> {
+    /// Closed outlines it cuts inside (the tool's centre in one of them); none: everywhere.
+    pub bound: &'a [Outline],
+    /// Closed outlines it keeps out of.
+    pub avoid: &'a [Outline],
+    /// Rest machining: the bigger tool that went before; only where it could not reach.
+    pub rest: Option<Cutter>,
+}
+
+/// As [`moves`], kept inside a boundary when one is given (closed outlines on the page: the
+/// tool's centre stays inside one of them, so only that region is cut).
+pub fn moves_within(op: &CamOp, map: &SurfaceMap, c: &Cutter, bound: &[Outline]) -> Result<(Vec<Move>, Vec<String>), String> {
+    moves_limited(op, map, c, &Limits { bound, ..Limits::default() })
+}
+
+/// Where a bigger tool left material that a smaller one can take: on a grid over the model, the
+/// height each tool's body leaves (the lowest its tip got within its radius, for a flat end
+/// mill), and their difference.
+pub struct RestMap {
+    lo: Vec2,
+    g: f64,
+    nx: usize,
+    ny: usize,
+    left: Vec<f32>,
+}
+
+impl RestMap {
+    pub fn new(map: &SurfaceMap, big: &Cutter, small: &Cutter) -> Option<RestMap> {
+        let g = (map.cell * 2.0).clamp(0.5, 2.0);
+        let pad = big.r + g;
+        let lo = map.lo - Vec2::new(pad, pad);
+        let hi = map.hi() + Vec2::new(pad, pad);
+        let nx = ((hi.x - lo.x) / g).ceil() as usize + 1;
+        let ny = ((hi.y - lo.y) / g).ceil() as usize + 1;
+        if nx.saturating_mul(ny) > 400_000 {
+            return None;
+        }
+        let tips = |c: &Cutter| -> Vec<f64> {
+            (0..ny).flat_map(|j| (0..nx).map(move |i| (i, j))).map(|(i, j)| map.tip(lo.x + i as f64 * g, lo.y + j as f64 * g, c)).collect()
+        };
+        // The height a tool's body leaves: the lowest tip within its radius.
+        let swept = |t: &[f64], r: f64| -> Vec<f64> {
+            let n = (r / g).floor() as i64;
+            let mut out = vec![0.0; nx * ny];
+            for j in 0..ny as i64 {
+                for i in 0..nx as i64 {
+                    let mut m = f64::INFINITY;
+                    for dj in -n..=n {
+                        for di in -n..=n {
+                            if (di * di + dj * dj) as f64 * g * g > r * r + 1e-9 {
+                                continue;
+                            }
+                            let (a, b) = (i + di, j + dj);
+                            if a < 0 || b < 0 || a >= nx as i64 || b >= ny as i64 {
+                                continue;
+                            }
+                            m = m.min(t[b as usize * nx + a as usize]);
+                        }
+                    }
+                    out[j as usize * nx + i as usize] = m;
+                }
+            }
+            out
+        };
+        let hb = swept(&tips(big), big.r);
+        let hs = swept(&tips(small), small.r);
+        let left = hb.iter().zip(&hs).map(|(b, s)| (b - s).max(0.0) as f32).collect();
+        Some(RestMap { lo, g, nx, ny, left })
+    }
+
+    /// The material left at (x, y) for the smaller tool (mm).
+    pub fn left(&self, x: f64, y: f64) -> f64 {
+        let i = ((x - self.lo.x) / self.g).round();
+        let j = ((y - self.lo.y) / self.g).round();
+        if i < 0.0 || j < 0.0 || i >= self.nx as f64 || j >= self.ny as f64 {
+            return 0.0;
+        }
+        f64::from(self.left.get(j as usize * self.nx + i as usize).copied().unwrap_or(0.0))
+    }
+}
+
+/// How much more a bigger tool leaves at (x, y) than a smaller one, from their tips there (a
+/// quick look; [`RestMap`] for the whole of a part).
+pub fn left_by(map: &SurfaceMap, big: &Cutter, small: &Cutter, x: f64, y: f64) -> f64 {
+    let n = |c: &Cutter| {
+        let r = c.r * 0.9;
+        [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)].iter().map(|(dx, dy)| map.tip(x + dx, y + dy, c)).fold(f64::INFINITY, f64::min)
+    };
+    n(big) - n(small)
+}
+
+/// As [`moves`], within the limits: a boundary, places to avoid, and rest machining.
+pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> Result<(Vec<Move>, Vec<String>), String> {
     op.check()?;
+    let (bound, avoid) = (lim.bound, lim.avoid);
+    let rest = match lim.rest {
+        Some(big) => Some(RestMap::new(map, &big, c).ok_or("the model is too big for rest machining at this size")?),
+        None => None,
+    };
+    let inside = |x: f64, y: f64| {
+        let p = Vec2::new(x, y);
+        (bound.is_empty() || bound.iter().any(|o| o.contains(p)))
+            && !avoid.iter().any(|o| o.contains(p))
+            // Rest machining: where the bigger tool left more than a few hundredths (looked for
+            // half a tool's radius round, so the passes run on into what is left).
+            && rest.as_ref().is_none_or(|rm| {
+                let r = c.r * 0.5;
+                [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)].iter().any(|(dx, dy)| rm.left(x + dx, y + dy) > 0.05)
+            })
+    };
     if op.kind == CamKind::Waterline3d {
-        return waterline(op, map, c);
+        return waterline(op, map, c, &inside);
     }
     let d = op.diameter.max(0.1);
     let step = (op.stepover * d).max(0.02);
@@ -221,33 +383,149 @@ pub fn moves(op: &CamOp, map: &SurfaceMap, c: &Cutter) -> Result<(Vec<Move>, Vec
     } else {
         vec![f64::NEG_INFINITY]
     };
+    // Steep and shallow: the finishing passes keep to where the surface is flatter than
+    // `steep` (its slope from the heights round each point), lifting over the walls.
+    let steep = op.kind == CamKind::Finish3d && op.steep > 0.0 && op.steep < 90.0;
+    let limited = !lim.bound.is_empty() || !lim.avoid.is_empty() || rest.is_some();
+    let keep: Option<Vec<Vec<bool>>> = (steep || limited).then(|| {
+        let lim = if steep { op.steep.to_radians().tan() } else { f64::INFINITY };
+        (0..rows.len())
+            .map(|k| {
+                let row = &rows[k];
+                (0..row.len())
+                    .map(|i| {
+                        let z = |kk: usize, ii: usize| rows.get(kk).and_then(|r| r.get(ii)).map_or(row[i][2], |p| p[2]);
+                        let (i0, i1) = (i.saturating_sub(1), (i + 1).min(row.len() - 1));
+                        let (k0, k1) = (k.saturating_sub(1), (k + 1).min(rows.len() - 1));
+                        let ds = if i1 > i0 { (z(k, i1) - z(k, i0)) / ((i1 - i0) as f64 * along) } else { 0.0 };
+                        let dt = if k1 > k0 { (z(k1, i) - z(k0, i)) / ((k1 - k0) as f64 * step) } else { 0.0 };
+                        (ds * ds + dt * dt).sqrt() <= lim && inside(row[i][0], row[i][1])
+                    })
+                    .collect()
+            })
+            .collect()
+    });
     let mut m = vec![Move::Comment(format!("{} - T{} D{}", op.name, op.tool, d))];
     m.push(Move::Tool { tool: op.tool, rpm: op.rpm, coolant: op.coolant, name: op.name.clone() });
     let mut count = 0usize;
-    for level in &levels {
+    for (li, level) in levels.iter().enumerate() {
+        // Roughing comes down into the material in a helix (not a straight plunge), from just
+        // over the level above (cut already) or the top.
+        let helix_from = if li == 0 { 1.0 } else { levels.get(li - 1).copied().unwrap_or(0.0) + 0.5 };
         let mut first = true;
+        // The last piece ended at its pass's end (the next pass starts beside it).
+        let mut linked = false;
         for (k, row) in rows.iter().enumerate() {
+            // The runs of the pass to cut (all of it, or its flatter stretches).
+            let runs: Vec<(usize, usize)> = match &keep {
+                None => vec![(0, row.len())],
+                Some(keep) => {
+                    let mut runs = Vec::new();
+                    let mut from = None;
+                    for (i, ok) in keep[k].iter().copied().chain(std::iter::once(false)).enumerate() {
+                        match (ok, from) {
+                            (true, None) => from = Some(i),
+                            (false, Some(f)) => {
+                                if i - f >= 2 {
+                                    runs.push((f, i));
+                                }
+                                from = None;
+                            }
+                            _ => {}
+                        }
+                    }
+                    runs
+                }
+            };
             // Zig-zag: every other pass the other way.
-            let pts: Vec<[f64; 3]> = if k % 2 == 0 { row.clone() } else { row.iter().rev().copied().collect() };
-            let pts: Vec<[f64; 3]> = pts.into_iter().map(|p| [p[0], p[1], p[2].max(*level)]).collect();
-            // Roughing a level: only where it is below the level above (else it is air).
-            let pts = simplify(pts, 0.005);
-            let Some(start) = pts.first().copied() else { continue };
-            if first {
-                m.push(Move::Rapid { x: Some(start[0]), y: Some(start[1]), z: None });
-                m.push(Move::Rapid { x: None, y: None, z: Some(op.retract.max(start[2] + op.retract)) });
-                m.push(Move::Feed { x: None, y: None, z: Some(start[2]), f: op.plunge });
-                first = false;
-            } else {
-                // Over to the next pass at the height the tool needs there.
-                m.push(Move::Feed { x: Some(start[0]), y: Some(start[1]), z: Some(start[2]), f: op.feed });
+            // Each piece, and whether it starts at the pass's start and ends at its end.
+            let mut pieces: Vec<(Vec<[f64; 3]>, bool, bool)> = runs.iter().map(|&(a, b)| (row[a..b].to_vec(), a == 0, b == row.len())).collect();
+            if k % 2 == 1 {
+                pieces.reverse();
+                for p in &mut pieces {
+                    p.0.reverse();
+                    std::mem::swap(&mut p.1, &mut p.2);
+                }
             }
-            for p in pts.iter().skip(1) {
-                m.push(Move::Feed { x: Some(p[0]), y: Some(p[1]), z: Some(p[2]), f: op.feed });
-                count += 1;
+            if pieces.is_empty() {
+                linked = false;
             }
-            if count > MAX_POINTS {
-                return Err("the path has too many points: use a bigger stepover".into());
+            for (pts, at_start, at_end) in pieces {
+                // Roughing a level: no lower than the level.
+                let pts: Vec<[f64; 3]> = pts.into_iter().map(|p| [p[0], p[1], p[2].max(*level)]).collect();
+                let pts = simplify(pts, 0.005);
+                let Some(start) = pts.first().copied() else { continue };
+                if first || !(linked && at_start) {
+                    // From above: up clear of the model, over, and down.
+                    if !first {
+                        m.push(Move::Rapid { x: None, y: None, z: Some(op.retract.max(1.0)) });
+                    }
+                    m.push(Move::Rapid { x: Some(start[0]), y: Some(start[1]), z: None });
+                    m.push(Move::Rapid { x: None, y: None, z: Some(op.retract.max(start[2] + op.retract)) });
+                    // (Only where the whole circle may go down to the start's height: by a wall it
+                    // comes straight down instead, on the side away from it.)
+                    let rh = (d * 0.25).max(0.2);
+                    let (hx, hy) = pts.get(1).map_or((1.0, 0.0), |q| (q[0] - start[0], q[1] - start[1]));
+                    let hl = (hx * hx + hy * hy).sqrt();
+                    let (hx, hy) = if hl > 1e-9 { (hx / hl, hy / hl) } else { (1.0, 0.0) };
+                    let clear = (0..16).all(|k| {
+                        let a = std::f64::consts::TAU * f64::from(k) / 16.0;
+                        let (x, y) = (start[0] + hx * rh + rh * a.cos(), start[1] + hy * rh + rh * a.sin());
+                        map.tip(x, y, c) + op.stock <= start[2] + 1e-6
+                    });
+                    if op.kind == CamKind::Rough3d && clear && helix_from > start[2] + 0.6 && helix_from < op.retract {
+                        // Down fast to just over the material, then round and down, 1 mm a turn,
+                        // on a circle a quarter of the tool across through the start (riding over
+                        // the model wherever the circle meets it).
+                        m.push(Move::Rapid { x: None, y: None, z: Some(helix_from) });
+                        // The circle lies ahead, along the pass (into what it will cut).
+                        let (dx, dy) = (hx, hy);
+                        let (cx, cy) = (start[0] + dx * rh, start[1] + dy * rh);
+                        let a0 = (-dy).atan2(-dx);
+                        let turns = ((helix_from - start[2]) / 1.0).ceil().clamp(1.0, 200.0) as usize;
+                        let n = turns * 16;
+                        for k in 1..=n {
+                            let a = a0 + std::f64::consts::TAU * k as f64 / 16.0;
+                            let (x, y) = (cx + rh * a.cos(), cy + rh * a.sin());
+                            let z = helix_from + (start[2] - helix_from) * k as f64 / n as f64;
+                            let floor = map.tip(x, y, c) + op.stock;
+                            m.push(Move::Feed { x: Some(x), y: Some(y), z: Some(z.max(floor)), f: op.plunge.max(op.feed * 0.5) });
+                        }
+                        m.push(Move::Feed { x: Some(start[0]), y: Some(start[1]), z: Some(start[2]), f: op.plunge });
+                    } else {
+                        m.push(Move::Feed { x: None, y: None, z: Some(start[2]), f: op.plunge });
+                    }
+                    first = false;
+                } else {
+                    // Over to the next pass at the height the tool needs there.
+                    m.push(Move::Feed { x: Some(start[0]), y: Some(start[1]), z: Some(start[2]), f: op.feed });
+                }
+                linked = at_end;
+                let mut prev = start;
+                for p in pts.iter().skip(1) {
+                    // A wall between two samples: up before going on (or on before going down),
+                    // so the tool never cuts the corner into it.
+                    let run = ((p[0] - prev[0]).powi(2) + (p[1] - prev[1]).powi(2)).sqrt();
+                    if (p[2] - prev[2]).abs() > run.max(1e-9) * 1.5 {
+                        let up = p[2] > prev[2];
+                        let corner = if up { [prev[0], prev[1], p[2]] } else { [p[0], p[1], prev[2]] };
+                        m.push(Move::Feed { x: Some(corner[0]), y: Some(corner[1]), z: Some(corner[2]), f: op.feed });
+                        count += 1;
+                        if !up {
+                            // Down off a wall at the plunge feed.
+                            m.push(Move::Feed { x: Some(p[0]), y: Some(p[1]), z: Some(p[2]), f: op.plunge.max(1.0) });
+                            count += 1;
+                            prev = *p;
+                            continue;
+                        }
+                    }
+                    m.push(Move::Feed { x: Some(p[0]), y: Some(p[1]), z: Some(p[2]), f: op.feed });
+                    count += 1;
+                    prev = *p;
+                }
+                if count > MAX_POINTS {
+                    return Err("the path has too many points: use a bigger stepover".into());
+                }
             }
         }
         m.push(Move::Rapid { x: None, y: None, z: Some(op.safe_z) });
@@ -274,7 +552,7 @@ impl Field {
 /// The loops where the field crosses `level` (marching squares): each a list of points, the
 /// ends joined for a closed loop. A cell's corners are "in" where the field is above the level
 /// (the tool cannot go that low there).
-fn iso_loops(f: &Field, level: f64) -> Vec<(Vec<Vec2>, bool)> {
+fn iso_loops(f: &Field, level: f64, exact: &dyn Fn(Vec2) -> f64) -> Vec<(Vec<Vec2>, bool)> {
     use std::collections::HashMap;
     // An edge crossing is named by its lower corner and whether it runs along X (0) or Y (1).
     type Key = (usize, usize, u8);
@@ -285,7 +563,25 @@ fn iso_loops(f: &Field, level: f64) -> Vec<(Vec<Vec2>, bool)> {
         let t = if (b - a).abs() > 1e-12 { ((level - a) / (b - a)).clamp(0.0, 1.0) } else { 0.5 };
         let pa = f.lo + Vec2::new(i as f64 * f.g, j as f64 * f.g);
         let pb = f.lo + Vec2::new(i2 as f64 * f.g, j2 as f64 * f.g);
-        pa + (pb - pa) * t
+        // The grid's straight-line reading, then the crossing found on the model itself (a wall
+        // is a step in the heights: read between two grid points it could be anywhere between).
+        let (mut lo, mut hi) = (pa, pb);
+        if (exact(lo) > level) == (exact(hi) > level) {
+            return pa + (pb - pa) * t;
+        }
+        if exact(lo) > level {
+            std::mem::swap(&mut lo, &mut hi);
+        }
+        for _ in 0..12 {
+            let mid = (lo + hi) * 0.5;
+            if exact(mid) > level {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        // On the side the tool may go to (at or under the level), so it never cuts in.
+        lo
     };
     let mut next: HashMap<Key, Key> = HashMap::new();
     for j in 0..f.ny.saturating_sub(1) {
@@ -303,12 +599,24 @@ fn iso_loops(f: &Field, level: f64) -> Vec<(Vec<Vec2>, bool)> {
                 2 => vec![(r, b)],
                 3 => vec![(r, l)],
                 4 => vec![(t, r)],
-                5 => if mid { vec![(t, l), (b, r)] } else { vec![(b, l), (t, r)] },
+                5 => {
+                    if mid {
+                        vec![(t, l), (b, r)]
+                    } else {
+                        vec![(b, l), (t, r)]
+                    }
+                }
                 6 => vec![(t, b)],
                 7 => vec![(t, l)],
                 8 => vec![(l, t)],
                 9 => vec![(b, t)],
-                10 => if mid { vec![(l, b), (r, t)] } else { vec![(r, b), (l, t)] },
+                10 => {
+                    if mid {
+                        vec![(l, b), (r, t)]
+                    } else {
+                        vec![(r, b), (l, t)]
+                    }
+                }
                 11 => vec![(r, t)],
                 12 => vec![(l, r)],
                 13 => vec![(b, r)],
@@ -355,7 +663,7 @@ fn iso_loops(f: &Field, level: f64) -> Vec<(Vec<Vec2>, bool)> {
 /// Waterline finishing: the tool round the model at one height after another, `step_down`
 /// apart, from the top down to the floor, each loop following the walls (the steep faces the
 /// parallel passes leave rough), climb milling.
-fn waterline(op: &CamOp, map: &SurfaceMap, c: &Cutter) -> Result<(Vec<Move>, Vec<String>), String> {
+fn waterline(op: &CamOp, map: &SurfaceMap, c: &Cutter, inside: &dyn Fn(f64, f64) -> bool) -> Result<(Vec<Move>, Vec<String>), String> {
     let g = (map.cell * 1.5).clamp(0.05, 1.0);
     let pad = c.r + 2.0 * g;
     let lo = map.lo - Vec2::new(pad, pad);
@@ -387,11 +695,27 @@ fn waterline(op: &CamOp, map: &SurfaceMap, c: &Cutter) -> Result<(Vec<Move>, Vec
             continue;
         }
         last = level;
-        for (pts, closed) in iso_loops(&f, level) {
+        // Each loop, cut into the stretches inside the boundary.
+        let mut runs: Vec<Vec<[f64; 3]>> = Vec::new();
+        let exact = |p: Vec2| map.tip(p.x, p.y, c) + op.stock;
+        for (pts, closed) in iso_loops(&f, level, &exact) {
             let mut pts: Vec<[f64; 3]> = pts.iter().map(|p| [p.x, p.y, level]).collect();
             if closed && let Some(p) = pts.first().copied() {
                 pts.push(p);
             }
+            let mut run: Vec<[f64; 3]> = Vec::new();
+            for q in pts {
+                if inside(q[0], q[1]) {
+                    run.push(q);
+                } else if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+            }
+            if !run.is_empty() {
+                runs.push(run);
+            }
+        }
+        for pts in runs {
             let pts = simplify(pts, 0.005);
             // Skip specks (a loop shorter than the tool's width goes round nothing).
             let len: f64 = pts.windows(2).map(|w| ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2)).sqrt()).sum();
@@ -472,7 +796,8 @@ mod tests {
             }
         }
         // Roughing goes down in levels and leaves the stock on.
-        let rough = CamOp { kind: CamKind::Rough3d, tool: 1, diameter: 10.0, stepover: 0.5, step_down: 5.0, stock: 0.5, ..CamOp::new(CamKind::Rough3d) };
+        let rough =
+            CamOp { kind: CamKind::Rough3d, tool: 1, diameter: 10.0, stepover: 0.5, step_down: 5.0, stock: 0.5, ..CamOp::new(CamKind::Rough3d) };
         let flat = Cutter { r: 5.0, corner: 0.0, half_angle: 0.0 };
         let (rm, notes) = moves(&rough, &map, &flat).unwrap();
         assert!(notes[0].contains("4 level"), "{notes:?}");
@@ -513,5 +838,157 @@ mod tests {
             let a: f64 = l.windows(2).map(|w| w[0].0 * w[1].1 - w[1].0 * w[0].1).sum::<f64>() / 2.0;
             assert!(a < 0.0, "a loop goes anticlockwise: {a}");
         }
+    }
+
+    #[test]
+    fn steep_and_shallow_finishing_keeps_to_the_flatter_faces() {
+        let map = SurfaceMap::from_triangles(&dome(), 0.25).unwrap();
+        let ball = Cutter { r: 3.0, corner: 3.0, half_angle: 0.0 };
+        let all = CamOp { tool: 4, diameter: 6.0, stepover: 0.25, ..CamOp::new(CamKind::Finish3d) };
+        let flat = CamOp { steep: 20.0, ..all.clone() };
+        let (am, _) = moves(&all, &map, &ball).unwrap();
+        let (fm, _) = moves(&flat, &map, &ball).unwrap();
+        // The dome's slope at radius q is asin(q / 50): flatter than 20° within q < 17.1. Its foot
+        // (q about 36) is about 46° steep, so no finishing cut lands on the dome's lower slope.
+        let feeds = |mv: &[Move]| mv.iter().filter(|x| matches!(x, Move::Feed { x: Some(_), .. })).count();
+        assert!(feeds(&fm) < feeds(&am), "{} {}", feeds(&fm), feeds(&am));
+        for mv in &fm {
+            if let Move::Feed { x: Some(x), y: Some(y), z: Some(z), .. } = *mv {
+                let q = (x * x + y * y).sqrt();
+                assert!(!(22.0..34.0).contains(&q) || z > -1.0, "a cut on the steep slope at {x},{y},{z}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_boundary_keeps_the_passes_inside_it() {
+        let map = SurfaceMap::from_triangles(&dome(), 0.25).unwrap();
+        let ball = Cutter { r: 3.0, corner: 3.0, half_angle: 0.0 };
+        let bound = [Outline::Circle(Vec2::new(0.0, 0.0), 30.0)];
+        for kind in [CamKind::Finish3d, CamKind::Waterline3d, CamKind::Rough3d] {
+            let op = CamOp { tool: 4, diameter: 6.0, stepover: 0.2, step_down: 2.0, ..CamOp::new(kind) };
+            let (all, _) = moves(&op, &map, &ball).unwrap();
+            let (inner, _) = moves_within(&op, &map, &ball, &bound).unwrap();
+            let cuts = |mv: &[Move]| {
+                mv.iter().filter_map(|m| if let Move::Feed { x: Some(x), y: Some(y), .. } = *m { Some((x, y)) } else { None }).collect::<Vec<_>>()
+            };
+            let (a, b) = (cuts(&all), cuts(&inner));
+            // (Roughing comes in by a helix at each start, so it may have more moves.)
+            assert!(!b.is_empty() && (kind == CamKind::Rough3d || b.len() < a.len()), "{kind:?}: {} {}", b.len(), a.len());
+            // Every cut inside the circle (a link between passes, or a helix by the edge, may
+            // cross a little).
+            let outside = b.iter().filter(|(x, y)| x * x + y * y > 33.5 * 33.5).count();
+            assert!(outside * 50 < b.len(), "{kind:?}: {outside} of {} outside", b.len());
+        }
+    }
+
+    #[test]
+    fn a_covered_pocket_and_an_avoided_place_are_passed_over() {
+        // A flat top with a square pocket 20 × 20, 10 deep, in the middle.
+        let mut tris = Vec::new();
+        let mut quad = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| {
+            tris.push([a, b, c]);
+            tris.push([a, c, d]);
+        };
+        for (x0, y0, x1, y1) in [(0.0, 0.0, 60.0, 20.0), (0.0, 40.0, 60.0, 60.0), (0.0, 20.0, 20.0, 40.0), (40.0, 20.0, 60.0, 40.0)] {
+            quad([x0, y0, 10.0], [x1, y0, 10.0], [x1, y1, 10.0], [x0, y1, 10.0]);
+        }
+        quad([20.0, 20.0, 0.0], [40.0, 20.0, 0.0], [40.0, 40.0, 0.0], [20.0, 40.0, 0.0]);
+        let map = SurfaceMap::from_triangles(&tris, 0.5).unwrap();
+        let flat = Cutter { r: 3.0, corner: 0.0, half_angle: 0.0 };
+        assert!(map.tip(30.0, 30.0, &flat) < -9.0);
+        let square = Outline::Polygon(vec![Vec2::new(20.0, 20.0), Vec2::new(40.0, 20.0), Vec2::new(40.0, 40.0), Vec2::new(20.0, 40.0)]);
+        let mut capped = map.clone();
+        capped.cap_outline(&square);
+        assert!(capped.tip(30.0, 30.0, &flat).abs() < 0.05, "{}", capped.tip(30.0, 30.0, &flat));
+        let op = CamOp { tool: 1, diameter: 6.0, stepover: 0.4, ..CamOp::new(CamKind::Finish3d) };
+        // The deepest cut over the part (past its edges the tool goes down to the floor).
+        let deepest = |mv: &[Move]| {
+            mv.iter()
+                .filter_map(|m| {
+                    if let Move::Feed { x: Some(x), y: Some(y), z: Some(z), .. } = *m {
+                        ((5.0..=55.0).contains(&x) && (5.0..=55.0).contains(&y)).then_some(z)
+                    } else {
+                        None
+                    }
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        let (open, _) = moves(&op, &map, &flat).unwrap();
+        let (over, _) = moves(&op, &capped, &flat).unwrap();
+        assert!(deepest(&open) < -9.0 && deepest(&over) > -0.1, "{} {}", deepest(&open), deepest(&over));
+        // Avoided: no cut with its centre in the square.
+        let lim = Limits { avoid: std::slice::from_ref(&square), ..Limits::default() };
+        let (kept, _) = moves_limited(&op, &map, &flat, &lim).unwrap();
+        let cuts_in = kept
+            .windows(2)
+            .filter(|w| {
+                matches!(w[0], Move::Feed { .. })
+                    && matches!(w[1], Move::Feed { x: Some(x), y: Some(y), .. } if x > 22.0 && x < 38.0 && y > 22.0 && y < 38.0)
+            })
+            .count();
+        assert_eq!(cuts_in, 0);
+        // Rest machining after a Ø30 flat: only in and round the pocket it could not get into.
+        let lim = Limits { rest: Some(Cutter { r: 15.0, corner: 0.0, half_angle: 0.0 }), ..Limits::default() };
+        let (rest, _) = moves_limited(&op, &map, &flat, &lim).unwrap();
+        let far = rest.iter().filter(|m| matches!(**m, Move::Feed { x: Some(x), y: Some(y), z: Some(z), .. } if z < -0.5 && (!(14.0..=46.0).contains(&x) || !(14.0..=46.0).contains(&y)))).count();
+        assert!(far == 0 && deepest(&rest) < -9.0, "{far} {}", deepest(&rest));
+    }
+
+    #[test]
+    fn roughing_comes_down_in_a_helix_and_waterline_keeps_off_a_wall() {
+        // A block 40 × 40 × 20 standing on its base (the floor round it is 20 down).
+        let mut tris = Vec::new();
+        let mut quad = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| {
+            tris.push([a, b, c]);
+            tris.push([a, c, d]);
+        };
+        quad([0.0, 0.0, 20.0], [40.0, 0.0, 20.0], [40.0, 40.0, 20.0], [0.0, 40.0, 20.0]);
+        quad([-20.0, -20.0, 0.0], [60.0, -20.0, 0.0], [60.0, -19.0, 0.0], [-20.0, -19.0, 0.0]);
+        let map = SurfaceMap::from_triangles(&tris, 0.5).unwrap();
+        let flat = Cutter { r: 5.0, corner: 0.0, half_angle: 0.0 };
+        let rough = CamOp { tool: 1, diameter: 10.0, stepover: 0.5, step_down: 5.0, stock: 0.3, ..CamOp::new(CamKind::Rough3d) };
+        let (m, _) = moves(&rough, &map, &flat).unwrap();
+        // No straight plunge deeper than a millimetre: the way down turns round.
+        let mut z_prev = 10.0;
+        let mut xy_prev = (f64::NAN, f64::NAN);
+        for mv in &m {
+            match *mv {
+                Move::Feed { x, y, z: Some(z), .. } => {
+                    let (x, y) = (x.unwrap_or(xy_prev.0), y.unwrap_or(xy_prev.1));
+                    if (x, y) == xy_prev {
+                        // (Down off the block's top beside it is into what this level clears.)
+                        assert!(z_prev - z < 1.01 || z_prev > -0.5, "a plunge of {} at {x},{y}", z_prev - z);
+                    }
+                    xy_prev = (x, y);
+                    z_prev = z;
+                }
+                Move::Rapid { x, y, z } => {
+                    xy_prev = (x.unwrap_or(xy_prev.0), y.unwrap_or(xy_prev.1));
+                    if let Some(z) = z {
+                        z_prev = z;
+                    }
+                }
+                _ => {}
+            }
+        }
+        // The waterline round the block: lower than the ball's radius under its top, every
+        // point a tool's radius or more off its walls (higher up the ball rounds its edge).
+        let ball = Cutter { r: 3.0, corner: 3.0, half_angle: 0.0 };
+        let op = CamOp { tool: 4, diameter: 6.0, step_down: 2.0, stock: 0.0, ..CamOp::new(CamKind::Waterline3d) };
+        let (w, _) = moves(&op, &map, &ball).unwrap();
+        let mut n = 0;
+        for mv in &w {
+            if let Move::Feed { x: Some(x), y: Some(y), z: Some(z), .. } = *mv
+                && z < -3.5
+            {
+                let dx = (0.0 - x).max(x - 40.0).max(0.0);
+                let dy = (0.0 - y).max(y - 40.0).max(0.0);
+                let d = (dx * dx + dy * dy).sqrt();
+                assert!(d > 3.0 - 0.02, "{x},{y},{z}: {d} off the wall");
+                n += 1;
+            }
+        }
+        assert!(n > 50);
     }
 }

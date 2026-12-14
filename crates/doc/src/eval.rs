@@ -456,8 +456,8 @@ fn shown_thread(st: &mut ModelState, feature: u64, p: Vec3, designation: Option<
     let radius = match thread_turn(&t, &cyl, &mb)? {
         Some(ring) => {
             let input = mb.traced();
-            let turned =
-                kernel::boolean(&input.body, &ring.body, BoolOp::Cut)?.ok_or_else(|| DocError::Invalid("turning the shaft down removed everything".into()))?;
+            let turned = kernel::boolean(&input.body, &ring.body, BoolOp::Cut)?
+                .ok_or_else(|| DocError::Invalid("turning the shaft down removed everything".into()))?;
             if let Some(slot) = st.bodies.get_mut(i) {
                 *slot = ModelBody::traced_new(mb.name.clone(), Traced::step(turned, &[&input, &ring]), mb.feature);
             }
@@ -1230,7 +1230,15 @@ fn evaluation_values(doc: &Document) -> (BTreeMap<String, Value>, BTreeMap<Strin
 
 /// A feature's fingerprint in the chain after `prev`: its own inputs, where it is placed, and
 /// the sheet metal or plastic rules it takes defaults from.
-fn chain_fingerprint(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, prev: u64, rolled_back: bool, steps: &StepDigests, before: &ModelState) -> u64 {
+fn chain_fingerprint(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    prev: u64,
+    rolled_back: bool,
+    steps: &StepDigests,
+    before: &ModelState,
+) -> u64 {
     let mut fp = fingerprint(prev, f, vals, rolled_back, steps) ^ placement_digest(doc, f, before);
     // Sheet metal features also depend on the rules (and the parameters they use).
     if f.kind.is_sheet() {
@@ -5442,9 +5450,7 @@ pub fn tangent_face_chain(b: &ModelBody, picks: &[Vec3]) -> Vec<(usize, Vec3)> {
     }
     // The surface normal of face f at its mesh vertex nearest q (vertex normals are the
     // surface's, so a tangent edge reads the same from both sides).
-    let normal_near = |f: u32, q: Vec3| -> Option<Vec3> {
-        verts.get(&f)?.iter().min_by(|a, b| a.0.dist(q).total_cmp(&b.0.dist(q))).map(|(_, n)| *n)
-    };
+    let normal_near = |f: u32, q: Vec3| -> Option<Vec3> { verts.get(&f)?.iter().min_by(|a, b| a.0.dist(q).total_cmp(&b.0.dist(q))).map(|(_, n)| *n) };
     let mut edges_of: HashMap<u32, Vec<(u32, Vec3)>> = HashMap::new();
     for (e, fs) in m.edges.iter().zip(&m.edge_faces) {
         let (Some(&fa), Some(&fb)) = (fs.first(), fs.get(1)) else { continue };
@@ -5503,7 +5509,16 @@ pub fn tangent_face_chain(b: &ModelBody, picks: &[Vec3]) -> Vec<(usize, Vec3)> {
 /// with the kernel's own rules (reference face, tie-breaks, flip): the mean of the strip's mesh points
 /// around `at`, from `at`. None when the strip cannot be made. `mode`: 0 normal, 1 tangent, 2 angle
 /// (radians, from the face's normal), 3 direction `dir`.
-pub fn ruled_probe_dir(b: &ModelBody, at: Vec3, picks: &[Vec3], mode: usize, angle: f64, dir: Option<Vec3>, flip: bool, face: Option<Vec3>) -> Option<Vec3> {
+pub fn ruled_probe_dir(
+    b: &ModelBody,
+    at: Vec3,
+    picks: &[Vec3],
+    mode: usize,
+    angle: f64,
+    dir: Option<Vec3>,
+    flip: bool,
+    face: Option<Vec3>,
+) -> Option<Vec3> {
     let size = b.body.size();
     let d = (size * 0.1).clamp(0.5, 50.0);
     let mode = match mode {
@@ -5933,7 +5948,8 @@ fn eval_feature(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st:
                     // The cavity's faces are the shell's inner walls, named after the faces they offset.
                     let inner = mb.before_as(crate::lineage::Operand::Inner(mb.name.clone()));
                     let cavity = if inn > 0.0 { Traced::step(kernel::offset_faces(&mb.body, &walls, -inn)?, &[&inner]) } else { inner };
-                    let cavity = if open.is_empty() { cavity } else { Traced::step(kernel::offset_faces(&cavity.body, &open, 2.0 * t + 1.0)?, &[&cavity]) };
+                    let cavity =
+                        if open.is_empty() { cavity } else { Traced::step(kernel::offset_faces(&cavity.body, &open, 2.0 * t + 1.0)?, &[&cavity]) };
                     let cut = kernel::boolean(&outer.body, &cavity.body, BoolOp::Cut)?
                         .ok_or_else(|| DocError::Invalid("the shell removed everything".into()))?;
                     (cut, vec![outer, cavity])
@@ -6053,7 +6069,11 @@ fn eval_feature(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st:
                     if curves.is_empty() {
                         return Err(DocError::Invalid(format!("sketch `{}` has no curves to split with", ss.name)));
                     }
-                    kernel::split_faces(&mb.body, &picked, &kernel::SplitTool::Curves { plane: ss.plane, curves, along: along.as_ref().map(|a| a.0) })?
+                    kernel::split_faces(
+                        &mb.body,
+                        &picked,
+                        &kernel::SplitTool::Curves { plane: ss.plane, curves, along: along.as_ref().map(|a| a.0) },
+                    )?
                 }
                 (None, None) => {
                     let pl = doc.resolve_plane_in(vals, plane, 0, Some(st))?;
