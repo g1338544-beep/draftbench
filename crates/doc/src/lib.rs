@@ -37,6 +37,7 @@ mod history_names;
 pub use format_offsets::whole_profile_selection_from_value;
 pub mod joints;
 mod lineage;
+pub mod frame_fea;
 pub mod mech_calc;
 pub mod metadata;
 pub mod mold;
