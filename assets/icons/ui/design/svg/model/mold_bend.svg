@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Bending force</title>
+  <path d="M6 40L26 40L32 50L38 40L58 40L58 58L6 58Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M8 28L32 46L56 28" fill="none" stroke="#328bd3" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M26 6L38 6L38 26L32 36L26 26Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

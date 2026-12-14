@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Plastic fill analysis</title>
+  <path d="M6 22L58 22L58 50L6 50Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24 22L40 22L40 50L24 50Z" fill="#b9ddf8"/>
+  <path d="M40 22L58 22L58 50L40 50Z" fill="#328bd3"/>
+  <path d="M50 22L58 22L58 50L50 50Z" fill="#236ead"/>
+  <path d="M6 22L58 22L58 50L6 50Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="10" cy="36" r="4" fill="#ffffff" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16 36L44 36" fill="none" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M40 31L47 36L40 41Z" fill="#ffffff"/>
+  <path d="M10 8L10 18" fill="none" stroke="#236ead" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M6 14L10 19L14 14" fill="none" stroke="#236ead" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

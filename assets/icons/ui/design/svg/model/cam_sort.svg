@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Sort operations</title>
+  <circle cx="12" cy="12" r="5" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M22 12L44 12" fill="none" stroke="#34465b" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="12" cy="30" r="5" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M22 30L44 30" fill="none" stroke="#34465b" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="12" cy="48" r="5" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M22 48L44 48" fill="none" stroke="#34465b" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54 10L54 52" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48 46L54 56L60 46Z" fill="#236ead"/>
+</svg>

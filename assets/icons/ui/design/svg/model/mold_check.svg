@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Mold check</title>
+  <path d="M26 10L46 20L26 30L6 20Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M6 20L26 30L26 50L6 40Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M26 30L46 20L46 40L26 50Z" fill="#236ead" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M14 30L22 34L22 42L14 38Z" fill="#236ead" stroke="#34465b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M40 44L47 52L60 34" fill="none" stroke="#236ead" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
