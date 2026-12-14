@@ -9,3 +9,7 @@
 //! block: its name, at, scale, angle and its shapes); the page can hold `"blocks"` (name and
 //! shapes) and `"dim_style"` (text, arrow, decimals, baseline). Dimensions can be `ordinate_x`,
 //! `ordinate_y` and `leader`.
+//! The page's `"stock"` (allowances or a fixed size) can say where the program's zero is:
+//! `"zero_xy"` (auto, drawing, stock_centre, a stock corner, part_centre or custom), `"zero_z"`
+//! (part_top, stock_top, stock_bottom or custom) and `"zero_at"` (the custom point); without them
+//! the zero is the drawing's origin on the part's top.
