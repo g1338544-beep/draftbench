@@ -22,10 +22,8 @@ macro_rules! planned {
 
 mod bom;
 mod browser;
+pub mod cam2d;
 pub mod cf;
-pub mod motion_kit;
-pub mod drawing_symbols;
-mod layers;
 pub(crate) mod clearance;
 mod clipboard;
 mod compare;
@@ -35,12 +33,16 @@ mod component_clone_assembly;
 mod construct;
 mod delete;
 mod diagnostics;
-pub mod cam2d;
 pub mod draft2d;
+pub mod drawing_symbols;
 mod edit;
 mod face;
 mod features;
 mod features_more;
+mod layers;
+pub mod mech;
+pub mod mold;
+pub mod motion_kit;
 pub(crate) use face::{FaceRefForm, face_ref_form};
 pub(crate) use features::profiles as feature_profiles;
 pub(crate) use features::{EdgeRefForm, edge_ref_form, sketch_key};
@@ -64,16 +66,16 @@ mod metadata;
 pub(crate) mod motion;
 mod parts;
 pub(crate) mod parts_files;
-mod script;
 mod remove_params;
 mod resize_face;
+mod script;
 mod section;
 pub(crate) use measure_sel::measure_items;
+mod drawing_ribbon;
 #[cfg(test)]
 mod kernel_heal_tests;
 mod parameters;
 mod plastic;
-mod drawing_ribbon;
 mod render;
 #[cfg(test)]
 mod script_tests;
@@ -281,6 +283,8 @@ pub fn command_specs() -> Vec<&'static CommandSpec> {
     v.extend(sketch_canvas::COMMANDS.iter());
     v.extend(sketch_3d::COMMANDS.iter());
     v.extend(cf::COMMANDS.iter());
+    v.extend(mold::COMMANDS.iter());
+    v.extend(mech::COMMANDS.iter());
     v.extend(motion_kit::COMMANDS.iter());
     v.extend(surface_analysis::COMMANDS.iter());
     v.extend(surface_boundary::COMMANDS.iter());

@@ -132,7 +132,11 @@ fn arrays_copy_in_rows_and_round_a_centre() {
     let r = run(&mut s, "draft2d.array", json!({"ids": c, "rows": 2, "cols": 3, "row_spacing": 10, "col_spacing": 20}));
     assert_eq!(ids(&r).len(), 5);
     let page = &s.doc.draft2d;
-    let far = page.entities.iter().filter_map(|e| if let Shape::Circle { c, .. } = e.shape { Some(c) } else { None }).fold(Vec2::ZERO, |a, b| if b.len() > a.len() { b } else { a });
+    let far = page
+        .entities
+        .iter()
+        .filter_map(|e| if let Shape::Circle { c, .. } = e.shape { Some(c) } else { None })
+        .fold(Vec2::ZERO, |a, b| if b.len() > a.len() { b } else { a });
     assert!((far - Vec2::new(40.0, 10.0)).len() < 1e-9, "{far:?}");
     // Six round a centre, a full turn: 60° apart.
     let l = ids(&run(&mut s, "draft2d.add", json!({"shape": {"kind": "line", "a": [100, 0], "b": [110, 0]}})));
@@ -149,11 +153,7 @@ fn arrays_copy_in_rows_and_round_a_centre() {
 #[test]
 fn a_hatch_fills_the_area_round_the_point_and_leaves_islands_clear() {
     let mut s = Session::default();
-    run(
-        &mut s,
-        "draft2d.add",
-        json!({"shapes": [{"kind": "rectangle", "p0": [0, 0], "p1": [100, 60]}, {"kind": "circle", "c": [50, 30], "r": 10}]}),
-    );
+    run(&mut s, "draft2d.add", json!({"shapes": [{"kind": "rectangle", "p0": [0, 0], "p1": [100, 60]}, {"kind": "circle", "c": [50, 30], "r": 10}]}));
     let h = ids(&run(&mut s, "draft2d.hatch", json!({"points": [[10, 10]], "pattern": "ansi31", "scale": 2})));
     let Shape::Hatch { loops, pattern, .. } = s.doc.draft2d.entity(&h[0]).unwrap().shape.clone() else { panic!() };
     assert_eq!((loops.len(), pattern.as_str()), (2, "ANSI31"), "the rectangle and the hole");

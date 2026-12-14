@@ -29,7 +29,11 @@ pub static COMMANDS: &[CommandSpec] = &[
 ];
 
 fn layer_name(p: &Value, cmd: &str) -> Result<String> {
-    str_(p, "name").map(str::trim).filter(|n| !n.is_empty() && n.len() <= 64).map(str::to_string).ok_or_else(|| bad(cmd, "`name` must be 1..64 characters"))
+    str_(p, "name")
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && n.len() <= 64)
+        .map(str::to_string)
+        .ok_or_else(|| bad(cmd, "`name` must be 1..64 characters"))
 }
 
 fn item_names(s: &Session, p: &Value, cmd: &str, required: bool) -> Result<Vec<String>> {
@@ -180,7 +184,8 @@ fn show_hidden(s: &mut Session, p: &Value) -> Result<Value> {
         let items = item_names(s, p, "view.show_hidden", true)?;
         return visibility(s, &json!({"visible": true, "items": items}));
     }
-    let sketches: Vec<String> = s.visibility.hidden_sketches.iter().filter_map(|id| s.doc.find_feature(&id.to_string()).map(|f| f.name.clone())).collect();
+    let sketches: Vec<String> =
+        s.visibility.hidden_sketches.iter().filter_map(|id| s.doc.find_feature(&id.to_string()).map(|f| f.name.clone())).collect();
     Ok(json!({"bodies": s.visibility.hidden_bodies, "sketches": sketches}))
 }
 
@@ -219,7 +224,8 @@ mod tests {
     fn hide_and_isolate_work_on_the_selection_and_show_all_undoes_them() {
         let mut s = Session::default();
         for (name, x) in [("A", 0), ("B", 30), ("C", 60)] {
-            s.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10, "center": [x, 0, 5], "operation": "new", "body_name": name})).unwrap();
+            s.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10, "center": [x, 0, 5], "operation": "new", "body_name": name}))
+                .unwrap();
         }
         assert!(s.execute("view.hide", &json!({})).is_err(), "nothing selected");
         s.selection = vec![Sel::Body { name: "B".into() }];
@@ -240,7 +246,8 @@ mod tests {
     fn show_hidden_lists_what_is_hidden_and_shows_only_the_ticked_ones() {
         let mut s = Session::default();
         for (name, x) in [("A", 0), ("B", 30)] {
-            s.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10, "center": [x, 0, 5], "operation": "new", "body_name": name})).unwrap();
+            s.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10, "center": [x, 0, 5], "operation": "new", "body_name": name}))
+                .unwrap();
         }
         s.execute("view.hide", &json!({"items": ["A", "B"]})).unwrap();
         let listed = s.execute("view.show_hidden", &json!({})).unwrap();

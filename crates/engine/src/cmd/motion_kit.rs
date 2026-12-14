@@ -122,7 +122,9 @@ fn sequence(s: &mut Session, p: &Value) -> Result<Value> {
     let list = p.get("moves").and_then(Value::as_array).ok_or_else(|| bad(cmd, "`moves` must list the moves in order"))?;
     let rate = match p.get("rate") {
         None => 20.0,
-        Some(v) => v.as_f64().filter(|x| x.is_finite() && *x >= 1.0 && *x <= 200.0).ok_or_else(|| bad(cmd, "`rate` must be 1…200 steps per second"))?,
+        Some(v) => {
+            v.as_f64().filter(|x| x.is_finite() && *x >= 1.0 && *x <= 200.0).ok_or_else(|| bad(cmd, "`rate` must be 1…200 steps per second"))?
+        }
     };
     let mut moves = Vec::new();
     let seconds = plan(s, list, 0.0, &mut moves, cmd, 0)?;
@@ -239,14 +241,23 @@ fn air_cylinder_steps(s: &mut Session, p: &Value) -> Result<Value> {
     // 3 mm back cap and a 6 mm front head with the rod's hole.
     let rod_r = bore * 0.2;
     let head = 6.0f64.min(barrel_len * 0.2);
-    s.execute("solid.cylinder", &json!({"radius": bore * 0.5, "height": barrel_len - 3.0 - head, "base": pt(at + axis * 3.0), "axis": ax, "operation": "cut"}))?;
-    s.execute("solid.cylinder", &json!({"radius": rod_r + 0.25, "height": head + 1.0, "base": pt(tip - axis * (head + 0.5)), "axis": ax, "operation": "cut"}))?;
+    s.execute(
+        "solid.cylinder",
+        &json!({"radius": bore * 0.5, "height": barrel_len - 3.0 - head, "base": pt(at + axis * 3.0), "axis": ax, "operation": "cut"}),
+    )?;
+    s.execute(
+        "solid.cylinder",
+        &json!({"radius": rod_r + 0.25, "height": head + 1.0, "base": pt(tip - axis * (head + 0.5)), "axis": ax, "operation": "cut"}),
+    )?;
     // The rod with its piston, from inside the barrel's back out.
     s.execute("component.activate", &json!({"component": "root"}))?;
     s.execute("component.create", &json!({"name": format!("{name} Rod")}))?;
     s.execute("solid.cylinder", &json!({"radius": rod_r, "height": rod_len, "base": pt(at + axis * rod_back), "axis": ax, "operation": "new"}))?;
     let piston = 8.0f64.min(barrel_len - stroke - rod_back - head - 3.0).max(1.0);
-    s.execute("solid.cylinder", &json!({"radius": bore * 0.5 - 0.1, "height": piston, "base": pt(at + axis * rod_back), "axis": ax, "operation": "join"}))?;
+    s.execute(
+        "solid.cylinder",
+        &json!({"radius": bore * 0.5 - 0.1, "height": piston, "base": pt(at + axis * rod_back), "axis": ax, "operation": "join"}),
+    )?;
     s.execute("component.activate", &json!({"component": "root"}))?;
     // The components by name (a joint takes a component's first occurrence).
     let (barrel, rod) = (format!("{name} Barrel"), format!("{name} Rod"));
@@ -314,7 +325,11 @@ fn gripper_steps(s: &mut Session, p: &Value) -> Result<Value> {
         // Toward the middle: the closing way of this finger.
         let close = match given {
             Some(d) => {
-                if (middle - *c).dot(d) < 0.0 { -d } else { d }
+                if (middle - *c).dot(d) < 0.0 {
+                    -d
+                } else {
+                    d
+                }
             }
             None => (middle - *c).normalized().ok_or_else(|| bad(cmd, "two fingers sit in the same place: give a `direction`"))?,
         };
@@ -334,7 +349,6 @@ fn gripper_steps(s: &mut Session, p: &Value) -> Result<Value> {
     }
     Ok(json!({"joints": joints, "drive": joints[0], "stroke": stroke}))
 }
-
 
 /// Roller on Surface (owner): a roller or wheel rolls over a surface, its centre keeping its
 /// height above it, up and down the surface's shape. Built as a Pin in Path on the surface: the
@@ -449,7 +463,9 @@ fn wedge(s: &mut Session, p: &Value) -> Result<Value> {
     t.pending_moves.clear();
     let centre = |t: &Session, n: &str| t.world_state().body(n).map(|x| x.mesh().bounds().center()).ok_or_else(|| bad(cmd, format!("no body `{n}`")));
     let unit = |turn: bool| if turn { "deg" } else { "mm" };
-    let drive = |t: &mut Session, j: u64, v: f64, turn: bool| t.execute("joint.drive", &json!({"joint": j, "values": [format!("{v} {}", unit(turn))]})).map(|_| ());
+    let drive = |t: &mut Session, j: u64, v: f64, turn: bool| {
+        t.execute("joint.drive", &json!({"joint": j, "values": [format!("{v} {}", unit(turn))]})).map(|_| ())
+    };
     let w0 = centre(&t, &wedge_body)?;
     drive(&mut t, a, a0 + 1.0, false)?;
     let dv = centre(&t, &wedge_body)? - w0;
@@ -460,7 +476,9 @@ fn wedge(s: &mut Session, p: &Value) -> Result<Value> {
     let roller_body = match given_roller {
         Some(r) => r,
         None => {
-            let place = |t: &Session| -> Vec<(String, solidcraft_geom::Aabb3)> { t.world_state().bodies.iter().map(|x| (x.name.clone(), x.mesh().bounds())).collect() };
+            let place = |t: &Session| -> Vec<(String, solidcraft_geom::Aabb3)> {
+                t.world_state().bodies.iter().map(|x| (x.name.clone(), x.mesh().bounds())).collect()
+            };
             let before = place(&t);
             let step = if turning { 3.0 } else { 0.5 };
             drive(&mut t, b, b0 + step, turning)?;
@@ -496,7 +514,10 @@ fn wedge(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // The plane the roller moves in, and where it turns about.
     let (normal, pivot) = if turning {
-        let n = (p1 - p0).cross(p2 - p1).normalized().ok_or_else(|| bad(cmd, "the roller turns about its own centre: pick a roller off the lever's pivot"))?;
+        let n = (p1 - p0)
+            .cross(p2 - p1)
+            .normalized()
+            .ok_or_else(|| bad(cmd, "the roller turns about its own centre: pick a roller off the lever's pivot"))?;
         // The circle through the three places.
         let (u, v) = (p1 - p0, p2 - p0);
         let w = u.cross(v);
@@ -705,7 +726,13 @@ fn feeder_steps(s: &mut Session, p: &Value) -> Result<Value> {
         let before: std::collections::BTreeSet<String> = s.world_state().bodies.iter().map(|b| b.name.clone()).collect();
         let t = -along * (pitch * k as f64);
         s.execute("solid.move", &json!({"bodies": [part], "translate": [t.x, t.y, t.z], "copy": true}))?;
-        let made = s.world_state().bodies.iter().map(|b| b.name.clone()).find(|b| !before.contains(b)).ok_or_else(|| bad(cmd, "the part could not be copied"))?;
+        let made = s
+            .world_state()
+            .bodies
+            .iter()
+            .map(|b| b.name.clone())
+            .find(|b| !before.contains(b))
+            .ok_or_else(|| bad(cmd, "the part could not be copied"))?;
         parts.push(made);
     }
     // The track: a floor under the queue and the room it feeds into, and a wall each side.
@@ -714,7 +741,11 @@ fn feeder_steps(s: &mut Session, p: &Value) -> Result<Value> {
         let reach = pitch * count as f64;
         let ends = [lo_along(bb.min), lo_along(bb.max)];
         let sign = along.x + along.y;
-        if sign > 0.0 { (ends[0] - pitch * (count - 1) as f64 - gap, ends[1] + reach) } else { (ends[0] - reach, ends[1] + pitch * (count - 1) as f64 + gap) }
+        if sign > 0.0 {
+            (ends[0] - pitch * (count - 1) as f64 - gap, ends[1] + reach)
+        } else {
+            (ends[0] - reach, ends[1] + pitch * (count - 1) as f64 + gap)
+        }
     };
     let wall = 3.0;
     let side = if along.x.abs() > 0.5 { Vec3::Y } else { Vec3::X };
@@ -759,7 +790,9 @@ fn feeder_steps(s: &mut Session, p: &Value) -> Result<Value> {
         moves.push(json!({"wait": time * 0.5}));
     }
     let r = s.execute("motion.sequence", &json!({"name": format!("{name} Index"), "moves": moves}))?;
-    Ok(json!({"track": track, "parts": parts, "joint": joints[0], "joints": joints, "study": r.get("study").cloned().unwrap_or(Value::Null), "pitch": pitch}))
+    Ok(
+        json!({"track": track, "parts": parts, "joint": joints[0], "joints": joints, "study": r.get("study").cloned().unwrap_or(Value::Null), "pitch": pitch}),
+    )
 }
 
 /// The occurrence an end belongs to (the part nearest the point, or the one named) and the point
@@ -818,7 +851,8 @@ fn spring_delete(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(x)) => x.clone(),
         _ => return Err(bad(cmd, "`spring` must be an id or a name")),
     };
-    let i = s.doc.assembly.springs.iter().position(|x| x.id.to_string() == key || x.name == key).ok_or_else(|| bad(cmd, format!("no spring `{key}`")))?;
+    let i =
+        s.doc.assembly.springs.iter().position(|x| x.id.to_string() == key || x.name == key).ok_or_else(|| bad(cmd, format!("no spring `{key}`")))?;
     let gone = s.doc_mut().assembly.springs.remove(i);
     Ok(json!({"deleted": gone.id}))
 }
@@ -897,7 +931,10 @@ mod tests {
         assert_eq!(j.limits.first().copied().flatten(), Some((0.0, 50.0)), "limited to the stroke");
         let undo = s.undo.len();
         let r = s
-            .execute("motion.sequence", &json!({"name": "Push", "moves": [{"joint": "Pusher", "to": 50, "time": 1}, {"wait": 0.5}, {"joint": "Pusher", "to": 0, "time": 1}]}))
+            .execute(
+                "motion.sequence",
+                &json!({"name": "Push", "moves": [{"joint": "Pusher", "to": 50, "time": 1}, {"wait": 0.5}, {"joint": "Pusher", "to": 0, "time": 1}]}),
+            )
             .unwrap();
         assert_eq!(r["seconds"], json!(2.5));
         assert_eq!(r["steps"], json!(50.0));
@@ -950,7 +987,8 @@ mod tests {
     #[test]
     fn a_part_feeder_queues_and_indexes_parts() {
         let mut s = Session::default();
-        s.execute("solid.box", &json!({"length": 20, "width": 10, "height": 8, "corner": [0, 0, 0], "operation": "new", "body_name": "Blank"})).unwrap();
+        s.execute("solid.box", &json!({"length": 20, "width": 10, "height": 8, "corner": [0, 0, 0], "operation": "new", "body_name": "Blank"}))
+            .unwrap();
         let undo = s.undo.len();
         let out = s.execute("parts.feeder", &json!({"part": "Blank", "count": 3, "gap": 5})).unwrap();
         assert_eq!(s.undo.len(), undo + 1, "one undo step");
@@ -958,7 +996,9 @@ mod tests {
         assert_eq!(out["parts"].as_array().unwrap().len(), 3);
         assert_eq!(s.doc.assembly.joints.len(), 3);
         let parts: Vec<String> = out["parts"].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string).collect();
-        let xs = |s: &Session| -> Vec<f64> { parts.iter().map(|p| s.world_state().body(p).map(|b| b.mesh().bounds().center().x).unwrap_or(f64::NAN)).collect() };
+        let xs = |s: &Session| -> Vec<f64> {
+            parts.iter().map(|p| s.world_state().body(p).map(|b| b.mesh().bounds().center().x).unwrap_or(f64::NAN)).collect()
+        };
         let before = xs(&s);
         s.execute("joint.drive", &json!({"joint": out["joint"].clone(), "values": ["25 mm"]})).unwrap();
         let after = xs(&s);
@@ -978,15 +1018,31 @@ mod tests {
         r(&mut s, "solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [-10, -10, -10], "operation": "new", "body_name": "Cone"}));
         r(&mut s, "solid.move", json!({"bodies": ["Cone"], "axis": [0, 1, 0], "angle": "45 deg"}));
         r(&mut s, "solid.box", json!({"length": 4, "width": 6, "height": 37, "corner": [18, -3, 5], "operation": "new", "body_name": "Lever"}));
-        r(&mut s, "solid.cylinder", json!({"radius": 4, "height": 6, "base": [20, -3, 5], "axis": [0, 1, 0], "operation": "new", "body_name": "Roller"}));
+        r(
+            &mut s,
+            "solid.cylinder",
+            json!({"radius": 4, "height": 6, "base": [20, -3, 5], "axis": [0, 1, 0], "operation": "new", "body_name": "Roller"}),
+        );
         let frame = occurrence_for(&mut s, "Frame", "t").unwrap();
         r(&mut s, "occurrence.ground", json!({"occurrence": frame, "grounded": true}));
         let cone = occurrence_for(&mut s, "Cone", "t").unwrap();
         let lever = occurrence_for(&mut s, "Lever", "t").unwrap();
         let roller = occurrence_for(&mut s, "Roller", "t").unwrap();
-        r(&mut s, "joint.as_built", json!({"type": "rigid", "a": lever, "b": roller, "at": {"frame": {"origin": [20, 0, 5], "z": [0, 1, 0]}}, "name": "Pin"}));
-        r(&mut s, "joint.as_built", json!({"type": "slider", "a": frame, "b": cone, "at": {"frame": {"origin": [0, 0, 0], "z": [0, 0, 1]}}, "name": "Push", "limits": [[0, 15]]}));
-        r(&mut s, "joint.as_built", json!({"type": "revolute", "a": frame, "b": lever, "at": {"frame": {"origin": [20, 0, 40], "z": [0, 1, 0]}}, "name": "Arm"}));
+        r(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "rigid", "a": lever, "b": roller, "at": {"frame": {"origin": [20, 0, 5], "z": [0, 1, 0]}}, "name": "Pin"}),
+        );
+        r(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "slider", "a": frame, "b": cone, "at": {"frame": {"origin": [0, 0, 0], "z": [0, 0, 1]}}, "name": "Push", "limits": [[0, 15]]}),
+        );
+        r(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "revolute", "a": frame, "b": lever, "at": {"frame": {"origin": [20, 0, 40], "z": [0, 1, 0]}}, "name": "Arm"}),
+        );
         // The roller found without being picked (it hides inside the lever).
         let out = r(&mut s, "joint.wedge", json!({"a": "Push", "b": "Arm", "wedge": "Cone"}));
         let lift = &out["lift"];
@@ -1016,12 +1072,24 @@ mod tests {
         let frame = occurrence_for(&mut s, "Frame", "t").unwrap();
         r(&mut s, "occurrence.ground", json!({"occurrence": frame, "grounded": true}));
         let cone = occurrence_for(&mut s, "Cone", "t").unwrap();
-        r(&mut s, "joint.as_built", json!({"type": "slider", "a": frame, "b": cone, "at": {"frame": {"origin": [0, 0, 0], "z": [0, 0, -1]}}, "name": "Push", "limits": [[0, 25]]}));
+        r(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "slider", "a": frame, "b": cone, "at": {"frame": {"origin": [0, 0, 0], "z": [0, 0, -1]}}, "name": "Push", "limits": [[0, 25]]}),
+        );
         let mut lifts = Vec::new();
         for (side, sx) in [("Right", 1.0f64), ("Left", -1.0)] {
-            r(&mut s, "solid.cylinder", json!({"radius": 6, "height": 10, "base": [14.0 * sx, -5, 60], "axis": [0, 1, 0], "operation": "new", "body_name": format!("{side} Roller")}));
+            r(
+                &mut s,
+                "solid.cylinder",
+                json!({"radius": 6, "height": 10, "base": [14.0 * sx, -5, 60], "axis": [0, 1, 0], "operation": "new", "body_name": format!("{side} Roller")}),
+            );
             let lever = occurrence_for(&mut s, &format!("{side} Roller"), "t").unwrap();
-            r(&mut s, "joint.as_built", json!({"type": "revolute", "a": frame, "b": lever, "at": {"frame": {"origin": [18.0 * sx, 0, 38], "z": [0, 1, 0]}}, "name": format!("{side} Pivot")}));
+            r(
+                &mut s,
+                "joint.as_built",
+                json!({"type": "revolute", "a": frame, "b": lever, "at": {"frame": {"origin": [18.0 * sx, 0, 38], "z": [0, 1, 0]}}, "name": format!("{side} Pivot")}),
+            );
             let out = r(&mut s, "joint.wedge", json!({"a": "Push", "b": format!("{side} Pivot"), "wedge": "Cone"}));
             lifts.push((out["lift"]["min"].as_f64().unwrap(), out["lift"]["max"].as_f64().unwrap()));
         }
@@ -1029,5 +1097,4 @@ mod tests {
         assert!(rmax > 15.0 && rmin > -0.1, "right turns out: {lifts:?}");
         assert!((rmax + lmin).abs() < 0.05 && (rmin + lmax).abs() < 0.05, "mirror images: {lifts:?}");
     }
-
 }

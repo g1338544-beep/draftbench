@@ -1696,7 +1696,14 @@ fn split_face(s: &mut Session, p: &Value) -> Result<Value> {
         }
     } else {
         let plane = plane_param(s, p.get("plane"), cmd)?;
-        FeatureKind::SplitFace { faces: faces.into_iter().map(FacePick).collect(), body: body.map(BodyName), plane, tool: None, sketch: None, along: None }
+        FeatureKind::SplitFace {
+            faces: faces.into_iter().map(FacePick).collect(),
+            body: body.map(BodyName),
+            plane,
+            tool: None,
+            sketch: None,
+            along: None,
+        }
     };
     add_feature(s, p, kind)
 }
@@ -1724,7 +1731,9 @@ fn split_line(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return split_face(s, &q);
     };
-    let dir = crate::params::vec3(dir).filter(|d| d.len() > 1e-9 && d.is_finite()).ok_or_else(|| bad(cmd, "`silhouette` must be a pull direction [x, y, z]"))?;
+    let dir = crate::params::vec3(dir)
+        .filter(|d| d.len() > 1e-9 && d.is_finite())
+        .ok_or_else(|| bad(cmd, "`silhouette` must be a pull direction [x, y, z]"))?;
     let dir = dir.normalized().ok_or_else(|| bad(cmd, "`silhouette` must be a pull direction [x, y, z]"))?;
     // The listing's faces by point, so a picked face (a point) finds its cylinder.
     let mut made = 0usize;
@@ -1892,7 +1901,8 @@ fn trim_by_surface(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, format!("`{surface}` is not a surface body")));
         }
     }
-    let (dir, reach) = surface_axis(s, &surface, &[body.as_str()]).ok_or_else(|| bad(cmd, "not supported yet: this surface has no single side to cut (it faces every way)"))?;
+    let (dir, reach) = surface_axis(s, &surface, &[body.as_str()])
+        .ok_or_else(|| bad(cmd, "not supported yet: this surface has no single side to cut (it faces every way)"))?;
     let thickness = if bool_(p, "reverse").unwrap_or(false) { -reach } else { reach };
     cut_slab(s, &surface, &body, dir, thickness)?;
     Ok(json!({"body": body}))
@@ -1955,7 +1965,9 @@ fn extrude_to_surface(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .map(str::to_string)
         .or_else(|| s.model.state().bodies.iter().map(|b| b.name.clone()).find(|n| !before.contains(n)))
-        .ok_or_else(|| bad(cmd, format!("the extrusion made no body{}", r.get("warning").and_then(Value::as_str).map(|w| format!(" ({w})")).unwrap_or_default())))?;
+        .ok_or_else(|| {
+            bad(cmd, format!("the extrusion made no body{}", r.get("warning").and_then(Value::as_str).map(|w| format!(" ({w})")).unwrap_or_default()))
+        })?;
     // Everything beyond the surface, along the extrusion, goes.
     cut_slab(s, &surface, &made, along, slab)?;
     Ok(json!({"body": made}))
@@ -1977,7 +1989,8 @@ fn split_by_surface(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, format!("`{surface}` is not a surface body")));
         }
     }
-    let (dir, reach) = surface_axis(s, &surface, &[body.as_str()]).ok_or_else(|| bad(cmd, "not supported yet: this surface has no single side to cut (it faces every way)"))?;
+    let (dir, reach) = surface_axis(s, &surface, &[body.as_str()])
+        .ok_or_else(|| bad(cmd, "not supported yet: this surface has no single side to cut (it faces every way)"))?;
     let sign = if bool_(p, "reverse").unwrap_or(false) { -1.0 } else { 1.0 };
     let before: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
     let r = s.execute("solid.move", &json!({"bodies": [body.clone()], "translate": [0, 0, 0], "copy": true}))?;

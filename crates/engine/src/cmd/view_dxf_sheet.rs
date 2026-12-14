@@ -112,7 +112,13 @@ fn section_arrow(end: Vec2, sight: Vec2, letter: char, th: f64, (ox, oy): (f64, 
         line("VISIBLE", end, side(w), entities);
     }
     line("VISIBLE", side(-1.8), side(1.8), entities);
-    text("TEXT", Vec2::new(tail.x - sight.x * (th * 1.6) - th * 0.6 + ox, tail.y - sight.y * (th * 1.6) - th * 0.7 + oy), th * 1.5, letter.to_string(), entities);
+    text(
+        "TEXT",
+        Vec2::new(tail.x - sight.x * (th * 1.6) - th * 0.6 + ox, tail.y - sight.y * (th * 1.6) - th * 0.7 + oy),
+        th * 1.5,
+        letter.to_string(),
+        entities,
+    );
 }
 
 fn rect(layer: &str, lo: Vec2, hi: Vec2, entities: &mut Vec<DxfEntity>) {
@@ -139,7 +145,8 @@ fn manual(
     // view follows its parent), so the drawing never shows TOP 1:1 beside RIGHT 1:2.
     if p.get("scale").is_none() {
         let plain = |it: &Value| it.get("detail").is_none() && it.get("scale_from").is_none();
-        let given = list.iter().take(12).filter(|it| plain(it)).find_map(|it| it.get("scale").and_then(Value::as_f64).filter(|k| k.is_finite() && *k > 0.0));
+        let given =
+            list.iter().take(12).filter(|it| plain(it)).find_map(|it| it.get("scale").and_then(Value::as_f64).filter(|k| k.is_finite() && *k > 0.0));
         if let Some(k) = given
             && list.iter().take(12).any(|it| plain(it) && it.get("scale").and_then(Value::as_f64).is_none())
         {
@@ -166,7 +173,8 @@ fn manual(
         return Ok(built);
     }
     let own = |i: usize| {
-        list.get(i).is_some_and(|it| it.get("scale").and_then(Value::as_f64).is_none() && it.get("scale_from").is_none() && it.get("detail").is_none())
+        list.get(i)
+            .is_some_and(|it| it.get("scale").and_then(Value::as_f64).is_none() && it.get("scale_from").is_none() && it.get("detail").is_none())
     };
     let chosen: Vec<f64> = built
         .summary
@@ -295,15 +303,25 @@ fn manual_once(
         });
         // The line is drawn on the view named by the item (u, v along that view's right and up): the cut plane
         // holds the line and the view's depth; the section looks along `back` = line direction x view's back.
-        let src_cam = Camera { target: Vec3::ZERO, yaw: view.angles().0, pitch: view.angles().1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() };
+        let src_cam =
+            Camera { target: Vec3::ZERO, yaw: view.angles().0, pitch: view.angles().1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() };
         let src_point = |q: Vec2| -> Vec3 {
             let (r, u, _) = src_cam.basis();
             Vec3::new(r.x * q.x + u.x * q.y, r.y * q.x + u.y * q.y, r.z * q.x + u.z * q.y)
         };
         let plane_of = |[x1, y1, x2, y2]: [f64; 4]| {
-            let src = Camera { target: Vec3::ZERO, yaw: view.angles().0, pitch: view.angles().1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() };
+            let src = Camera {
+                target: Vec3::ZERO,
+                yaw: view.angles().0,
+                pitch: view.angles().1,
+                roll: 0.0,
+                fov: 0.0,
+                distance: 1.0e6,
+                ..Camera::default()
+            };
             let (r, u, b) = src.basis();
-            let d3 = Vec3::new(r.x * (x2 - x1) + u.x * (y2 - y1), r.y * (x2 - x1) + u.y * (y2 - y1), r.z * (x2 - x1) + u.z * (y2 - y1)).normalized()?;
+            let d3 =
+                Vec3::new(r.x * (x2 - x1) + u.x * (y2 - y1), r.y * (x2 - x1) + u.y * (y2 - y1), r.z * (x2 - x1) + u.z * (y2 - y1)).normalized()?;
             let back = d3.cross(b).normalized()?;
             let p0 = Vec3::new(r.x * x1 + u.x * y1, r.y * x1 + u.y * y1, r.z * x1 + u.z * y1);
             let pitch = back.z.clamp(-1.0, 1.0).asin();
@@ -335,15 +353,19 @@ fn manual_once(
         } else {
             custom
         };
-        let section: Option<(usize, Option<f64>)> = if section_line.is_some() || section_path.is_some() { Some((3, None)) } else { item.get("section").and_then(|sec| {
-            let axis = match sec.get("axis").and_then(Value::as_str)? {
-                "x" => 0,
-                "y" => 1,
-                "z" => 2,
-                _ => return None,
-            };
-            Some((axis, sec.get("at").and_then(Value::as_f64).filter(|v| v.is_finite())))
-        }) };
+        let section: Option<(usize, Option<f64>)> = if section_line.is_some() || section_path.is_some() {
+            Some((3, None))
+        } else {
+            item.get("section").and_then(|sec| {
+                let axis = match sec.get("axis").and_then(Value::as_str)? {
+                    "x" => 0,
+                    "y" => 1,
+                    "z" => 2,
+                    _ => return None,
+                };
+                Some((axis, sec.get("at").and_then(Value::as_f64).filter(|v| v.is_finite())))
+            })
+        };
         let mut section_at = 0.0;
         let mut cut_count = usize::MAX;
         let mut section_closing: Vec<(Vec2, Vec2)> = Vec::new();
@@ -417,7 +439,11 @@ fn manual_once(
             })
         };
         let all = match detail {
-            Some([u, v, r]) => std::rc::Rc::new(Projected { lines: clip_disk(&all.lines, Vec2::new(u, v), r), lo: Vec2::new(u - r, v - r), hi: Vec2::new(u + r, v + r) }),
+            Some([u, v, r]) => std::rc::Rc::new(Projected {
+                lines: clip_disk(&all.lines, Vec2::new(u, v), r),
+                lo: Vec2::new(u - r, v - r),
+                hi: Vec2::new(u + r, v + r),
+            }),
             None => all,
         };
         if all.lo.x > all.hi.x {
@@ -442,7 +468,9 @@ fn manual_once(
                 line_plane,
             ) {
                 (Some([x1, y1, x2, y2]), Some((_, _, ang))) if quarter == 0 => {
-                    let basis = |a: (f64, f64)| Camera { target: Vec3::ZERO, yaw: a.0, pitch: a.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() }.basis();
+                    let basis = |a: (f64, f64)| {
+                        Camera { target: Vec3::ZERO, yaw: a.0, pitch: a.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() }.basis()
+                    };
                     let (r, u, _) = basis(view.angles());
                     let (rs, us, _) = basis(ang);
                     let d3 = Vec3::new(r.x * (x2 - x1) + u.x * (y2 - y1), r.y * (x2 - x1) + u.y * (y2 - y1), r.z * (x2 - x1) + u.z * (y2 - y1));
@@ -528,12 +556,22 @@ fn manual_once(
             }
         }
         let angles = custom.unwrap_or_else(|| view.angles());
-        let auto_letter = char::from(b'A' + list.iter().take(index).filter(|it| it.get("section").is_some() || it.get("detail").is_some()).count().min(25) as u8);
+        let auto_letter =
+            char::from(b'A' + list.iter().take(index).filter(|it| it.get("section").is_some() || it.get("detail").is_some()).count().min(25) as u8);
         // The user's own letter (one letter or digit) replaces the automatic one.
-        let letter = item.get("letter").and_then(Value::as_str).and_then(|t| t.trim().chars().next()).filter(|c| c.is_ascii_alphanumeric()).map_or(auto_letter, |c| c.to_ascii_uppercase());
+        let letter = item
+            .get("letter")
+            .and_then(Value::as_str)
+            .and_then(|t| t.trim().chars().next())
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map_or(auto_letter, |c| c.to_ascii_uppercase());
         // Where the user dragged the section letters to: their shift from the automatic spot, per end (mm).
         let letter_off: [f64; 4] = {
-            let v: Vec<f64> = item.get("letter_off").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).filter(|v| v.is_finite()).collect()).unwrap_or_default();
+            let v: Vec<f64> = item
+                .get("letter_off")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_f64).filter(|v| v.is_finite()).collect())
+                .unwrap_or_default();
             let g = |i: usize| v.get(i).copied().unwrap_or(0.0).clamp(-500.0, 500.0);
             [g(0), g(1), g(2), g(3)]
         };
@@ -624,7 +662,9 @@ fn manual_once(
             && (x2 - x1).hypot(y2 - y1) > 1e-9
             && let Ok(base) = view_lines(scene, parts, view, None, key)
         {
-            let basis = |a: (f64, f64)| Camera { target: Vec3::ZERO, yaw: a.0, pitch: a.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() }.basis();
+            let basis = |a: (f64, f64)| {
+                Camera { target: Vec3::ZERO, yaw: a.0, pitch: a.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() }.basis()
+            };
             let (r, u, _) = basis(view.angles());
             let (rs, _, _) = basis(ang);
             let len = (x2 - x1).hypot(y2 - y1);
@@ -670,7 +710,8 @@ fn manual_once(
                 }
             }
         }
-        let centres_on = section.is_none() && detail.is_none() && quarter == 0 && spin == 0.0 && item.get("center").and_then(Value::as_bool).unwrap_or(true);
+        let centres_on =
+            section.is_none() && detail.is_none() && quarter == 0 && spin == 0.0 && item.get("center").and_then(Value::as_bool).unwrap_or(true);
         if centres_on && view != StandardView::Iso {
             let here = circles(&all.lines, true);
             // Hole axes carry over to the view projected from this one (and back): a circle in one
@@ -687,14 +728,30 @@ fn manual_once(
             {
                 for (c, r) in &par.circles {
                     if let Some((lo, hi)) = axis_span(&all.lines, *c, *r, horizontal) {
-                        axis_line(Vec2::new(lo, c.y), Vec2::new(hi, c.y), Vec2::new(c.x, lo), Vec2::new(c.x, hi), horizontal, &to_sheet, &mut entities);
+                        axis_line(
+                            Vec2::new(lo, c.y),
+                            Vec2::new(hi, c.y),
+                            Vec2::new(c.x, lo),
+                            Vec2::new(c.x, hi),
+                            horizontal,
+                            &to_sheet,
+                            &mut entities,
+                        );
                         any_centre = true;
                     }
                 }
                 let parent_sheet = |q: Vec2| Vec2::new(par.x + (q.x - par.c.x) * par.scale, par.y + (q.y - par.c.y) * par.scale);
                 for (c, r) in &here {
                     if let Some((lo, hi)) = axis_span(&par.lines.lines, *c, *r, horizontal) {
-                        axis_line(Vec2::new(lo, c.y), Vec2::new(hi, c.y), Vec2::new(c.x, lo), Vec2::new(c.x, hi), horizontal, &parent_sheet, &mut entities);
+                        axis_line(
+                            Vec2::new(lo, c.y),
+                            Vec2::new(hi, c.y),
+                            Vec2::new(c.x, lo),
+                            Vec2::new(c.x, hi),
+                            horizontal,
+                            &parent_sheet,
+                            &mut entities,
+                        );
                         any_centre = true;
                     }
                 }
@@ -801,7 +858,9 @@ fn manual_once(
         let ratio = if same { String::new() } else { format!("  {}", ratio_label(scale)) };
         let caption = match section {
             Some((axis, _)) if axis > 2 => format!("SECTION {letter}-{letter}{ratio}"),
-            Some((axis, _)) => format!("SECTION {letter}-{letter} ({}={}){ratio}", ["X", "Y", "Z"].get(axis).copied().unwrap_or("?"), trim_mm(section_at)),
+            Some((axis, _)) => {
+                format!("SECTION {letter}-{letter} ({}={}){ratio}", ["X", "Y", "Z"].get(axis).copied().unwrap_or("?"), trim_mm(section_at))
+            }
             None if detail.is_some() => format!("DETAIL {letter}  {}", ratio_label(scale)),
             None => format!("{}  {}", if custom.is_some() { "Model view" } else { view_name(view) }, ratio_label(scale)),
         };
@@ -815,7 +874,11 @@ fn manual_once(
         };
         if !caption.trim().is_empty() {
             // The caption can be dragged off its place: `cap` is its move in mm.
-            let cap: Vec<f64> = item.get("cap").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).filter(|v| v.is_finite()).collect()).unwrap_or_default();
+            let cap: Vec<f64> = item
+                .get("cap")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_f64).filter(|v| v.is_finite()).collect())
+                .unwrap_or_default();
             let (cdx, cdy) = (cap.first().copied().unwrap_or(0.0).clamp(-2000.0, 2000.0), cap.get(1).copied().unwrap_or(0.0).clamp(-2000.0, 2000.0));
             text("TEXT", Vec2::new(x + cdx, lo.y - if dims { 18.0 } else { 8.0 } + cdy), th, caption, &mut entities);
         }
@@ -842,7 +905,8 @@ fn manual_once(
     // The cutting line of each section on the views it crosses: a chain line with arrows toward the
     // direction of sight, and the section's letter at both ends.
     for (axis, at, sec_angles, letter, sec_line, loff) in &cuts {
-        let sec_cam = Camera { target: Vec3::ZERO, yaw: sec_angles.0, pitch: sec_angles.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() };
+        let sec_cam =
+            Camera { target: Vec3::ZERO, yaw: sec_angles.0, pitch: sec_angles.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() };
         let (_, _, back) = sec_cam.basis();
         let e = match axis {
             0 => Vec3::new(1.0, 0.0, 0.0),
@@ -901,7 +965,8 @@ fn manual_once(
     }
     // A stepped cutting line: chain line along every piece, heavy at the ends and the bends, arrows and letters at the ends.
     for (pts, from, sec_angles, letter, loff) in &cut_paths {
-        let sec_cam = Camera { target: Vec3::ZERO, yaw: sec_angles.0, pitch: sec_angles.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() };
+        let sec_cam =
+            Camera { target: Vec3::ZERO, yaw: sec_angles.0, pitch: sec_angles.1, roll: 0.0, fov: 0.0, distance: 1.0e6, ..Camera::default() };
         let (_, _, back) = sec_cam.basis();
         for (angles, x, y, c, scale, _, _) in &frames {
             if (angles.0 - from.0).abs() > 1e-6 || (angles.1 - from.1).abs() > 1e-6 {
@@ -1126,11 +1191,8 @@ fn vertical_span(lines: &[(Vec2, Vec2, bool)], u: f64, r: f64) -> Option<(f64, f
 /// The extent along the vertical of the hole an upright axis at `u` runs through, read off the outline: the
 /// nearest pair of vertical walls at equal distances either side of it.
 fn wall_span(lines: &[(Vec2, Vec2, bool)], u: f64) -> Option<(f64, f64)> {
-    let mut offsets: Vec<f64> = lines
-        .iter()
-        .filter(|(a, b, _)| (a.x - b.x).abs() <= 1e-6 + 1e-3 * (a.y - b.y).abs() && a.x < u - 0.05)
-        .map(|(a, _, _)| u - a.x)
-        .collect();
+    let mut offsets: Vec<f64> =
+        lines.iter().filter(|(a, b, _)| (a.x - b.x).abs() <= 1e-6 + 1e-3 * (a.y - b.y).abs() && a.x < u - 0.05).map(|(a, _, _)| u - a.x).collect();
     offsets.sort_by(|p, q| p.total_cmp(q));
     offsets.dedup_by(|p, q| (*p - *q).abs() < 1e-4);
     offsets.into_iter().take(200).find_map(|r| vertical_span(lines, u, r))
@@ -1139,7 +1201,8 @@ fn wall_span(lines: &[(Vec2, Vec2, bool)], u: f64) -> Option<(f64, f64)> {
 /// A centre line through an axis, a little longer than the hole at both ends.
 fn axis_line(h1: Vec2, h2: Vec2, v1: Vec2, v2: Vec2, horizontal: bool, to_sheet: &dyn Fn(Vec2) -> Vec2, entities: &mut Vec<DxfEntity>) {
     let (a, b) = if horizontal { (to_sheet(h1), to_sheet(h2)) } else { (to_sheet(v1), to_sheet(v2)) };
-    let (a, b) = if horizontal { (Vec2::new(a.x - 3.0, a.y), Vec2::new(b.x + 3.0, b.y)) } else { (Vec2::new(a.x, a.y - 3.0), Vec2::new(b.x, b.y + 3.0)) };
+    let (a, b) =
+        if horizontal { (Vec2::new(a.x - 3.0, a.y), Vec2::new(b.x + 3.0, b.y)) } else { (Vec2::new(a.x, a.y - 3.0), Vec2::new(b.x, b.y + 3.0)) };
     line("CENTER", a, b, entities);
 }
 
@@ -1411,7 +1474,9 @@ fn behind_edges(scene: &meshes::Scene, (yaw, pitch): (f64, f64), normal: Vec3, o
                 .collect();
             xs.sort_by(|p, q| p.total_cmp(q));
             xs.windows(2).enumerate().any(|(k, w)| match (w.first(), w.get(1)) {
-                (Some(&xl), Some(&xr)) => k % 2 == 1 && xl < m && m < xr && smooth(Vec2::new(xl, c), Vec2::new(1.0, 0.0)) && smooth(Vec2::new(xr, c), Vec2::new(1.0, 0.0)),
+                (Some(&xl), Some(&xr)) => {
+                    k % 2 == 1 && xl < m && m < xr && smooth(Vec2::new(xl, c), Vec2::new(1.0, 0.0)) && smooth(Vec2::new(xr, c), Vec2::new(1.0, 0.0))
+                }
                 _ => false,
             })
         };
@@ -1714,7 +1779,8 @@ fn finish(
     let template = p.get("block_template").and_then(Value::as_str) == Some("detail");
     // "free": the Detail block was turned into free lines and texts; none of the fixed frame is drawn.
     let free_block = p.get("block_template").and_then(Value::as_str) == Some("free");
-    let block_w = if template { (0.45 * sheet_w).clamp(130.0, (sheet_w - 2.0 * margin).max(60.0)) } else { wanted.min(sheet_w - 2.0 * margin).max(10.0) };
+    let block_w =
+        if template { (0.45 * sheet_w).clamp(130.0, (sheet_w - 2.0 * margin).max(60.0)) } else { wanted.min(sheet_w - 2.0 * margin).max(10.0) };
     let (bx0, by0) = (sheet_w - margin - block_w, margin);
     // Dividers (fractions of the width) and the number of body rows under the title row.
     let mut divs: Vec<f64> = match p.get("cols").and_then(Value::as_array) {
@@ -1775,7 +1841,19 @@ fn finish(
         let k = n.get(2).copied().unwrap_or(1.0).clamp(0.2, 8.0);
         let font = n.get(3).copied().filter(|f| (0.0..=4.0).contains(f)).map_or(0, |f| f as u8);
         let body = body.trim();
-        (if body == "\u{200b}" { String::new() } else if body.is_empty() { default } else { body.chars().take(80).collect() }, dx, dy, k, font)
+        (
+            if body == "\u{200b}" {
+                String::new()
+            } else if body.is_empty() {
+                default
+            } else {
+                body.chars().take(80).collect()
+            },
+            dx,
+            dy,
+            k,
+            font,
+        )
     };
     let put = |x: f64, y: f64, h: f64, (t, dx, dy, k, font): (String, f64, f64, f64, u8), entities: &mut Vec<DxfEntity>| {
         // The font travels as a marker in front of the text; the sheet reads it, the DXF drops it.
@@ -1786,9 +1864,23 @@ fn finish(
         text("TEXT", Vec2::new(x + dx, y + dy), h * k, t, entities);
     };
     let text_from = entities.len();
-    put(bx0 + block_w / 2.0, by0 + nrows as f64 * row + row * 0.3, th * 1.4, cell(0, if title.is_empty() { "Untitled".into() } else { title }), &mut entities);
+    put(
+        bx0 + block_w / 2.0,
+        by0 + nrows as f64 * row + row * 0.3,
+        th * 1.4,
+        cell(0, if title.is_empty() { "Untitled".into() } else { title }),
+        &mut entities,
+    );
     let ncols = divs.len() + 1;
-    let number = cap("No.", [field("number"), cap("Sh", field("sheet")), cap("Rev", field("revision"))].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join("  "));
+    let number = cap(
+        "No.",
+        [field("number"), cap("Sh", field("sheet")), cap("Rev", field("revision"))]
+            .iter()
+            .filter(|x| !x.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("  "),
+    );
     let paper_text = format!("{} {} - mm", paper_label(p, (sheet_w, sheet_h)), if first_angle { "1st angle" } else { "3rd angle" });
     for rr in 0..nrows {
         for col in 0..ncols {
@@ -1844,7 +1936,8 @@ fn finish(
             }
             let body = if font > 0 { format!("\u{1}{font}{body}") } else { body };
             let rot = num("rot").unwrap_or(0.0).rem_euclid(360.0);
-            entities.push(DxfEntity { layer: "TEXT".into(), shape: DxfShape::Text { at: Vec2::new(x, y), height: th * k, angle_deg: rot, text: body } });
+            entities
+                .push(DxfEntity { layer: "TEXT".into(), shape: DxfShape::Text { at: Vec2::new(x, y), height: th * k, angle_deg: rot, text: body } });
         }
     }
     // Symbols from the palette (surface finish, welding, tolerance frames, mechanical): x, y, size factor, turn in degrees, id and words.
@@ -1894,7 +1987,10 @@ fn finish(
                 *kind == 2 && {
                     let (nx, ny) = (c.x.clamp(r[0], r[2]), c.y.clamp(r[1], r[3]));
                     let near = ((nx - c.x).powi(2) + (ny - c.y).powi(2)).sqrt();
-                    let far = [(r[0], r[1]), (r[0], r[3]), (r[2], r[1]), (r[2], r[3])].iter().map(|(x, y)| ((x - c.x).powi(2) + (y - c.y).powi(2)).sqrt()).fold(0.0_f64, f64::max);
+                    let far = [(r[0], r[1]), (r[0], r[3]), (r[2], r[1]), (r[2], r[3])]
+                        .iter()
+                        .map(|(x, y)| ((x - c.x).powi(2) + (y - c.y).powi(2)).sqrt())
+                        .fold(0.0_f64, f64::max);
                     near <= *rad && *rad <= far
                 }
             }),
@@ -1933,7 +2029,11 @@ fn finish(
                 && [x, y, r, a0, a1].iter().all(|v| v.is_finite() && v.abs() < 1e5)
                 && r > 0.05
             {
-                let shape = if (a1 - a0).abs() >= 359.99 { DxfShape::Circle { c: Vec2::new(x, y), r } } else { DxfShape::Arc { c: Vec2::new(x, y), r, a0, a1 } };
+                let shape = if (a1 - a0).abs() >= 359.99 {
+                    DxfShape::Circle { c: Vec2::new(x, y), r }
+                } else {
+                    DxfShape::Arc { c: Vec2::new(x, y), r, a0, a1 }
+                };
                 entities.push(DxfEntity { layer: "VISIBLE".into(), shape });
             }
         }
@@ -2034,7 +2134,8 @@ fn finish(
 /// lines out of the exported file, as they leave them off the sheet on screen. The on-screen
 /// preview keeps every entity so the lines can be switched back on.
 fn apply_layers_off(p: &Value, entities: &mut Vec<DxfEntity>) {
-    let off: Vec<bool> = p.get("layers_off").and_then(Value::as_array).map(|a| a.iter().take(5).map(|v| v.as_bool().unwrap_or(false)).collect()).unwrap_or_default();
+    let off: Vec<bool> =
+        p.get("layers_off").and_then(Value::as_array).map(|a| a.iter().take(5).map(|v| v.as_bool().unwrap_or(false)).collect()).unwrap_or_default();
     if !off.iter().any(|o| *o) {
         return;
     }
@@ -2276,7 +2377,13 @@ fn view_key(view: StandardView, custom: Option<(f64, f64)>) -> String {
     }
 }
 
-fn view_lines(scene: &meshes::Scene, parts: &[sketch::Part], view: StandardView, custom: Option<(f64, f64)>, key: Key) -> Result<std::rc::Rc<Projected>> {
+fn view_lines(
+    scene: &meshes::Scene,
+    parts: &[sketch::Part],
+    view: StandardView,
+    custom: Option<(f64, f64)>,
+    key: Key,
+) -> Result<std::rc::Rc<Projected>> {
     let name = view_key(view, custom);
     if let Some(found) = CACHE.with(|c| {
         let c = c.borrow();
@@ -2539,7 +2646,8 @@ fn add_dimension(entities: &mut Vec<DxfEntity>, d: &Value, boxes: &[Value], th: 
         line("DIM", Vec2::new(b.x + dir.x * radius, b.y + dir.y * radius), a, entities);
         entities.push(DxfEntity { layer: "DIM".into(), shape: DxfShape::Circle { c: b, r: radius } });
         entities.push(DxfEntity { layer: "DIM".into(), shape: DxfShape::Circle { c: a, r: 0.5 } });
-        let label: String = d.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map_or("?".into(), |t| t.chars().take(6).collect());
+        let label: String =
+            d.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map_or("?".into(), |t| t.chars().take(6).collect());
         text("DIM", Vec2::new(b.x, b.y - th * 0.35), th, label, entities);
         return;
     }
@@ -2552,7 +2660,8 @@ fn add_dimension(entities: &mut Vec<DxfEntity>, d: &Value, boxes: &[Value], th: 
             let back = Vec2::new(a.x - dir.x * arrow + side.x * arrow * 0.3 * k, a.y - dir.y * arrow + side.y * arrow * 0.3 * k);
             line("DIM", a, back, entities);
         }
-        let label: String = d.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map_or("NOTE".into(), |t| t.chars().take(40).collect());
+        let label: String =
+            d.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map_or("NOTE".into(), |t| t.chars().take(40).collect());
         // A level shoulder under the text, on the side away from the spot, so the leader ends where the note is read.
         let half = th * 0.3 * label.chars().count() as f64;
         let side_x = if b.x >= a.x { 1.0 } else { -1.0 };
@@ -2573,7 +2682,8 @@ fn add_dimension(entities: &mut Vec<DxfEntity>, d: &Value, boxes: &[Value], th: 
         let side = Vec2::new(-dir.y, dir.x);
         let mut arrow = |tip: Vec2, sign: f64| {
             for k in [-1.0, 1.0] {
-                let back = Vec2::new(tip.x + dir.x * arrow * sign + side.x * arrow * 0.3 * k, tip.y + dir.y * arrow * sign + side.y * arrow * 0.3 * k);
+                let back =
+                    Vec2::new(tip.x + dir.x * arrow * sign + side.x * arrow * 0.3 * k, tip.y + dir.y * arrow * sign + side.y * arrow * 0.3 * k);
                 line("DIM", tip, back, entities);
             }
         };
@@ -2603,10 +2713,7 @@ fn add_dimension(entities: &mut Vec<DxfEntity>, d: &Value, boxes: &[Value], th: 
                 let tail = Vec2::new(out.x + dir.x * 2.0 * reach, out.y + dir.y * 2.0 * reach);
                 line("DIM", out, tail, entities);
                 let up = Vec2::new(-along.y, along.x);
-                (
-                    Vec2::new(out.x + dir.x * reach + up.x * th * 0.8, out.y + dir.y * reach + up.y * th * 0.8),
-                    along.y.atan2(along.x).to_degrees(),
-                )
+                (Vec2::new(out.x + dir.x * reach + up.x * th * 0.8, out.y + dir.y * reach + up.y * th * 0.8), along.y.atan2(along.x).to_degrees())
             }
             Some(2) => {
                 let sgn = if dir.x < 0.0 { -1.0 } else { 1.0 };
@@ -2684,7 +2791,10 @@ fn add_dimension(entities: &mut Vec<DxfEntity>, d: &Value, boxes: &[Value], th: 
     }
     let slide = d.get("slide").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(-5000.0, 5000.0);
     let centre = Vec2::new((p1.x + p2.x) / 2.0 + dir.x * slide + up.x * 1.2, (p1.y + p2.y) / 2.0 + dir.y * slide + up.y * 1.2);
-    entities.push(DxfEntity { layer: "DIM".into(), shape: DxfShape::Text { at: centre, height: th, angle_deg: angle.rem_euclid(360.0), text: text_value } });
+    entities.push(DxfEntity {
+        layer: "DIM".into(),
+        shape: DxfShape::Text { at: centre, height: th, angle_deg: angle.rem_euclid(360.0), text: text_value },
+    });
 }
 
 /// Ordinate dimensions: `{"o": [x, y], "items": [{"p": [x, y], "axis": "x"|"y", "at": level}]}`. An item
@@ -2759,7 +2869,10 @@ fn add_ordinates(entities: &mut Vec<DxfEntity>, o: &Value, boxes: &[Value], th: 
             // The text stays readable left to right, turned only by the lean.
             let tilt = lean.atan().to_degrees() * dir;
             let centre = Vec2::new(end.x + unit.x * (len / 2.0 + 0.8), end.y + unit.y * (len / 2.0 + 0.8) - th * 0.35);
-            entities.push(DxfEntity { layer: "DIM".into(), shape: DxfShape::Text { at: centre, height: th, angle_deg: tilt.rem_euclid(360.0), text: words } });
+            entities.push(DxfEntity {
+                layer: "DIM".into(),
+                shape: DxfShape::Text { at: centre, height: th, angle_deg: tilt.rem_euclid(360.0), text: words },
+            });
         }
     };
     for it in items.iter().take(600) {
@@ -2815,10 +2928,7 @@ mod dimension_arrow_tests {
         let mut entities = Vec::new();
         let d = json!({"kind": "horizontal", "a": [0.0, 0.0], "b": [to, 0.0], "at": -10.0});
         add_dimension(&mut entities, &d, &[], 3.5, 3.0, None);
-        entities
-            .iter()
-            .filter_map(|e| if let DxfShape::Line(a, b) = &e.shape { Some(a.x.min(b.x)) } else { None })
-            .fold(f64::MAX, f64::min)
+        entities.iter().filter_map(|e| if let DxfShape::Line(a, b) = &e.shape { Some(a.x.min(b.x)) } else { None }).fold(f64::MAX, f64::min)
     }
 
     #[test]
@@ -2837,7 +2947,8 @@ mod ordinate_tests {
         let mut entities = Vec::new();
         let o = json!({"o": [10.0, 10.0], "items": [{"p": [40.0, 30.0], "axis": "x", "at": 60.0}, {"p": [40.0, 30.0], "axis": "y", "at": 0.0}]});
         add_ordinates(&mut entities, &o, &[], 3.5, None);
-        let words: Vec<String> = entities.iter().filter_map(|e| if let DxfShape::Text { text, .. } = &e.shape { Some(text.clone()) } else { None }).collect();
+        let words: Vec<String> =
+            entities.iter().filter_map(|e| if let DxfShape::Text { text, .. } = &e.shape { Some(text.clone()) } else { None }).collect();
         assert_eq!(words, ["30", "0", "20", "0"], "x then its zero, y then its zero");
     }
 
@@ -2855,9 +2966,15 @@ mod ordinate_tests {
         let mut entities = Vec::new();
         let o = json!({"o": [0.0, 0.0], "items": [{"p": [10.0, 10.0], "axis": "x", "at": 40.0, "ang": 45.0, "jog": 10.0}]});
         add_ordinates(&mut entities, &o, &[], 3.5, None);
-        let lines: Vec<(Vec2, Vec2)> = entities.iter().filter_map(|e| if let DxfShape::Line(a, b) = &e.shape { Some((*a, *b)) } else { None }).collect();
+        let lines: Vec<(Vec2, Vec2)> =
+            entities.iter().filter_map(|e| if let DxfShape::Line(a, b) = &e.shape { Some((*a, *b)) } else { None }).collect();
         // Square from the point (10, 10) up to the bend (10, 20), then 45 degrees to the level 40: x = 10 + 20.
-        assert!(lines.iter().any(|(a, b)| (a.x - 10.0).abs() < 1e-6 && (a.y - 10.0).abs() < 1e-6 && (b.x - 10.0).abs() < 1e-6 && (b.y - 20.0).abs() < 1e-6), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|(a, b)| (a.x - 10.0).abs() < 1e-6 && (a.y - 10.0).abs() < 1e-6 && (b.x - 10.0).abs() < 1e-6 && (b.y - 20.0).abs() < 1e-6),
+            "{lines:?}"
+        );
         assert!(lines.iter().any(|(a, b)| (a.y - 20.0).abs() < 1e-6 && (b.x - 30.0).abs() < 1e-6 && (b.y - 40.0).abs() < 1e-6), "{lines:?}");
     }
 

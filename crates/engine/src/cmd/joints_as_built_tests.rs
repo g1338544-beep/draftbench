@@ -104,11 +104,16 @@ fn a_pin_in_path_closes_a_loop_where_both_parts_swing() {
     pin(&mut s, "revolute", "Arm", "Ground", "Arm", o4, Vec3::Z);
     // The arm's slot: from near its pivot straight through the crank pin, then bent 20°.
     let u = (p0 - o4) * (1.0 / (p0 - o4).len());
-    let bent = Vec3::new(u.x * 20f64.to_radians().cos() - u.y * 20f64.to_radians().sin(), u.x * 20f64.to_radians().sin() + u.y * 20f64.to_radians().cos(), 0.0);
+    let bent = Vec3::new(
+        u.x * 20f64.to_radians().cos() - u.y * 20f64.to_radians().sin(),
+        u.x * 20f64.to_radians().sin() + u.y * 20f64.to_radians().cos(),
+        0.0,
+    );
     let path = [o4 + u * 10.0, p0, p0 + bent * 25.0];
     let at = json!({"occurrence": 0, "point": [p0.x, p0.y, 0], "z": [0, 0, 1]});
     let pts: Vec<[f64; 3]> = path.iter().map(|q| [q.x, q.y, q.z]).collect();
-    let r = run(&mut s, "joint.as_built", json!({"type": "pin_path", "a": "Arm", "b": "Crank", "at": at, "path": pts, "path_on": "a", "name": "Slot"}));
+    let r =
+        run(&mut s, "joint.as_built", json!({"type": "pin_path", "a": "Arm", "b": "Crank", "at": at, "path": pts, "path_on": "a", "name": "Slot"}));
     assert_eq!(r["conflicts"], json!([]), "{r}");
     // How far the crank's pin is from the arm's slot, where the arm is now.
     let off_slot = |s: &Session| {

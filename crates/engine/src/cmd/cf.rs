@@ -33,7 +33,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          `Trimline <gap>` of the faces' outer edge moved that far in across the faces. → sketches: [{gap, sketch, curves}]",
     ),
     CommandSpec::new("cf.block", "CF Block", block).at("SOLID", "CF").icon("box").params(
-    "faces: [[x,y,z]] (points on the part's faces the block supports; they should face roughly one way); body?; gap?: length (default 3: \
+        "faces: [[x,y,z]] (points on the part's faces the block supports; they should face roughly one way); body?; gap?: length (default 3: \
      how far the block stays off the faces, out along their mean normal, outside the part); depth?: length (default 20: how far the block reaches \
      past the gap surface's farthest point); margin?: length (default 5: the block reaches this far past the faces' outline, across that \
      direction); flip?: bool (the block on the faces' other side). The block stands square to the faces' mean normal. → body: the block; \
@@ -64,8 +64,7 @@ pub const PRICES_DATE: &str = "2026-11";
 fn material_cost(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "cf.material_cost";
     let id = p.get("material").and_then(Value::as_str).unwrap_or("ss400");
-    let &(id, name, density, default_price) =
-        MATERIALS.iter().find(|m| m.0 == id).ok_or_else(|| bad(cmd, format!("unknown material `{id}`")))?;
+    let &(id, name, density, default_price) = MATERIALS.iter().find(|m| m.0 == id).ok_or_else(|| bad(cmd, format!("unknown material `{id}`")))?;
     let price_per_kg = match p.get("price_per_kg") {
         None | Some(Value::Null) => default_price,
         Some(v) => v.as_f64().filter(|x| x.is_finite() && *x >= 0.0 && *x < 1e7).ok_or_else(|| bad(cmd, "`price_per_kg` must be a price"))?,
@@ -144,11 +143,7 @@ fn block(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn build(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "cf.block";
-    let picks: Vec<Vec3> = p
-        .get("faces")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(vec3).collect())
-        .unwrap_or_default();
+    let picks: Vec<Vec3> = p.get("faces").and_then(Value::as_array).map(|a| a.iter().filter_map(vec3).collect()).unwrap_or_default();
     if picks.is_empty() || picks.len() > 500 || picks.iter().any(|q| !q.is_finite()) {
         return Err(bad(cmd, "`faces` must list 1 to 500 points on the part's faces"));
     }
@@ -182,7 +177,9 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let pb = st.body(&body).ok_or_else(|| bad(cmd, format!("no body `{body}`")))?;
     let m = pb.mesh();
-    let tri = |t: &[u32; 3]| -> Option<[Vec3; 3]> { Some([*m.positions.get(t[0] as usize)?, *m.positions.get(t[1] as usize)?, *m.positions.get(t[2] as usize)?]) };
+    let tri = |t: &[u32; 3]| -> Option<[Vec3; 3]> {
+        Some([*m.positions.get(t[0] as usize)?, *m.positions.get(t[1] as usize)?, *m.positions.get(t[2] as usize)?])
+    };
     let mut faces: Vec<u32> = Vec::new();
     for q in &picks {
         let near = m
@@ -279,7 +276,10 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if !done {
             let why = last.map(|e| e.to_string()).unwrap_or_default();
-            return Err(bad(cmd, format!("the offset surface could not be extended past the block's sides (try a smaller margin, or pick fewer faces): {why}")));
+            return Err(bad(
+                cmd,
+                format!("the offset surface could not be extended past the block's sides (try a smaller margin, or pick fewer faces): {why}"),
+            ));
         }
     }
     // 3. The block's box in its frame: the faces' outline grown by the margin, from just behind
@@ -294,8 +294,11 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // 4. Trimmed by the surface, keeping its far side.
     let keep = rot.ahead(Vec3::new((x0 + x1) * 0.5, (y0 + y1) * 0.5, z1 - (depth * 0.05).min(0.5)));
-    s.execute("solid.trim_body", &json!({"body": boxed, "tool": {"body": surface, "point": [inside.x, inside.y, inside.z]}, "keep": [keep.x, keep.y, keep.z]}))
-        .map_err(|e| bad(cmd, format!("the block could not be trimmed by the offset surface: {e}")))?;
+    s.execute(
+        "solid.trim_body",
+        &json!({"body": boxed, "tool": {"body": surface, "point": [inside.x, inside.y, inside.z]}, "keep": [keep.x, keep.y, keep.z]}),
+    )
+    .map_err(|e| bad(cmd, format!("the block could not be trimmed by the offset surface: {e}")))?;
     let block = made(s, &before).into_iter().next().unwrap_or(boxed);
     // The surface stays as the trim's tool, out of sight.
     let _ = s.execute("view.hide", &json!({"items": [surface]}));
@@ -387,7 +390,9 @@ fn trimline_steps(s: &mut Session, p: &Value) -> Result<Value> {
         }
         .ok_or_else(|| bad(cmd, "no part under the picked points"))?;
         let m = body.mesh();
-        let tri = |t: &[u32; 3]| -> Option<[Vec3; 3]> { Some([*m.positions.get(t[0] as usize)?, *m.positions.get(t[1] as usize)?, *m.positions.get(t[2] as usize)?]) };
+        let tri = |t: &[u32; 3]| -> Option<[Vec3; 3]> {
+            Some([*m.positions.get(t[0] as usize)?, *m.positions.get(t[1] as usize)?, *m.positions.get(t[2] as usize)?])
+        };
         let mut faces: Vec<u32> = Vec::new();
         for q in &picks {
             if let Some(f) = m
@@ -402,8 +407,7 @@ fn trimline_steps(s: &mut Session, p: &Value) -> Result<Value> {
                 faces.push(f);
             }
         }
-        let tris: Vec<[Vec3; 3]> =
-            m.triangles.iter().zip(&m.tri_face).filter(|(_, f)| faces.contains(f)).filter_map(|(t, _)| tri(t)).collect();
+        let tris: Vec<[Vec3; 3]> = m.triangles.iter().zip(&m.tri_face).filter(|(_, f)| faces.contains(f)).filter_map(|(t, _)| tri(t)).collect();
         let edges: Vec<Vec<Vec3>> = (0..m.edges.len())
             .filter(|&e| m.edge_faces.get(e).is_some_and(|fs| fs.iter().filter(|f| faces.contains(f)).count() == 1))
             .filter(|&e| !m.seams.get(e).copied().unwrap_or(false))
@@ -519,7 +523,6 @@ fn trim_number(v: f64) -> String {
     t.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-
 /// Close a surface's small holes (owner: "close the small gaps, holes and notches automatically
 /// for CF work"): each face's closed inner loops no larger than `up_to` across, untrimmed in
 /// place. One undo step.
@@ -614,7 +617,8 @@ fn closed_loops(mut parts: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
                 out.push(line);
                 break;
             }
-            let Some(i) = parts.iter().position(|p| p.first().is_some_and(|q| q.dist(tail) < tol) || p.last().is_some_and(|q| q.dist(tail) < tol)) else {
+            let Some(i) = parts.iter().position(|p| p.first().is_some_and(|q| q.dist(tail) < tol) || p.last().is_some_and(|q| q.dist(tail) < tol))
+            else {
                 break;
             };
             let mut next = parts.remove(i);
@@ -712,7 +716,11 @@ mod tests {
         // see the lines").
         let state = s.world_state();
         let text = String::from_utf8(solidcraft_io::export(&state, &[], solidcraft_io::Format::Step, "Part").unwrap()).unwrap();
-        assert!(text.contains("GEOMETRIC_CURVE_SET('Trimline 1'") && text.contains("GEOMETRIC_CURVE_SET('Trimline 3'"), "{}", &text[..text.len().min(400)]);
+        assert!(
+            text.contains("GEOMETRIC_CURVE_SET('Trimline 1'") && text.contains("GEOMETRIC_CURVE_SET('Trimline 3'"),
+            "{}",
+            &text[..text.len().min(400)]
+        );
         drop(state);
         // Read back by another design: the curves come in as 3D sketches of their names.
         let path = std::env::temp_dir().join(format!("cf_trimlines_{}.step", std::process::id()));

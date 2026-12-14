@@ -271,10 +271,7 @@ fn plane_auto(s: &mut Session, p: &Value) -> Result<Value> {
         [Pick::Surface, Pick::Line] => plane_perpendicular(s, &with(&[("plane", r(0)), ("line", r(1))])),
         [Pick::Line, Pick::Surface] => plane_perpendicular(s, &with(&[("plane", r(1)), ("line", r(0))])),
         [Pick::Point, Pick::Point, Pick::Point] => plane_points(s, &with(&[("a", r(0)), ("b", r(1)), ("c", r(2))])),
-        _ => Err(bad(
-            cmd,
-            "pick a plane or face; two planes; two lines; a line and a point; a plane and a line; or three points",
-        )),
+        _ => Err(bad(cmd, "pick a plane or face; two planes; two lines; a line and a point; a plane and a line; or three points")),
     }
 }
 

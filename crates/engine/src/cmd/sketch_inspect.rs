@@ -426,7 +426,8 @@ fn center_of_mass_point(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(b) = p.get("bodies") {
         q["bodies"] = b.clone();
     } else {
-        let picked: Vec<String> = s.selection.iter().filter_map(|x| if let crate::Sel::Body { name } = x { Some(name.clone()) } else { None }).collect();
+        let picked: Vec<String> =
+            s.selection.iter().filter_map(|x| if let crate::Sel::Body { name } = x { Some(name.clone()) } else { None }).collect();
         if !picked.is_empty() {
             q["bodies"] = serde_json::json!(picked);
         }

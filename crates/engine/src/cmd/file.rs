@@ -161,7 +161,8 @@ fn import_curves(s: &mut Session, curves: Vec<(String, Vec<solidcraft_geom::Vec3
     }
     let mut made = Vec::new();
     for (set, colour, list) in groups.into_iter().take(200) {
-        let hex = colour.map(|c| format!("#{:02x}{:02x}{:02x}", (c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8));
+        let hex =
+            colour.map(|c| format!("#{:02x}{:02x}{:02x}", (c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8));
         let label = match hex.as_deref() {
             Some(h) => format!("{set} {}", colour_name(h)),
             None => set.clone(),

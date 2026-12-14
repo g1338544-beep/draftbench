@@ -591,9 +591,17 @@ fn make_centering_gripper_example() {
         parts.push((f.clone(), "Frame", format!("Fork Plate {}", if y0 > 0.0 { "B" } else { "F" }), "GR-05", "Fork plate 56x10x58", "A6061-T6"));
     }
     for sx in [-1.0f64, 1.0] {
-        let pin = mk(&mut s, "solid.cylinder", json!({"radius": 3, "height": 50, "base": [pivot.0 * sx, -25, pivot.1], "axis": [0, 1, 0], "operation": "new"}));
+        let pin = mk(
+            &mut s,
+            "solid.cylinder",
+            json!({"radius": 3, "height": 50, "base": [pivot.0 * sx, -25, pivot.1], "axis": [0, 1, 0], "operation": "new"}),
+        );
         for y in [-27.0, 25.0] {
-            run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 2, "base": [pivot.0 * sx, y, pivot.1], "axis": [0, 1, 0], "operation": "join", "targets": [pin]}));
+            run(
+                &mut s,
+                "solid.cylinder",
+                json!({"radius": 5, "height": 2, "base": [pivot.0 * sx, y, pivot.1], "axis": [0, 1, 0], "operation": "join", "targets": [pin]}),
+            );
         }
         colours.push((pin.clone(), "#f5dd1e", 1.0));
         parts.push((pin, "Frame", format!("Pivot Pin {}", if sx > 0.0 { "R" } else { "L" }), "GR-06", "Pivot pin D6x50", "S45C HRC45"));
@@ -641,16 +649,34 @@ fn make_centering_gripper_example() {
     for (i, sx) in [1.0f64, -1.0].iter().enumerate() {
         let side = if *sx > 0.0 { "Right" } else { "Left" };
         part(&mut s, &format!("{side} Finger"));
-        let closed = [(14.5, 66.0), (24.0, 66.0), (24.0, 40.0), (23.5, 28.0), (24.0, -8.0), (18.05, -8.0), (18.05, 8.0), (12.5, 28.0), (12.5, 40.0), (14.5, 52.0)];
-        let pts: Vec<(f64, f64)> = closed.iter().map(|q| {
-            let o = open(q.0, q.1);
-            (o.0 * sx, o.1)
-        }).collect();
+        let closed = [
+            (14.5, 66.0),
+            (24.0, 66.0),
+            (24.0, 40.0),
+            (23.5, 28.0),
+            (24.0, -8.0),
+            (18.05, -8.0),
+            (18.05, 8.0),
+            (12.5, 28.0),
+            (12.5, 40.0),
+            (14.5, 52.0),
+        ];
+        let pts: Vec<(f64, f64)> = closed
+            .iter()
+            .map(|q| {
+                let o = open(q.0, q.1);
+                (o.0 * sx, o.1)
+            })
+            .collect();
         let pts: Vec<(f64, f64)> = if *sx < 0.0 { pts.into_iter().rev().collect() } else { pts };
         let finger = plate_xz(&mut s, &format!("{side} finger outline"), &pts, -7.0, 7.0);
         let rc = open(closed_x, roller_z);
         let (rx, rz) = (rc.0 * sx, rc.1);
-        run(&mut s, "solid.cylinder", json!({"radius": 6.6, "height": 11, "base": [rx, -5.5, rz], "axis": [0, 1, 0], "operation": "cut", "targets": [finger]}));
+        run(
+            &mut s,
+            "solid.cylinder",
+            json!({"radius": 6.6, "height": 11, "base": [rx, -5.5, rz], "axis": [0, 1, 0], "operation": "cut", "targets": [finger]}),
+        );
         hole(&mut s, &finger, [rx, -8.0, rz], [0.0, 1.0, 0.0], 2.05, 16.0);
         hole(&mut s, &finger, [pivot.0 * sx, -8.0, pivot.1], [0.0, 1.0, 0.0], 3.05, 16.0);
         colours.push((finger.clone(), "#40e0d8", 1.0));
@@ -662,10 +688,13 @@ fn make_centering_gripper_example() {
         let axle = mk(&mut s, "solid.cylinder", json!({"radius": 2, "height": 14, "base": [rx, -7, rz], "axis": [0, 1, 0], "operation": "new"}));
         colours.push((axle.clone(), steel, 1.0));
         parts.push((axle, fc, format!("Roller Axle {}", &side[..1]), "GR-12", "Roller axle D4x14", "SUS440C"));
-        let pad: Vec<(f64, f64)> = [(16.05, -6.0), (18.05, -6.0), (18.05, 6.0), (16.05, 6.0)].iter().map(|q| {
-            let o = open(q.0, q.1);
-            (o.0 * sx, o.1)
-        }).collect();
+        let pad: Vec<(f64, f64)> = [(16.05, -6.0), (18.05, -6.0), (18.05, 6.0), (16.05, 6.0)]
+            .iter()
+            .map(|q| {
+                let o = open(q.0, q.1);
+                (o.0 * sx, o.1)
+            })
+            .collect();
         let pad: Vec<(f64, f64)> = if *sx < 0.0 { pad.into_iter().rev().collect() } else { pad };
         let padb = plate_xz(&mut s, &format!("{side} pad outline"), &pad, -7.0, 7.0);
         colours.push((padb.clone(), "#30343a", 1.0));
@@ -677,10 +706,12 @@ fn make_centering_gripper_example() {
 
     // ===== THE WORK: a 32 mm block with a centre hole for the pin, on a rest.
     run(&mut s, "component.activate", json!({"component": "root"}));
-    let work = mk(&mut s, "solid.box", json!({"length": 32, "width": 32, "height": 38, "corner": [-16, -16, -30], "operation": "new", "body_name": "Work"}));
+    let work =
+        mk(&mut s, "solid.box", json!({"length": 32, "width": 32, "height": 38, "corner": [-16, -16, -30], "operation": "new", "body_name": "Work"}));
     hole(&mut s, &work, [0.0, 0.0, 8.01], [0.0, 0.0, -1.0], 2.6, 16.0);
     colours.push((work, "#e03030", 1.0));
-    let rest = mk(&mut s, "solid.box", json!({"length": 80, "width": 60, "height": 12, "corner": [-40, -30, -42], "operation": "new", "body_name": "Rest"}));
+    let rest =
+        mk(&mut s, "solid.box", json!({"length": 80, "width": 60, "height": 12, "corner": [-40, -30, -42], "operation": "new", "body_name": "Rest"}));
     colours.push((rest, "#9aa0aa", 1.0));
 
     // ===== JOINTS
@@ -697,15 +728,29 @@ fn make_centering_gripper_example() {
         colours.push((sc.clone(), black, 1.0));
         parts.push((sc, "Frame", String::new(), "ISO4762-M4x18", "SHCS M4x18 ISO 4762", "Steel 12.9"));
         run(&mut s, "component.activate", json!({"component": "Cylinder Barrel"}));
-        let bb: Vec<String> = s.world_state().bodies.iter().filter(|b| s.doc.model_body_component(b) == s.doc.find_component("Cylinder Barrel").unwrap_or(0)).map(|b| b.name.clone()).collect();
+        let bb: Vec<String> = s
+            .world_state()
+            .bodies
+            .iter()
+            .filter(|b| s.doc.model_body_component(b) == s.doc.find_component("Cylinder Barrel").unwrap_or(0))
+            .map(|b| b.name.clone())
+            .collect();
         if let Some(b) = bb.first() {
             hole(&mut s, b, [x, y, 159.99], [0.0, 0.0, 1.0], 2.0, 8.0);
         }
     }
     run(&mut s, "component.activate", json!({"component": "root"}));
     let plunger_o = occ(&s, "Plunger");
-    run(&mut s, "joint.as_built", json!({"type": "rigid", "a": frame, "b": barrel, "at": {"frame": {"origin": [0, 0, 160], "z": [0, 0, 1]}}, "name": "Cylinder Mount"}));
-    run(&mut s, "joint.as_built", json!({"type": "rigid", "a": rod, "b": plunger_o, "at": {"frame": {"origin": [0, 0, 128], "z": [0, 0, 1]}}, "name": "Floating Joint"}));
+    run(
+        &mut s,
+        "joint.as_built",
+        json!({"type": "rigid", "a": frame, "b": barrel, "at": {"frame": {"origin": [0, 0, 160], "z": [0, 0, 1]}}, "name": "Cylinder Mount"}),
+    );
+    run(
+        &mut s,
+        "joint.as_built",
+        json!({"type": "rigid", "a": rod, "b": plunger_o, "at": {"frame": {"origin": [0, 0, 128], "z": [0, 0, 1]}}, "name": "Floating Joint"}),
+    );
     for (b, c, o) in &colours {
         let _ = s.execute("appearance.assign", &json!({"bodies": [b], "color": c, "opacity": o}));
     }
@@ -718,10 +763,22 @@ fn make_centering_gripper_example() {
     for (at, comp, roller, i) in &spring_on {
         let f = occ(&s, comp);
         let sx = if *i == 0 { 1.0 } else { -1.0 };
-        run(&mut s, "joint.as_built", json!({"type": "revolute", "a": frame, "b": f, "at": {"frame": {"origin": [pivot.0 * sx, 0, pivot.1], "z": [0, 1, 0]}}, "name": format!("{} Pivot", if *i == 0 { "Right" } else { "Left" })}));
-        let w = run(&mut s, "joint.wedge", json!({"a": cyl_j["joint"], "b": format!("{} Pivot", if *i == 0 { "Right" } else { "Left" }), "wedge": plunger, "roller": roller}));
+        run(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "revolute", "a": frame, "b": f, "at": {"frame": {"origin": [pivot.0 * sx, 0, pivot.1], "z": [0, 1, 0]}}, "name": format!("{} Pivot", if *i == 0 { "Right" } else { "Left" })}),
+        );
+        let w = run(
+            &mut s,
+            "joint.wedge",
+            json!({"a": cyl_j["joint"], "b": format!("{} Pivot", if *i == 0 { "Right" } else { "Left" }), "wedge": plunger, "roller": roller}),
+        );
         eprintln!("wedge {comp}: lift {} touching {}", w["lift"], w["touching"]);
-        let sp = run(&mut s, "motion.spring", json!({"from": at, "to": [40.0 * sx, 0, at[2]], "from_body": roller, "radius": 4, "wire": 0.9, "turns": 12, "name": format!("{} Spring", if *i == 0 { "Right" } else { "Left" })}));
+        let sp = run(
+            &mut s,
+            "motion.spring",
+            json!({"from": at, "to": [40.0 * sx, 0, at[2]], "from_body": roller, "radius": 4, "wire": 0.9, "turns": 12, "name": format!("{} Spring", if *i == 0 { "Right" } else { "Left" })}),
+        );
         let _ = sp;
     }
     // Every part a component of its own, in the component it was made in, with its part number,
@@ -750,7 +807,11 @@ fn make_centering_gripper_example() {
         ("Cylinder Rod", "GR-15", "Piston rod D12", "S45C hard chrome"),
     ] {
         if !pn.is_empty() {
-            run(&mut s, "component.metadata.set", json!({"component": comp, "part_number": pn, "description": desc, "properties": {"material": mat}}));
+            run(
+                &mut s,
+                "component.metadata.set",
+                json!({"component": comp, "part_number": pn, "description": desc, "properties": {"material": mat}}),
+            );
         }
     }
     run(&mut s, "component.activate", json!({"component": "root"}));
@@ -767,7 +828,11 @@ fn make_centering_gripper_example() {
     let _ = s.execute("appearance.assign", &json!({"components": ["Cylinder Rod"], "color": "#d0d4dc"}));
     eprintln!("bodies: {}", s.world_state().bodies.len());
     // Where the pads meet the work (the cylinder stalls there): the first stroke they reach it.
-    let pad_x = |s: &Session| -> f64 { pads.iter().filter_map(|n| s.world_state().body(n).map(|b| b.mesh().bounds().min.x.abs().min(b.mesh().bounds().max.x.abs()))).fold(f64::INFINITY, f64::min) };
+    let pad_x = |s: &Session| -> f64 {
+        pads.iter()
+            .filter_map(|n| s.world_state().body(n).map(|b| b.mesh().bounds().min.x.abs().min(b.mesh().bounds().max.x.abs())))
+            .fold(f64::INFINITY, f64::min)
+    };
     let mut grip = 15.0;
     let mut v = 0.0;
     while v <= 15.0 {
@@ -782,7 +847,10 @@ fn make_centering_gripper_example() {
     for v in [grip, grip * 0.5, 0.0] {
         run(&mut s, "joint.drive", json!({"joint": cyl_j["joint"], "values": [format!("{v} mm")]}));
         let r = run(&mut s, "inspect.interference", json!({"budget_s": 900}));
-        let list: Vec<String> = r["interferences"].as_array().map(|a| a.iter().map(|x| format!("{} × {} {:.3}", x["a"], x["b"], x["volume"].as_f64().unwrap_or(0.0))).collect()).unwrap_or_default();
+        let list: Vec<String> = r["interferences"]
+            .as_array()
+            .map(|a| a.iter().map(|x| format!("{} × {} {:.3}", x["a"], x["b"], x["volume"].as_f64().unwrap_or(0.0))).collect())
+            .unwrap_or_default();
         eprintln!("at {v:.1} mm: pads inner {:.2}; {} touching/overlaps {:?} unchecked {}", pad_x(&s), list.len(), list, r["unchecked"]);
     }
     let c = &cyl_j["joint"];

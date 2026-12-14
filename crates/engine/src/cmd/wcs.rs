@@ -134,7 +134,11 @@ fn turn(v: Vec3, k: Vec3, deg: f64) -> Vec3 {
 }
 
 fn rotate(s: &mut Session, p: &Value, axis: usize, cmd: &str) -> Result<Value> {
-    let deg = p.get("angle").map_or(Some(90.0), Value::as_f64).filter(|a| a.is_finite() && a.abs() <= 3600.0).ok_or_else(|| bad(cmd, "angle must be degrees"))?;
+    let deg = p
+        .get("angle")
+        .map_or(Some(90.0), Value::as_f64)
+        .filter(|a| a.is_finite() && a.abs() <= 3600.0)
+        .ok_or_else(|| bad(cmd, "angle must be degrees"))?;
     let w = current(s);
     let k = [w.x, w.y, w.z()][axis];
     let next = Wcs { origin: w.origin, x: turn(w.x, k, deg), y: turn(w.y, k, deg) };
@@ -183,7 +187,10 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = p.get("z_dir") {
         let z = unit(v, "z_dir")?;
         // Keep XC as close as it can: its part across the new ZC, else any perpendicular.
-        let x = (w.x - z * w.x.dot(z)).normalized().or_else(|| (w.y - z * w.y.dot(z)).normalized()).ok_or_else(|| bad(cmd, "z_dir has no perpendicular"))?;
+        let x = (w.x - z * w.x.dot(z))
+            .normalized()
+            .or_else(|| (w.y - z * w.y.dot(z)).normalized())
+            .ok_or_else(|| bad(cmd, "z_dir has no perpendicular"))?;
         w.x = x;
         w.y = z.cross(x);
     }
@@ -214,7 +221,8 @@ mod tests {
     fn align_turns_the_chosen_axis_onto_a_direction() {
         let mut s = Session::default();
         s.execute("wcs.origin", &json!({"point": [1, 2, 3]})).unwrap();
-        for (axis, dir) in [("x", [0.0, 0.0, 1.0]), ("y", [1.0, 1.0, 0.0]), ("z", [0.0, 0.6, 0.8]), ("z", [0.0, 0.0, -1.0]), ("x", [-1.0, 0.0, 0.0])] {
+        for (axis, dir) in [("x", [0.0, 0.0, 1.0]), ("y", [1.0, 1.0, 0.0]), ("z", [0.0, 0.6, 0.8]), ("z", [0.0, 0.0, -1.0]), ("x", [-1.0, 0.0, 0.0])]
+        {
             s.execute("wcs.set", &json!({"reset": true})).unwrap();
             s.execute("wcs.origin", &json!({"point": [1, 2, 3]})).unwrap();
             s.execute("wcs.set", &json!({"align": {"axis": axis, "dir": dir}})).unwrap();

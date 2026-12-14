@@ -1751,7 +1751,12 @@ fn the_toggle_clamp_moves_as_a_four_bar() {
     for c in script["commands"].as_array().unwrap() {
         run(&mut s, c["command"].as_str().unwrap(), c["params"].clone());
     }
-    let pins = [("Base", "Arm", [0.0, 0.0, 14.0]), ("Arm", "Handle", [0.0, 40.0, 20.0]), ("Handle", "Link", [30.0, 40.0, 20.0]), ("Base", "Link", [40.0, 0.0, 14.0])];
+    let pins = [
+        ("Base", "Arm", [0.0, 0.0, 14.0]),
+        ("Arm", "Handle", [0.0, 40.0, 20.0]),
+        ("Handle", "Link", [30.0, 40.0, 20.0]),
+        ("Base", "Link", [40.0, 0.0, 14.0]),
+    ];
     for (i, (a, b, at)) in pins.iter().enumerate() {
         run(
             &mut s,
@@ -1778,7 +1783,6 @@ fn the_toggle_clamp_moves_as_a_four_bar() {
     }
 }
 
-
 /// Driving a joint rebuilds nothing when no feature's tool meets a moved part (owner: each step
 /// of a 98-part gripper's joint took 20 s, as each part's own hole, cut from its body by its
 /// default name "Body1", counted as depending on every part's placement).
@@ -1790,7 +1794,11 @@ fn driving_a_joint_rebuilds_no_part_holes() {
         run(&mut s, "component.create", json!({"name": name}));
         run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [x, 0, 0]}));
         let body = s.model.state().bodies.last().map(|b| b.name.clone()).unwrap_or_default();
-        run(&mut s, "solid.cylinder", json!({"radius": 2, "height": 4, "base": [x + 5, 5, -1], "axis": [0, 0, 1], "operation": "cut", "targets": [body]}));
+        run(
+            &mut s,
+            "solid.cylinder",
+            json!({"radius": 2, "height": 4, "base": [x + 5, 5, -1], "axis": [0, 0, 1], "operation": "cut", "targets": [body]}),
+        );
     }
     run(&mut s, "component.activate", json!({"component": "root"}));
     let o = occ(&s, "A");

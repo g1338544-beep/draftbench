@@ -78,7 +78,7 @@ pub static COMMANDS: &[CommandSpec] = &[
 /// the UI performs them. A programmatic call changes nothing.
 pub static RIBBON: &[CommandSpec] = &[
     CommandSpec::new("draft2d.ribbon.line", "Line", ui_only).noundo().doc_only().at("2D", "DRAW").icon("line").params("No parameters. UI only (the 2D page): L: click the start, then each next point (they snap; typed x,y  @dx,dy  @length<angle work too). Enter or right-click ends."),
-    CommandSpec::new("draft2d.ribbon.polyline", "Polyline", ui_only).noundo().doc_only().at("2D", "DRAW").icon("polygon").params("No parameters. UI only (the 2D page): PL: click the points; C closes, Enter ends."),
+    CommandSpec::new("draft2d.ribbon.polyline", "Polyline", ui_only).noundo().doc_only().at("2D", "DRAW").icon("spline_cv").params("No parameters. UI only (the 2D page): PL: click the points; C closes, Enter ends."),
     CommandSpec::new("draft2d.ribbon.rectangle", "Rectangle", ui_only).noundo().doc_only().at("2D", "DRAW").icon("rect").params("No parameters. UI only (the 2D page): REC: two opposite corners (or @width,height)."),
     CommandSpec::new("draft2d.ribbon.circle", "Circle", ui_only).noundo().doc_only().at("2D", "DRAW").icon("circle").params("No parameters. UI only (the 2D page): C: the centre, then a point on it or a typed radius (D number for the diameter)."),
     CommandSpec::new("draft2d.ribbon.arc", "Arc", ui_only).noundo().doc_only().at("2D", "DRAW").icon("arc3").params("No parameters. UI only (the 2D page): A: start, a point on the arc, end."),
@@ -99,45 +99,56 @@ pub static RIBBON: &[CommandSpec] = &[
     CommandSpec::new("draft2d.ribbon.polygon", "Polygon", ui_only).noundo().doc_only().at("2D", "DRAW").icon("polygon").params("No parameters. UI only (the 2D page): POL: type the number of sides, click the centre, then a corner (or type the radius)."),
     CommandSpec::new("draft2d.ribbon.chamfer", "Chamfer", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_chamfer").params("No parameters. UI only (the 2D page): CHA: D number (or two numbers) sets the distances; click two lines on the parts to keep."),
     CommandSpec::new("draft2d.ribbon.array", "Array", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("pattern_rect").params("No parameters. UI only (the 2D page): AR: select objects, then R for rows and columns (rows,cols then row spacing,column spacing) or P for round a centre (the centre, the number of items, the angle to fill)."),
-    CommandSpec::new("draft2d.ribbon.explode", "Explode", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_break").params("No parameters. UI only (the 2D page): X: a polyline or rectangle becomes separate lines."),
-    CommandSpec::new("draft2d.ribbon.stretch", "Stretch", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_move").params("No parameters. UI only (the 2D page): S: a crossing box, then base and second point; what is inside moves, lines crossing it stretch."),
+    CommandSpec::new("draft2d.ribbon.explode", "Explode", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("explode").params("No parameters. UI only (the 2D page): X: a polyline or rectangle becomes separate lines."),
+    CommandSpec::new("draft2d.ribbon.stretch", "Stretch", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("move_face").params("No parameters. UI only (the 2D page): S: a crossing box, then base and second point; what is inside moves, lines crossing it stretch."),
     CommandSpec::new("draft2d.ribbon.break", "Break", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("sketch_break").params("No parameters. UI only (the 2D page): BR: click the object at the first break point, then the second (@: split at the first)."),
-    CommandSpec::new("draft2d.ribbon.join", "Join", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("polygon").params("No parameters. UI only (the 2D page): J: select lines, polylines or arcs that meet end to end, Enter: one object."),
-    CommandSpec::new("draft2d.ribbon.lengthen", "Lengthen", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("extend").params("No parameters. UI only (the 2D page): LEN: type the change (or T and the total length), then click near the ends to change."),
-    CommandSpec::new("draft2d.ribbon.pedit", "Edit Polyline", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("polygon").params("No parameters. UI only (the 2D page): PE: click a polyline or line, then C to close, O to open, J to join more to it."),
-    CommandSpec::new("draft2d.ribbon.matchprop", "Match Properties", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("copy").params("No parameters. UI only (the 2D page): MA: click the source, then each object to take its layer and colour."),
-    CommandSpec::new("draft2d.ribbon.dim_baseline", "Baseline", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("dimension").params("No parameters. UI only (the 2D page): DBA: more dimensions from the last one's first point, each a step further out."),
+    CommandSpec::new("draft2d.ribbon.join", "Join", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("chain").params("No parameters. UI only (the 2D page): J: select lines, polylines or arcs that meet end to end, Enter: one object."),
+    CommandSpec::new("draft2d.ribbon.lengthen", "Lengthen", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("reach").params("No parameters. UI only (the 2D page): LEN: type the change (or T and the total length), then click near the ends to change."),
+    CommandSpec::new("draft2d.ribbon.pedit", "Edit Polyline", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("edit").params("No parameters. UI only (the 2D page): PE: click a polyline or line, then C to close, O to open, J to join more to it."),
+    CommandSpec::new("draft2d.ribbon.matchprop", "Match Properties", ui_only).noundo().doc_only().at("2D", "MODIFY").icon("appearance").params("No parameters. UI only (the 2D page): MA: click the source, then each object to take its layer and colour."),
+    CommandSpec::new("draft2d.ribbon.dim_baseline", "Baseline", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("drawing_dimension").params("No parameters. UI only (the 2D page): DBA: more dimensions from the last one's first point, each a step further out."),
     CommandSpec::new("draft2d.ribbon.dim_continue", "Continue", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("dimension").params("No parameters. UI only (the 2D page): DCO: more dimensions on from the last one, on its line."),
-    CommandSpec::new("draft2d.ribbon.dim_ordinate", "Ordinate", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("dimension").params("No parameters. UI only (the 2D page): DOR: a point, then where the leader ends (up or down: its X from 0,0; sideways: its Y)."),
-    CommandSpec::new("draft2d.ribbon.leader", "Leader", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("sketch_text").params("No parameters. UI only (the 2D page): MLD: the arrow's point, the landing, then type the note."),
-    CommandSpec::new("draft2d.ribbon.centermark", "Center Mark", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("circle").params("No parameters. UI only (the 2D page): CM: click circles and arcs for centre lines across them."),
+    CommandSpec::new("draft2d.ribbon.dim_ordinate", "Ordinate", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("ordinate").params("No parameters. UI only (the 2D page): DOR: a point, then where the leader ends (up or down: its X from 0,0; sideways: its Y)."),
+    CommandSpec::new("draft2d.ribbon.leader", "Leader", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("drawing_note").params("No parameters. UI only (the 2D page): MLD: the arrow's point, the landing, then type the note."),
+    CommandSpec::new("draft2d.ribbon.centermark", "Center Mark", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("drawing_centre_mark").params("No parameters. UI only (the 2D page): CM: click circles and arcs for centre lines across them."),
     CommandSpec::new("draft2d.ribbon.dimstyle", "Dimension Style", ui_only).noundo().doc_only().at("2D", "ANNOTATE").icon("settings").params("No parameters. UI only (the 2D page): DIMSTYLE: shows the text height, arrow size and decimals; DIMSTYLE T 2.5 A 2 D 1 sets them."),
-    CommandSpec::new("draft2d.ribbon.ellipse", "Ellipse", ui_only).noundo().doc_only().at("2D", "DRAW").icon("circle").params("No parameters. UI only (the 2D page): EL: the centre, an end of one axis, then the other half axis."),
-    CommandSpec::new("draft2d.ribbon.spline", "Spline", ui_only).noundo().doc_only().at("2D", "DRAW").icon("arc3").params("No parameters. UI only (the 2D page): SPL: the points the curve runs through; Enter ends, C closes."),
-    CommandSpec::new("draft2d.ribbon.xline", "Construction Line", ui_only).noundo().doc_only().at("2D", "DRAW").icon("line").params("No parameters. UI only (the 2D page): XL: a point, then each point a line through it runs (very long, both ways); RAY one way."),
+    CommandSpec::new("draft2d.ribbon.ellipse", "Ellipse", ui_only).noundo().doc_only().at("2D", "DRAW").icon("ellipse").params("No parameters. UI only (the 2D page): EL: the centre, an end of one axis, then the other half axis."),
+    CommandSpec::new("draft2d.ribbon.spline", "Spline", ui_only).noundo().doc_only().at("2D", "DRAW").icon("spline").params("No parameters. UI only (the 2D page): SPL: the points the curve runs through; Enter ends, C closes."),
+    CommandSpec::new("draft2d.ribbon.xline", "Construction Line", ui_only).noundo().doc_only().at("2D", "DRAW").icon("infinite").params("No parameters. UI only (the 2D page): XL: a point, then each point a line through it runs (very long, both ways); RAY one way."),
     CommandSpec::new("draft2d.ribbon.block", "Create Block", ui_only).noundo().doc_only().at("2D", "DRAW").icon("component").params("No parameters. UI only (the 2D page): B: select the objects, Enter, the base point, then type the name."),
-    CommandSpec::new("draft2d.ribbon.insert", "Insert Block", ui_only).noundo().doc_only().at("2D", "DRAW").icon("import").params("No parameters. UI only (the 2D page): I: type the block's name, then click where each goes (S number: scale, R number: rotation)."),
-    CommandSpec::new("draft2d.ribbon.plot", "Plot", ui_only).noundo().doc_only().at("2D", "PAGE").icon("export").params("No parameters. UI only (the 2D page): PLOT: everything drawn on A3 at the largest standard scale that fits, with a border and title block, as a PDF; PLOT A4 P 1:2 sets the paper, portrait and the scale."),
-    CommandSpec::new("draft2d.ribbon.measure", "Measure", ui_only).noundo().doc_only().at("2D", "PAGE").icon("measure_distance").params("No parameters. UI only (the 2D page): MEA: two points for the distance (again until Esc), or R a circle's radius, A the angle of two lines, AR an area by its corners."),
-    CommandSpec::new("draft2d.ribbon.quick_measure", "Quick Measure", ui_only).noundo().doc_only().at("2D", "PAGE").icon("measure_angle").params("No parameters. UI only (the 2D page): QM: point at an object to see its length, radius or area beside the cursor; again to turn it off."),
-    CommandSpec::new("draft2d.ribbon.id", "ID Point", ui_only).noundo().doc_only().at("2D", "PAGE").icon("measure_distance").params("No parameters. UI only (the 2D page): ID: click a point to see its X and Y."),
+    CommandSpec::new("draft2d.ribbon.insert", "Insert Block", ui_only).noundo().doc_only().at("2D", "DRAW").icon("include").params("No parameters. UI only (the 2D page): I: type the block's name, then click where each goes (S number: scale, R number: rotation)."),
+    CommandSpec::new("draft2d.ribbon.plot", "Plot", ui_only).noundo().doc_only().at("2D", "PAGE").icon("printer").params("No parameters. UI only (the 2D page): PLOT: everything drawn on A3 at the largest standard scale that fits, with a border and title block, as a PDF; PLOT A4 P 1:2 sets the paper, portrait and the scale."),
+    CommandSpec::new("draft2d.ribbon.measure", "Measure", ui_only).noundo().doc_only().at("2D", "PAGE").icon("measure_length").params("No parameters. UI only (the 2D page): MEA: two points for the distance (again until Esc), or R a circle's radius, A the angle of two lines, AR an area by its corners."),
+    CommandSpec::new("draft2d.ribbon.quick_measure", "Quick Measure", ui_only).noundo().doc_only().at("2D", "PAGE").icon("measure").params("No parameters. UI only (the 2D page): QM: point at an object to see its length, radius or area beside the cursor; again to turn it off."),
+    CommandSpec::new("draft2d.ribbon.id", "ID Point", ui_only).noundo().doc_only().at("2D", "PAGE").icon("point").params("No parameters. UI only (the 2D page): ID: click a point to see its X and Y."),
     CommandSpec::new("draft2d.ribbon.distance", "Measure Distance", ui_only).noundo().doc_only().at("2D", "PAGE").icon("measure_distance").params("No parameters. UI only (the 2D page): DI: two points; the command line shows the distance, the angle and the X and Y differences. LI lists the selected objects with the area of closed ones."),
-    CommandSpec::new("draft2d.ribbon.cam_auto", "Auto CAM", ui_only).noundo().doc_only().at("CAM", "SETUP").icon("compute").params("No parameters. UI only (Manufacture): makes the whole program in one go from the machine, material and thickness in the panel: drill-size holes drilled, the rest milled or cut (cam.auto)."),
-    CommandSpec::new("draft2d.ribbon.cam_profile", "Profile", ui_only).noundo().doc_only().at("CAM", "OPERATIONS").icon("offset").params("No parameters. UI only (the 2D page): mills round the selected closed shapes (outside, inside or on the line) in passes; set the tool, depth and feeds in the panel."),
-    CommandSpec::new("draft2d.ribbon.cam_pocket", "Pocket", ui_only).noundo().doc_only().at("CAM", "OPERATIONS").icon("cavity").params("No parameters. UI only (the 2D page): clears the inside of the selected closed shapes, ring by ring."),
-    CommandSpec::new("draft2d.ribbon.cam_drill", "Drill", ui_only).noundo().doc_only().at("CAM", "OPERATIONS").icon("hole").params("No parameters. UI only (the 2D page): drills the centres of the selected circles (G81, or G83 with a peck)."),
-    CommandSpec::new("draft2d.ribbon.cam_laser", "Laser Cut", ui_only).noundo().doc_only().at("CAM", "OPERATIONS").icon("cut").params("No parameters. UI only (the 2D page): cuts the selected closed shapes with a laser (kerf offset, holes first, beam on and off with M03 and M05)."),
-    CommandSpec::new("draft2d.ribbon.cam_plasma", "Plasma Cut", ui_only).noundo().doc_only().at("CAM", "OPERATIONS").icon("trace").params("No parameters. UI only (the 2D page): as Laser Cut with a plasma kerf and feed."),
-    CommandSpec::new("draft2d.ribbon.cam_turn", "Lathe Turn", ui_only).noundo().doc_only().at("CAM", "OPERATIONS").icon("revolve").params("No parameters. UI only (the 2D page): turns the selected profile on a lathe (the top half of the part: page X along the spindle, Y the radius): G71 roughing and G70 finishing."),
+    CommandSpec::new("draft2d.ribbon.cam_auto", "Auto CAM", ui_only).noundo().doc_only().at("CAM", "SETUP").icon("cam_auto").params("No parameters. UI only (Manufacture): makes the whole program in one go from the machine, material and thickness in the panel: drill-size holes drilled, the rest milled or cut (cam.auto)."),
+    CommandSpec::new("draft2d.ribbon.cam_profile", "Profile", ui_only).noundo().doc_only().at("CAM", "MILLING").icon("cam_profile").params("No parameters. UI only (the 2D page): mills round the selected closed shapes (outside, inside or on the line) in passes; set the tool, depth and feeds in the panel."),
+    CommandSpec::new("draft2d.ribbon.cam_pocket", "Pocket", ui_only).noundo().doc_only().at("CAM", "MILLING").icon("cavity").params("No parameters. UI only (the 2D page): clears the inside of the selected closed shapes, ring by ring."),
+    CommandSpec::new("draft2d.ribbon.cam_drill", "Drill", ui_only).noundo().doc_only().at("CAM", "MILLING").icon("hole").params("No parameters. UI only (the 2D page): drills the centres of the selected circles (G81, or G83 with a peck)."),
+    CommandSpec::new("draft2d.ribbon.cam_laser", "Laser Cut", ui_only).noundo().doc_only().at("CAM", "CUT AND TURN").icon("cut").params("No parameters. UI only (the 2D page): cuts the selected closed shapes with a laser (kerf offset, holes first, beam on and off with M03 and M05)."),
+    CommandSpec::new("draft2d.ribbon.cam_plasma", "Plasma Cut", ui_only).noundo().doc_only().at("CAM", "CUT AND TURN").icon("trace").params("No parameters. UI only (the 2D page): as Laser Cut with a plasma kerf and feed."),
+    CommandSpec::new("draft2d.ribbon.cam_turn", "Lathe Turn", ui_only).noundo().doc_only().at("CAM", "CUT AND TURN").icon("revolve").params("No parameters. UI only (the 2D page): turns the selected profile on a lathe (the top half of the part: page X along the spindle, Y the radius): G71 roughing and G70 finishing."),
     CommandSpec::new("draft2d.ribbon.cam_sim", "Simulate", ui_only).noundo().doc_only().at("CAM", "RUN").icon("play").params("No parameters. UI only (the 2D page): SIM: plays the program back: the tool moving, the line being run, the stock cut away (from above, or the lathe bar), alarms for cuts into the part and rapids into material, and a 3D view."),
     CommandSpec::new("draft2d.ribbon.cam_show", "Show Tool Paths", ui_only).noundo().doc_only().at("CAM", "RUN").icon("eye").params("No parameters. UI only (the 2D page): shows or hides the tool paths on the page."),
-    CommandSpec::new("draft2d.ribbon.cam_nc", "Save NC", ui_only).noundo().doc_only().at("CAM", "RUN").icon("export").params("No parameters. UI only (the 2D page): saves the operations as a Fanuc-style NC program."),
-    CommandSpec::new("draft2d.ribbon.layers", "Layers", ui_only).noundo().doc_only().at("2D", "PAGE").icon("eye").params("No parameters. UI only (the 2D page): Shows or hides the Layers panel."),
-    CommandSpec::new("draft2d.ribbon.cam_stock", "Stock", ui_only).noundo().doc_only().at("CAM", "SETUP").icon("cam").params("No parameters. UI only (Manufacture): the raw stock: the part and its allowances (sides, top faced off, under it for the vise) or a fixed size, and how it is held (cam.stock)."),
-    CommandSpec::new("draft2d.ribbon.cam_sort", "Sort Operations", ui_only).noundo().doc_only().at("CAM", "RUN").icon("compute").params("No parameters. UI only (Manufacture): puts the operations in machining order (cam.sort)."),
-    CommandSpec::new("draft2d.ribbon.cam_check", "Check Program", ui_only).noundo().doc_only().at("CAM", "RUN").icon("compute").params("No parameters. UI only (Manufacture): the check before cutting: tool reach, flutes, speeds, order, threads, the stock and how it is held (cam.check)."),
-    CommandSpec::new("draft2d.ribbon.cam_3d", "Auto CAM 3D", ui_only).noundo().doc_only().at("CAM", "SETUP").icon("compute").params("No parameters. UI only (the 2D page): CAM3D: 3-axis roughing with a flat end mill and finishing with a ball end mill over the shown 3D model, its top at Z0 (cam.auto3d)."),
-    CommandSpec::new("draft2d.ribbon.from_model", "From 3D Model", ui_only).noundo().doc_only().at("2D", "PAGE").icon("import").params("No parameters. UI only (the 2D page): FROM3D: the 3D model's visible edges seen from above onto the page (round edges as circles and arcs), ready for CAM; FROM3D FRONT, RIGHT, LEFT, BACK or BOTTOM for another side."),
+    CommandSpec::new("draft2d.ribbon.cam_nc", "Save NC", ui_only).noundo().doc_only().at("CAM", "RUN").icon("cam_nc").params("No parameters. UI only (the 2D page): saves the operations as a Fanuc-style NC program."),
+    CommandSpec::new("draft2d.ribbon.layers", "Layers", ui_only).noundo().doc_only().at("2D", "PAGE").icon("list").params("No parameters. UI only (the 2D page): Shows or hides the Layers panel."),
+    CommandSpec::new("draft2d.ribbon.cam_stock", "Stock", ui_only).noundo().doc_only().at("CAM", "SETUP").icon("cam_stock").params("No parameters. UI only (Manufacture): the raw stock: the part and its allowances (sides, top faced off, under it for the vise) or a fixed size, and how it is held (cam.stock)."),
+    CommandSpec::new("draft2d.ribbon.cam_sort", "Sort Operations", ui_only).noundo().doc_only().at("CAM", "RUN").icon("cam_sort").params("No parameters. UI only (Manufacture): puts the operations in machining order (cam.sort)."),
+    CommandSpec::new("draft2d.ribbon.cam_check", "Check Program", ui_only).noundo().doc_only().at("CAM", "RUN").icon("cam_check").params("No parameters. UI only (Manufacture): the check before cutting: tool reach, flutes, speeds, order, threads, the stock and how it is held (cam.check)."),
+    CommandSpec::new("draft2d.ribbon.cam_3d", "Auto CAM 3D", ui_only).noundo().doc_only().at("CAM", "SETUP").icon("cam_auto3d").params("No parameters. UI only (the 2D page): CAM3D: 3-axis roughing with a flat end mill and finishing with a ball end mill over the shown 3D model, its top at Z0 (cam.auto3d)."),
+    CommandSpec::new("draft2d.ribbon.cam_face", "Facing", ui_only).noundo().doc_only().at("CAM", "MILLING").icon("cam_face").params("No parameters. UI only (Manufacture): faces the top flat down to Z0 (over the 3D model, or over the selected shapes) with a face mill."),
+    CommandSpec::new("draft2d.ribbon.cam_spot", "Spot Drill", ui_only).noundo().doc_only().at("CAM", "MILLING").icon("cam_spot").params("No parameters. UI only (Manufacture): spot drills the centres of the selected circles (a short 90° point that starts the drill true)."),
+    CommandSpec::new("draft2d.ribbon.cam_chamfer", "Chamfer Mill", ui_only).noundo().doc_only().at("CAM", "MILLING").icon("cam_chamfer").params("No parameters. UI only (Manufacture): chamfers the top edges of the selected shapes with a 90° chamfer mill."),
+    CommandSpec::new("draft2d.ribbon.cam_rough3d", "3D Rough", ui_only).noundo().doc_only().at("CAM", "3D MILLING").icon("cam_rough").params("No parameters. UI only (Manufacture): roughs the shown 3D model level by level with a flat end mill, leaving stock on."),
+    CommandSpec::new("draft2d.ribbon.cam_rest", "Rest Rough", ui_only).noundo().doc_only().at("CAM", "3D MILLING").icon("rest").params("No parameters. UI only (Manufacture): rest roughing: a smaller flat end mill roughs only where the roughing tool before it could not reach (corners, narrow slots, small hollows)."),
+    CommandSpec::new("draft2d.ribbon.cam_waterline", "Waterline", ui_only).noundo().doc_only().at("CAM", "3D MILLING").icon("cam_waterline").params("No parameters. UI only (Manufacture): finishes the steep walls of the 3D model, round and round at one height after another."),
+    CommandSpec::new("draft2d.ribbon.cam_finish3d", "3D Finish", ui_only).noundo().doc_only().at("CAM", "3D MILLING").icon("cam_finish").params("No parameters. UI only (Manufacture): finishes the flatter faces of the 3D model with parallel passes of a ball end mill."),
+    CommandSpec::new("draft2d.ribbon.cam_tools", "Tool Library", ui_only).noundo().doc_only().at("CAM", "SETUP").icon("cam_tools").params("No parameters. UI only (Manufacture): the tool library: numbers, types, sizes, stick-out and flute lengths."),
+    CommandSpec::new("draft2d.ribbon.cam_gcode", "G-code", ui_only).noundo().doc_only().at("CAM", "RUN").icon("cam_gcode").params("No parameters. UI only (Manufacture): shows the NC program the operations make, line by line."),
+    CommandSpec::new("draft2d.ribbon.cam_nc_split", "Save NC by Tool", ui_only).noundo().doc_only().at("CAM", "RUN").icon("cam_nc_split").params("No parameters. UI only (Manufacture): saves one NC program for each tool in turn (roughing, then drilling, …), numbered one after the other, to send to the machine one at a time and change the tool between (cam.export split)."),
+    CommandSpec::new("draft2d.ribbon.cam_sheet", "Setup Sheet", ui_only).noundo().doc_only().at("CAM", "RUN").icon("cam_sheet").params("No parameters. UI only (Manufacture): makes the setup sheet for the machine as a PDF: the stock and how it is held, where G54 is, the tools with their stick-out, and the operations with speeds, feeds and times."),
+    CommandSpec::new("draft2d.ribbon.from_model", "From 3D Model", ui_only).noundo().doc_only().at("2D", "PAGE").icon("cam_from3d").params("No parameters. UI only (the 2D page): FROM3D: the 3D model's visible edges seen from above onto the page (round edges as circles and arcs), ready for CAM; FROM3D FRONT, RIGHT, LEFT, BACK or BOTTOM for another side."),
     CommandSpec::new("draft2d.ribbon.import", "Import DXF", ui_only).noundo().doc_only().at("2D", "PAGE").icon("import").params("No parameters. UI only (the 2D page): Adds the entities of a DXF file to the page."),
     CommandSpec::new("draft2d.ribbon.export", "Export DXF", ui_only).noundo().doc_only().at("2D", "PAGE").icon("dxf").params("No parameters. UI only (the 2D page): Saves the page as a DXF file."),
     CommandSpec::new("draft2d.ribbon.fit", "Zoom Extents", ui_only).noundo().doc_only().at("2D", "PAGE").icon("fit").params("No parameters. UI only (the 2D page): Frames everything on the page."),
@@ -329,7 +340,9 @@ fn closed_loops(d: &Draft2d) -> Vec<Vec<Vec2>> {
     outlines
         .into_iter()
         .map(|o| match o {
-            solidcraft_doc::cam2d::Outline::Circle(c, r) => (0..96).map(|i| c + Vec2::from_angle(std::f64::consts::TAU * f64::from(i) / 96.0) * r).collect(),
+            solidcraft_doc::cam2d::Outline::Circle(c, r) => {
+                (0..96).map(|i| c + Vec2::from_angle(std::f64::consts::TAU * f64::from(i) / 96.0) * r).collect()
+            }
             solidcraft_doc::cam2d::Outline::Polygon(p) => p,
         })
         .collect()
@@ -365,8 +378,10 @@ fn hatch(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, format!("no closed shape is round ({}, {}): the area must be closed", at.x, at.y)));
         };
         // Islands: loops inside the boundary that do not hold the point, not inside another island.
-        let within: Vec<&Vec<Vec2>> =
-            loops.iter().filter(|l| *l != outer && l.first().is_some_and(|q| inside(outer, *q)) && !inside(l, at) && loop_area(l) < loop_area(outer)).collect();
+        let within: Vec<&Vec<Vec2>> = loops
+            .iter()
+            .filter(|l| *l != outer && l.first().is_some_and(|q| inside(outer, *q)) && !inside(l, at) && loop_area(l) < loop_area(outer))
+            .collect();
         let mut all = vec![outer.clone()];
         for l in &within {
             let nested = within.iter().any(|o| !std::ptr::eq(*o, *l) && l.first().is_some_and(|q| inside(o, *q)) && loop_area(o) > loop_area(l));
@@ -616,7 +631,19 @@ fn explode(s: &mut Session, p: &Value) -> Result<Value> {
     let picked: Vec<draft2d::DraftEntity> = d
         .entities
         .iter()
-        .filter(|e| ids.contains(&e.id) && d.editable(e) && matches!(e.shape, Shape::Polyline { .. } | Shape::Dim { .. } | Shape::Insert { .. } | Shape::Ellipse { .. } | Shape::Spline { .. } | Shape::Hatch { .. }))
+        .filter(|e| {
+            ids.contains(&e.id)
+                && d.editable(e)
+                && matches!(
+                    e.shape,
+                    Shape::Polyline { .. }
+                        | Shape::Dim { .. }
+                        | Shape::Insert { .. }
+                        | Shape::Ellipse { .. }
+                        | Shape::Spline { .. }
+                        | Shape::Hatch { .. }
+                )
+        })
         .cloned()
         .collect();
     let mut out = Vec::new();
@@ -675,7 +702,8 @@ fn join_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let mut d = page(s);
     let picked: Vec<draft2d::DraftEntity> = d.entities.iter().filter(|e| ids.contains(&e.id) && d.editable(e)).cloned().collect();
     let shapes: Vec<Shape> = picked.iter().map(|e| e.shape.clone()).collect();
-    let joined = draft2d::join(&shapes).ok_or_else(|| bad(cmd, "these do not meet end to end (or are not lines, polylines or arcs of one circle)"))?;
+    let joined =
+        draft2d::join(&shapes).ok_or_else(|| bad(cmd, "these do not meet end to end (or are not lines, polylines or arcs of one circle)"))?;
     let first = picked.first().cloned().ok_or_else(|| bad(cmd, "nothing to join"))?;
     d.entities.retain(|e| !picked.iter().skip(1).any(|x| x.id == e.id));
     replace_with(cmd, &mut d, &first, vec![joined])?;
@@ -750,7 +778,8 @@ fn dimstyle(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn block(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "draft2d.block";
-    let name = str_(p, "name").map(str::trim).filter(|n| !n.is_empty() && n.len() <= 100).ok_or_else(|| bad(cmd, "`name` must name the block"))?.to_string();
+    let name =
+        str_(p, "name").map(str::trim).filter(|n| !n.is_empty() && n.len() <= 100).ok_or_else(|| bad(cmd, "`name` must name the block"))?.to_string();
     let ids = ids(cmd, p)?;
     let base = req_vec2(cmd, p, "base")?;
     let mut d = page(s);
@@ -951,59 +980,59 @@ pub fn to_dxf(d: &Draft2d) -> (Vec<DxfLayer>, Vec<DxfEntity>) {
         let mut push = |shape: DxfShape| out.push(DxfEntity { layer: e.layer.clone(), shape });
         // A block's shapes as they stand on the page.
         for sh in e.shape.world() {
-        match &sh {
-            Shape::Ellipse { .. } | Shape::Spline { .. } => push(DxfShape::Polyline { points: draft2d::sample(&sh) }),
-            Shape::Insert { .. } => {}
-            Shape::Line { a, b } => push(DxfShape::Line(*a, *b)),
-            Shape::Circle { c, r } => push(DxfShape::Circle { c: *c, r: *r }),
-            Shape::Arc { c, r, start, end } => push(DxfShape::Arc { c: *c, r: *r, a0: *start, a1: *end }),
-            Shape::Polyline { pts, closed } => {
-                let mut pts = pts.clone();
-                if *closed && let Some(f) = pts.first().copied() {
-                    pts.push(f);
+            match &sh {
+                Shape::Ellipse { .. } | Shape::Spline { .. } => push(DxfShape::Polyline { points: draft2d::sample(&sh) }),
+                Shape::Insert { .. } => {}
+                Shape::Line { a, b } => push(DxfShape::Line(*a, *b)),
+                Shape::Circle { c, r } => push(DxfShape::Circle { c: *c, r: *r }),
+                Shape::Arc { c, r, start, end } => push(DxfShape::Arc { c: *c, r: *r, a0: *start, a1: *end }),
+                Shape::Polyline { pts, closed } => {
+                    let mut pts = pts.clone();
+                    if *closed && let Some(f) = pts.first().copied() {
+                        pts.push(f);
+                    }
+                    push(DxfShape::Polyline { points: pts });
                 }
-                push(DxfShape::Polyline { points: pts });
-            }
-            Shape::Text { at, height, angle, text } => {
-                let dir = Vec2::from_angle(angle.to_radians());
-                let w = height * 0.7 * text.chars().count() as f64;
-                push(DxfShape::Text { at: *at + dir * (w / 2.0), height: *height, angle_deg: *angle, text: text.clone() });
-            }
-            Shape::Hatch { loops, pattern, .. } => {
-                // As lines (a solid fill as its boundary).
-                if pattern == "SOLID" {
-                    for l in loops {
-                        let mut pts = l.clone();
-                        if let Some(f) = pts.first().copied() {
-                            pts.push(f);
+                Shape::Text { at, height, angle, text } => {
+                    let dir = Vec2::from_angle(angle.to_radians());
+                    let w = height * 0.7 * text.chars().count() as f64;
+                    push(DxfShape::Text { at: *at + dir * (w / 2.0), height: *height, angle_deg: *angle, text: text.clone() });
+                }
+                Shape::Hatch { loops, pattern, .. } => {
+                    // As lines (a solid fill as its boundary).
+                    if pattern == "SOLID" {
+                        for l in loops {
+                            let mut pts = l.clone();
+                            if let Some(f) = pts.first().copied() {
+                                pts.push(f);
+                            }
+                            push(DxfShape::Polyline { points: pts });
                         }
-                        push(DxfShape::Polyline { points: pts });
+                    } else {
+                        for (a, b) in draft2d::hatch_lines(&sh, None) {
+                            push(DxfShape::Line(a, b));
+                        }
                     }
-                } else {
-                    for (a, b) in draft2d::hatch_lines(&sh, None) {
-                        push(DxfShape::Line(a, b));
+                }
+                Shape::Dim { text, .. } => {
+                    let Some(l) = draft2d::dim_layout(&sh) else { continue };
+                    for (a, b) in &l.lines {
+                        push(DxfShape::Line(*a, *b));
                     }
+                    for (tip, dir) in &l.arrows {
+                        let back = *tip - *dir * style.arrow;
+                        let n = dir.perp() * (style.arrow * 0.2);
+                        push(DxfShape::Polyline { points: vec![back + n, *tip, back - n, back + n] });
+                    }
+                    let value = dim_text_with(&sh, text, style.decimals);
+                    let mut ang = l.text_dir.angle().to_degrees();
+                    if !(-90.0..=90.0).contains(&ang) {
+                        ang += 180.0;
+                    }
+                    let up = Vec2::from_angle(ang.to_radians()).perp();
+                    push(DxfShape::Text { at: l.text_at + up * 1.0, height: style.text, angle_deg: ang, text: value });
                 }
             }
-            Shape::Dim { text, .. } => {
-                let Some(l) = draft2d::dim_layout(&sh) else { continue };
-                for (a, b) in &l.lines {
-                    push(DxfShape::Line(*a, *b));
-                }
-                for (tip, dir) in &l.arrows {
-                    let back = *tip - *dir * style.arrow;
-                    let n = dir.perp() * (style.arrow * 0.2);
-                    push(DxfShape::Polyline { points: vec![back + n, *tip, back - n, back + n] });
-                }
-                let value = dim_text_with(&sh, text, style.decimals);
-                let mut ang = l.text_dir.angle().to_degrees();
-                if !(-90.0..=90.0).contains(&ang) {
-                    ang += 180.0;
-                }
-                let up = Vec2::from_angle(ang.to_radians()).perp();
-                push(DxfShape::Text { at: l.text_at + up * 1.0, height: style.text, angle_deg: ang, text: value });
-            }
-        }
         }
     }
     (layers, out)
@@ -1191,8 +1220,10 @@ fn from_model(s: &mut Session, p: &Value) -> Result<Value> {
         "left" => (FRAC_PI_2, 0.0),
         _ => return Err(bad(cmd, "`view` must be top, front, right, left, back or bottom")),
     };
-    let cam = solidcraft_render::Camera { target: solidcraft_geom::Vec3::ZERO, yaw, pitch, roll: 0.0, distance: 2000.0, fov: 0.0, ..Default::default() };
-    let r = super::view_dxf::export(s, &json!({"camera": cam, "hidden": "omit", "tolerance": 0.01})).map_err(|e| bad(cmd, format!("the model cannot be drawn: {e}")))?;
+    let cam =
+        solidcraft_render::Camera { target: solidcraft_geom::Vec3::ZERO, yaw, pitch, roll: 0.0, distance: 2000.0, fov: 0.0, ..Default::default() };
+    let r = super::view_dxf::export(s, &json!({"camera": cam, "hidden": "omit", "tolerance": 0.01}))
+        .map_err(|e| bad(cmd, format!("the model cannot be drawn: {e}")))?;
     let text = r["dxf"].as_str().unwrap_or_default();
     let geom = solidcraft_io::read_dxf(text).map_err(|e| bad(cmd, e.to_string()))?;
     let mut segs = Vec::new();

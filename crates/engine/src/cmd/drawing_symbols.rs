@@ -393,7 +393,9 @@ mod tests {
     fn size_and_turn_move_the_drawing() {
         let one = entities("mech.square", "", Vec2::new(0.0, 0.0), 1.0, 0.0);
         let two = entities("mech.square", "", Vec2::new(0.0, 0.0), 2.0, 0.0);
-        let far = |e: &[DxfEntity]| e.iter().filter_map(|x| if let DxfShape::Line(a, _) = &x.shape { Some(a.x.abs().max(a.y.abs())) } else { None }).fold(0.0, f64::max);
+        let far = |e: &[DxfEntity]| {
+            e.iter().filter_map(|x| if let DxfShape::Line(a, _) = &x.shape { Some(a.x.abs().max(a.y.abs())) } else { None }).fold(0.0, f64::max)
+        };
         assert!((far(&two) - 2.0 * far(&one)).abs() < 1e-9);
         let turned = entities("mech.arc", "", Vec2::new(0.0, 0.0), 1.0, 90.0);
         assert!(matches!(turned.first().map(|e| &e.shape), Some(DxfShape::Arc { a0, .. }) if (*a0 - 145.0).abs() < 1e-9));

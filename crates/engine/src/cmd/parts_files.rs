@@ -55,9 +55,9 @@ fn with_slash(d: &str) -> String {
 }
 
 fn dir_param(p: &Value) -> String {
-    str_(p, "dir").filter(|d| !d.trim().is_empty() && d.len() < 4096).map_or_else(default_dir, |d| {
-        if cfg!(target_arch = "wasm32") { d.to_string() } else { with_slash(d) }
-    })
+    str_(p, "dir")
+        .filter(|d| !d.trim().is_empty() && d.len() < 4096)
+        .map_or_else(default_dir, |d| if cfg!(target_arch = "wasm32") { d.to_string() } else { with_slash(d) })
 }
 
 /// A file My Parts takes.
@@ -215,7 +215,12 @@ pub(super) fn insert_file(s: &mut Session, p: &Value, at: Option<Vec3>, host: Op
         // At a point: the seat on it, the part going into −`direction` (its +z when none).
         let into = p.get("direction").and_then(vec3).and_then(|d| d.normalized()).map_or(Vec3::Z * -1.0, |d| d * -1.0);
         let turn = dir.cross(into);
-        let m = solidcraft_doc::rigid(Vec3::ZERO, Vec3::ZERO, turn.normalized().unwrap_or(if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y }), dir.dot(into).clamp(-1.0, 1.0).acos());
+        let m = solidcraft_doc::rigid(
+            Vec3::ZERO,
+            Vec3::ZERO,
+            turn.normalized().unwrap_or(if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y }),
+            dir.dot(into).clamp(-1.0, 1.0).acos(),
+        );
         let moved = solidcraft_doc::apply_point(&m, base);
         let mut m = m;
         m[3] = [pt.x - moved.x, pt.y - moved.y, pt.z - moved.z, 1.0];

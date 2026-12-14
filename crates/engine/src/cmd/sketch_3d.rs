@@ -77,7 +77,8 @@ fn drawn_point(cmd: &str, v: Option<&Value>, name: &str) -> Result<solidcraft_sk
 fn relation3d(s: &mut Session, p: &Value) -> Result<Value> {
     use solidcraft_sketch::Relation3d as R;
     let cmd = "sketch.relation3d";
-    let text = |name: &str| p.get(name).and_then(Value::as_str).map(str::to_string).ok_or_else(|| bad(cmd, format!("`{name}` must be a drawn 3D curve id")));
+    let text =
+        |name: &str| p.get(name).and_then(Value::as_str).map(str::to_string).ok_or_else(|| bad(cmd, format!("`{name}` must be a drawn 3D curve id")));
     let num = |name: &str| p.get(name).and_then(Value::as_f64).ok_or_else(|| bad(cmd, format!("`{name}` must be a number (mm)")));
     let v3 = |name: &str| p.get(name).and_then(vec3).ok_or_else(|| bad(cmd, format!("`{name}` must be [x,y,z]")));
     let inverse = inverse_owner_frame(s, p, cmd)?;
@@ -86,8 +87,12 @@ fn relation3d(s: &mut Session, p: &Value) -> Result<Value> {
         needs_3d(sk, cmd)?;
         // World points and directions into the curves' own space.
         let space_of = |sk: &solidcraft_sketch::Sketch, id: &str| sk.wire_index(id).and_then(|w| sk.wires.get(w)).map(|w| w.space);
-        let pt = |sk: &solidcraft_sketch::Sketch, id: &str, q: Vec3| if space_of(sk, id) == Some(WireSpace::Component) { solidcraft_doc::apply_point(&inverse, q) } else { q };
-        let dir = |sk: &solidcraft_sketch::Sketch, id: &str, q: Vec3| if space_of(sk, id) == Some(WireSpace::Component) { solidcraft_doc::apply_vector(&inverse, q) } else { q };
+        let pt = |sk: &solidcraft_sketch::Sketch, id: &str, q: Vec3| {
+            if space_of(sk, id) == Some(WireSpace::Component) { solidcraft_doc::apply_point(&inverse, q) } else { q }
+        };
+        let dir = |sk: &solidcraft_sketch::Sketch, id: &str, q: Vec3| {
+            if space_of(sk, id) == Some(WireSpace::Component) { solidcraft_doc::apply_vector(&inverse, q) } else { q }
+        };
         let arr = |q: Vec3| [q.x, q.y, q.z];
         let r = match kind.as_str() {
             "along" => {
@@ -163,7 +168,8 @@ fn relation3d(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn relation3d_value(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.relation3d_value";
-    let index = p.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()).ok_or_else(|| bad(cmd, "`index` must be a relation's place"))?;
+    let index =
+        p.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()).ok_or_else(|| bad(cmd, "`index` must be a relation's place"))?;
     let value = p.get("value").and_then(Value::as_f64).ok_or_else(|| bad(cmd, "`value` must be a number (mm, or degrees for an angle)"))?;
     let ((), info) = edit(s, p, cmd, false, |sk, _| {
         let angle = matches!(sk.relations3d.get(index), Some(solidcraft_sketch::Relation3d::Angle { .. }));
@@ -175,8 +181,11 @@ fn relation3d_value(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn relation3d_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.relation3d_delete";
-    let indices: Vec<usize> =
-        p.get("indices").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).filter_map(|i| usize::try_from(i).ok()).collect()).unwrap_or_default();
+    let indices: Vec<usize> = p
+        .get("indices")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_u64).filter_map(|i| usize::try_from(i).ok()).collect())
+        .unwrap_or_default();
     if indices.is_empty() {
         return Err(bad(cmd, "`indices` must list relation places"));
     }
@@ -360,7 +369,8 @@ fn move3d(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn copy3d(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.copy3d";
-    let ids: Vec<String> = p.get("wires").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let ids: Vec<String> =
+        p.get("wires").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
     if ids.is_empty() || ids.len() > 1000 {
         return Err(bad(cmd, "`wires` must list 1 to 1000 drawn 3D curve or point ids"));
     }

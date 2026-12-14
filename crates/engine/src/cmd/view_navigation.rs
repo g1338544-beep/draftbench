@@ -147,12 +147,14 @@ fn navigate(s: &mut Session, p: &Value) -> Result<Value> {
                 cam.set_view(StandardView::Iso);
                 // With the WCS moved, Home is the isometric view of its own axes (owner: after
                 // moving the origin, Iso still looked at the world's).
-                if let Some(w) = s.wcs.filter(|w| (w.origin - solidcraft_geom::Vec3::ZERO).len() > 1e-9 || (w.x - solidcraft_geom::Vec3::X).len() > 1e-9 || (w.y - solidcraft_geom::Vec3::Y).len() > 1e-9)
-                    && let Some(back) = {
-                        let b = cam.back();
-                        (w.x * b.x + w.y * b.y + w.z() * b.z).normalized()
-                    }
-                {
+                if let Some(w) = s.wcs.filter(|w| {
+                    (w.origin - solidcraft_geom::Vec3::ZERO).len() > 1e-9
+                        || (w.x - solidcraft_geom::Vec3::X).len() > 1e-9
+                        || (w.y - solidcraft_geom::Vec3::Y).len() > 1e-9
+                }) && let Some(back) = {
+                    let b = cam.back();
+                    (w.x * b.x + w.y * b.y + w.z() * b.z).normalized()
+                } {
                     cam = cam.looking_from(back).with_screen_up(w.z());
                 }
                 fit = true;

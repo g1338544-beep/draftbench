@@ -92,11 +92,12 @@ fn simple(s: &mut Session, p: &Value, cmd: &str, key: &str, unit: &str) -> Resul
         None => serde_json::to_value(&s.selection).map_err(|e| bad(cmd, e.to_string()))?,
     };
     let full = super::measure_sel::measure_items(s, &items)?;
-    let value = full
-        .get(key)
-        .and_then(Value::as_f64)
-        .or_else(|| full["items"].as_array()?.first()?.get(key)?.as_f64())
-        .ok_or_else(|| bad(cmd, format!("these items have no {key}; pick {}", if key == "angle_deg" { "two lines or planar faces" } else { "the right kind of item" })))?;
+    let value = full.get(key).and_then(Value::as_f64).or_else(|| full["items"].as_array()?.first()?.get(key)?.as_f64()).ok_or_else(|| {
+        bad(
+            cmd,
+            format!("these items have no {key}; pick {}", if key == "angle_deg" { "two lines or planar faces" } else { "the right kind of item" }),
+        )
+    })?;
     Ok(json!({"value": value, "unit": unit, "measure": full}))
 }
 fn simple_distance(s: &mut Session, p: &Value) -> Result<Value> {
@@ -192,7 +193,11 @@ fn measure(s: &mut Session, p: &Value) -> Result<Value> {
         for (k, slot) in sum.iter_mut().enumerate() {
             *slot += raw.get(k).and_then(Value::as_f64).unwrap_or(0.0) * rho;
         }
-        let c = Vec3::new(c.first().and_then(Value::as_f64).unwrap_or(0.0), c.get(1).and_then(Value::as_f64).unwrap_or(0.0), c.get(2).and_then(Value::as_f64).unwrap_or(0.0));
+        let c = Vec3::new(
+            c.first().and_then(Value::as_f64).unwrap_or(0.0),
+            c.get(1).and_then(Value::as_f64).unwrap_or(0.0),
+            c.get(2).and_then(Value::as_f64).unwrap_or(0.0),
+        );
         first += c * m;
         mass_kg += m;
     }
@@ -203,7 +208,9 @@ fn measure(s: &mut Session, p: &Value) -> Result<Value> {
             o.remove("raw_moments");
         }
     }
-    Ok(json!({"body_count": bodies.len(), "bodies": bodies, "total": {"volume_mm3": tv, "area_mm2": ta, "mass_g": tm, "mass_kg": mass_kg, "weight_n": mass_kg * 9.80665, "center_of_mass": [centre.x, centre.y, centre.z], "inertia_kg_mm2": total_inertia, "faces": tf, "edges": te, "vertices": tvx}}))
+    Ok(
+        json!({"body_count": bodies.len(), "bodies": bodies, "total": {"volume_mm3": tv, "area_mm2": ta, "mass_g": tm, "mass_kg": mass_kg, "weight_n": mass_kg * 9.80665, "center_of_mass": [centre.x, centre.y, centre.z], "inertia_kg_mm2": total_inertia, "faces": tf, "edges": te, "vertices": tvx}}),
+    )
 }
 
 /// The volume integrals of a closed mesh (mm): ∫x², ∫y², ∫z², ∫xy, ∫yz, ∫xz, about the origin,
@@ -213,7 +220,9 @@ fn second_moments(mesh: &solidcraft_geom::Mesh) -> [f64; 6] {
     for t in &mesh.triangles {
         let Some([a, b, c]) = mesh.tri(t) else { continue };
         let v = a.dot(b.cross(c)) / 6.0;
-        let q = |i: fn(Vec3) -> f64, j: fn(Vec3) -> f64| v / 20.0 * (i(a) * j(a) + i(b) * j(b) + i(c) * j(c) + (i(a) + i(b) + i(c)) * (j(a) + j(b) + j(c)));
+        let q = |i: fn(Vec3) -> f64, j: fn(Vec3) -> f64| {
+            v / 20.0 * (i(a) * j(a) + i(b) * j(b) + i(c) * j(c) + (i(a) + i(b) + i(c)) * (j(a) + j(b) + j(c)))
+        };
         let (x, y, z): (fn(Vec3) -> f64, fn(Vec3) -> f64, fn(Vec3) -> f64) = (|p| p.x, |p| p.y, |p| p.z);
         m[0] += q(x, x);
         m[1] += q(y, y);
@@ -654,9 +663,8 @@ fn appearance_opacity(s: &mut Session, p: &Value) -> Result<Value> {
             let name = v.get("body").and_then(Value::as_str).ok_or_else(|| bad(cmd, "each face needs its `body`"))?;
             let mb = st.body(name).ok_or_else(|| bad(cmd, format!("no body `{name}`")))?;
             let idx = solidcraft_doc::appearance::face_index_at(mb, pt);
-            let colour = idx
-                .and_then(|i| s.doc.face_colors(mb).into_iter().find(|(j, _)| *j == i).map(|(_, l)| l.color))
-                .unwrap_or_else(|| body_rgb(mb));
+            let colour =
+                idx.and_then(|i| s.doc.face_colors(mb).into_iter().find(|(j, _)| *j == i).map(|(_, l)| l.color)).unwrap_or_else(|| body_rgb(mb));
             calls.push(json!({"faces": [{"body": name, "point": [pt.x, pt.y, pt.z]}], "color": hex(colour), "opacity": o}));
         }
     }

@@ -574,7 +574,11 @@ fn stitch(s: &mut Session, p: &Value) -> Result<Value> {
     let bodies = bodies_param(s, p, cmd)?;
     let tolerance = expr(p, "tolerance").unwrap_or_else(|| "0".into());
     check_expr(s, &tolerance, Kind::Length, cmd, "tolerance")?;
-    add_feature(s, p, FeatureKind::Stitch { bodies: bodies.into_iter().map(BodyName).collect(), tolerance, seamless: bool_(p, "seamless").unwrap_or(false) })
+    add_feature(
+        s,
+        p,
+        FeatureKind::Stitch { bodies: bodies.into_iter().map(BodyName).collect(), tolerance, seamless: bool_(p, "seamless").unwrap_or(false) },
+    )
 }
 
 /// Sews all the surface bodies of the design in one go, no picking.
@@ -586,7 +590,11 @@ fn sew_auto(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let tolerance = expr(p, "tolerance").unwrap_or_else(|| "0.05".into());
     check_expr(s, &tolerance, Kind::Length, cmd, "tolerance")?;
-    add_feature(s, p, FeatureKind::Stitch { bodies: names.into_iter().map(BodyName).collect(), tolerance, seamless: bool_(p, "seamless").unwrap_or(false) })
+    add_feature(
+        s,
+        p,
+        FeatureKind::Stitch { bodies: names.into_iter().map(BodyName).collect(), tolerance, seamless: bool_(p, "seamless").unwrap_or(false) },
+    )
 }
 
 fn thicken(s: &mut Session, p: &Value) -> Result<Value> {
@@ -831,7 +839,11 @@ mod tests {
         let c = run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 2}))["created"]["curves"][0].as_str().unwrap().to_string();
         run(&mut s, "sketch.finish", json!({}));
         let undo = s.undo.len();
-        let r = run(&mut s, "surface.sweep", json!({"sketch": "Ring", "curves": [c], "path_edges": [[20, 0, 0]], "path_body": "Box", "body_name": "Tube"}));
+        let r = run(
+            &mut s,
+            "surface.sweep",
+            json!({"sketch": "Ring", "curves": [c], "path_edges": [[20, 0, 0]], "path_body": "Box", "body_name": "Tube"}),
+        );
         assert_eq!(s.undo.len(), undo + 1, "one undo step: {r}");
         let want = 2.0 * std::f64::consts::PI * 2.0 * 40.0;
         assert!((area(&s, "Tube") - want).abs() < want * 1e-2, "{} vs {want}", area(&s, "Tube"));
@@ -948,13 +960,8 @@ mod tests {
             run(&mut s, "surface.unstitch", json!({"body": b}));
         }
         // The two tops, side by side along x = 10.
-        let tops: Vec<String> = s
-            .world_state()
-            .bodies
-            .iter()
-            .filter(|b| (b.mesh().bounds().min.z - 2.0).abs() < 1e-9)
-            .map(|b| b.name.clone())
-            .collect();
+        let tops: Vec<String> =
+            s.world_state().bodies.iter().filter(|b| (b.mesh().bounds().min.z - 2.0).abs() < 1e-9).map(|b| b.name.clone()).collect();
         assert_eq!(tops.len(), 2, "{tops:?}");
         run(&mut s, "surface.stitch", json!({"bodies": tops.clone()}));
         assert_eq!(s.world_state().body(&tops[0]).unwrap().body.face_count(), 2, "an ordinary sew keeps the seam");
