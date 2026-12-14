@@ -286,6 +286,8 @@ pub struct Session {
     /// The mold check or fill `mold.check` / `mold.flow` last worked out, for the viewport to
     /// colour over the part. View state: not part of the design and not an undo step.
     pub mold_view: Option<std::sync::Arc<cmd::mold::MoldView>>,
+    /// The frame `frame.analyze` last worked out, for the viewport. View state.
+    pub frame_view: Option<std::sync::Arc<cmd::frame::FrameView>>,
     /// What is hidden or shown in the view (`browser.visibility`): saved with the design, not an
     /// undo step. A design brings its saved visibility when it opens (`Session::new`).
     pub visibility: Visibility,
@@ -437,6 +439,7 @@ impl Session {
             analysis: None,
             continuity: Vec::new(),
             mold_view: None,
+            frame_view: None,
             checkpoints: Vec::new(),
             next_checkpoint: 1,
             saved_visibility: visibility.clone(),
@@ -974,6 +977,7 @@ impl Session {
             analysis: None,
             continuity: Vec::new(),
             mold_view: None,
+            frame_view: None,
             checkpoints: Vec::new(),
             next_checkpoint: 1,
             visibility: self.visibility.clone(),
