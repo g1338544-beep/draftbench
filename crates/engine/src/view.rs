@@ -691,7 +691,11 @@ pub fn sketch_drawn(s: &Session, id: u64, folder: bool) -> bool {
     if s.active_sketch == Some(id) {
         return true;
     }
-    if !folder || v.hidden_sketches.contains(&id) || !sketch_component_visible(s, id) || s.feature_folder_hidden(id, if sketch_is_curve(s, id) { "curves" } else { "sketches" }) {
+    if !folder
+        || v.hidden_sketches.contains(&id)
+        || !sketch_component_visible(s, id)
+        || s.feature_folder_hidden(id, if sketch_is_curve(s, id) { "curves" } else { "sketches" })
+    {
         return false;
     }
     v.shown_sketches.contains(&id) || !sketch_consumed(s, id)

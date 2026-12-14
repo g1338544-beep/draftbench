@@ -407,7 +407,6 @@ fn a_modelled_thread_is_cosmetic_where_modelled_threads_are_off() {
     assert!(said.contains("cosmetic thread in the browser"), "{said}");
 }
 
-
 /// Owner: a modelled thread in a blind or a through hole took minutes or never finished. Drawn
 /// (cut: false, as the dialog makes it) it is made at once, the hole keeps its round face, and
 /// the thread lists its teeth to be drawn there.
