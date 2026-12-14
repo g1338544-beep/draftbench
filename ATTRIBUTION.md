@@ -512,6 +512,7 @@ Editable drawing code, native projects and shipped exports are collected under `
 | assets/icons/ui/design/svg/model/mold_core_cavity.svg | SolidCraft contributors | original mold and machine icon master (64 grid), original SolidCraft artwork | MIT OR Apache-2.0 |
 | assets/icons/ui/design/svg/model/mold_die_flow.svg | SolidCraft contributors | original mold and machine icon master (64 grid), original SolidCraft artwork | MIT OR Apache-2.0 |
 | assets/icons/ui/design/svg/model/mold_draw.svg | SolidCraft contributors | original mold and machine icon master (64 grid), original SolidCraft artwork | MIT OR Apache-2.0 |
+| assets/icons/ui/design/svg/model/mold_frame.svg | SolidCraft contributors | original mold and machine icon master (64 grid), original SolidCraft artwork | MIT OR Apache-2.0 |
 | assets/icons/ui/design/svg/model/mold_flow.svg | SolidCraft contributors | original mold and machine icon master (64 grid), original SolidCraft artwork | MIT OR Apache-2.0 |
 | assets/icons/ui/design/svg/model/mold_lock.svg | SolidCraft contributors | original mold and machine icon master (64 grid), original SolidCraft artwork | MIT OR Apache-2.0 |
 | assets/icons/ui/design/svg/model/mold_roller.svg | SolidCraft contributors | original mold and machine icon master (64 grid), original SolidCraft artwork | MIT OR Apache-2.0 |
