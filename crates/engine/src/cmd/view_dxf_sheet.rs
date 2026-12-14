@@ -8,24 +8,24 @@ use solidcraft_io::{DxfEntity, DxfLayer, DxfLinetype, DxfShape};
 use solidcraft_render::{Camera, StandardView};
 
 use super::super::CommandSpec;
-use super::{detail, meshes, progress, projection, sketch};
+use super::{autodim, detail, frame, meshes, progress, projection, sketch};
 use crate::params::{bad, str_};
 use crate::{Result, Session};
 
 pub(super) const CMD: &str = "file.export_drawing_dxf";
 
 pub(super) const SPEC: CommandSpec = CommandSpec::new(CMD, "Export Drawing Sheet as DXF", export).icon("export").noundo().params(
-    "paper?: A0|A1|A2|A3|A4 (default A3); orientation?: landscape|portrait (default landscape); views?: [front, top, right, left, bottom, back, iso] (default front, top, right); projection?: first|third (default first angle, the ISO layout); scale?: number (model-to-paper factor, 0.5 = 1:2; default: the largest standard scale that fits); hidden?: omit|dashed (default dashed); dimensions?: bool (default true: overall sizes); title?: text; tolerance?: 0.001..2 mm (curve chord tolerance, default 0.15; smaller is smoother and slower); colors?: {visible, hidden, dim, sheet, text}: AutoCAD colour numbers 1-255 for each layer (defaults 7, 8, 3, 7, 7); path?: .dxf file (else returns dxf text). Visible placed bodies projected as orthographic views on one sheet, in mm, with border and title block.",
+    "paper?: A0|A1|A2|A3|A4 (default A3); orientation?: landscape|portrait (default landscape); views?: [front, top, right, left, bottom, back, iso] (default front, top, right); projection?: first|third (default first angle, the ISO layout); scale?: number (model-to-paper factor, 0.5 = 1:2; default: the largest standard scale that fits); hidden?: omit|dashed (default dashed); dimensions?: bool (default true: overall sizes); auto_dims?: bool (detail dimensions: overall sizes, hole positions from a corner and one diameter note per hole size, stacked outside each view; returned as auto_dims); title?: text; tolerance?: 0.001..2 mm (curve chord tolerance, default 0.15; smaller is smoother and slower); colors?: {visible, hidden, dim, sheet, text}: AutoCAD colour numbers 1-255 for each layer (defaults 7, 8, 3, 7, 7); path?: .dxf file (else returns dxf text). Visible placed bodies projected as orthographic views on one sheet, in mm, with border and title block.",
 );
 
 const MARGIN: f64 = 10.0;
 const TITLE_H: f64 = 36.0;
 const TEXT_H: f64 = 3.5;
 /// The standard scales, model to paper, largest first.
-const SCALES: [f64; 17] = [50.0, 20.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001, 0.0005, 0.0002];
+pub(super) const SCALES: [f64; 17] = [50.0, 20.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001, 0.0005, 0.0002];
 
 /// Paper sizes in mm (landscape: long side first).
-fn paper(name: &str) -> Option<(f64, f64)> {
+pub(super) fn paper(name: &str) -> Option<(f64, f64)> {
     Some(match name.to_ascii_uppercase().as_str() {
         "A0" => (1189.0, 841.0),
         "A1" => (841.0, 594.0),
@@ -1038,6 +1038,21 @@ fn manual_once(
             add_dimension(&mut entities, d, &boxes, dim_th, arrow, decimals);
         }
     }
+    // Automatic dimensions (`auto_dims: true`): overall sizes, hole positions and diameters of every plain view.
+    let made = if p.get("auto_dims").and_then(Value::as_bool).unwrap_or(false) {
+        let views: Vec<autodim::AutoView> = infos
+            .values()
+            .map(|i| autodim::AutoView { view: i.view, lines: &i.lines.lines, circles: &i.circles, x: i.x, y: i.y, c: i.c, scale: i.scale })
+            .collect();
+        let made = autodim::items(&views, dim_th);
+        for d in &made {
+            add_dimension(&mut entities, d, &boxes, dim_th, arrow, decimals);
+        }
+        made
+    } else {
+        Vec::new()
+    };
+    AUTO_DIMS.with(|a| *a.borrow_mut() = made);
     // Ordinate dimensions: numbers measured from one datum point, on short leaders (no arrows).
     if let Some(o) = p.get("ordinate") {
         add_ordinates(&mut entities, o, &boxes, dim_th, decimals);
@@ -1544,15 +1559,15 @@ fn hatch(segments: &[(Vec2, Vec2)], spacing: f64, entities: &mut Vec<DxfEntity>)
     }
 }
 
-struct Built {
+pub(super) struct Built {
     sheet: (f64, f64),
     layers: Vec<DxfLayer>,
     entities: Vec<DxfEntity>,
-    summary: Value,
+    pub(super) summary: Value,
     path: Option<String>,
 }
 
-fn build(s: &mut Session, p: &Value) -> Result<Built> {
+pub(super) fn build(s: &mut Session, p: &Value) -> Result<Built> {
     let (sheet_w, sheet_h) = match custom_size(p)? {
         Some(size) => size,
         None => {
@@ -1767,7 +1782,9 @@ fn finish(
     // Border and title block.
     let margin = p.get("margin").and_then(Value::as_f64).filter(|v| v.is_finite() && (2.0..=40.0).contains(v)).unwrap_or(MARGIN);
     let on = |k: &str| p.get(k).and_then(Value::as_bool).unwrap_or(true);
-    if on("frame_on") {
+    // A company frame from a DXF file takes the place of the border and the title block.
+    let company = frame::load(p).map_err(|e| bad(CMD, e))?;
+    if on("frame_on") && company.is_none() {
         rect("SHEET", Vec2::new(margin, margin), Vec2::new(sheet_w - margin, sheet_h - margin), &mut entities);
     }
     // The title block: its height and the two column dividers can be changed; it can be left out.
@@ -1791,7 +1808,7 @@ fn finish(
     let nrows = p.get("body_rows").and_then(Value::as_u64).filter(|n| (1..=5).contains(n)).unwrap_or(2) as usize;
     let row = bh / (nrows as f64 + 1.0);
     let right = sheet_w - margin;
-    let block_on = on("block_on");
+    let block_on = on("block_on") && company.is_none();
     let mut block_entities: Vec<DxfEntity> = Vec::new();
     {
         let entities = &mut block_entities;
@@ -1922,6 +1939,26 @@ fn finish(
         for (x, y, key) in [(1139.7, 118.3, "finishing"), (772.1, 16.2, "heat"), (677.0, 224.8, "company")] {
             put(bx0 + x * k, by0 + y * k, 21.3 * k, (field(key), 0.0, 0.0, 1.0, 0), &mut entities);
         }
+    }
+    if let Some(fr) = &company {
+        let fill = |key: &str| -> Option<String> {
+            let given = p.get("frame_dxf").and_then(|f| f.get("fields")).and_then(|f| f.get(key)).and_then(Value::as_str);
+            if let Some(g) = given {
+                return Some(g.chars().take(80).collect());
+            }
+            let v = match key {
+                "TITLE" => str_(p, "title").unwrap_or("").chars().take(60).collect(),
+                "DWG" => field("number"),
+                "MATL" => field("material"),
+                "QTY" => field("qty"),
+                "SCALE" => scale_text.clone(),
+                "WEIGHT" => field("weight"),
+                "DATE" => field("date"),
+                other => field(&other.to_ascii_lowercase()),
+            };
+            Some(v)
+        };
+        entities.extend(frame::entities(fr, sheet, &fill));
     }
     // Texts the user put anywhere on the sheet: x, y, size factor, font, the words and the turn in degrees.
     if let Some(list) = p.get("free_texts").and_then(Value::as_array) {
@@ -2150,11 +2187,15 @@ fn apply_layers_off(p: &Value, entities: &mut Vec<DxfEntity>) {
     });
 }
 
-fn export(s: &mut Session, p: &Value) -> Result<Value> {
+pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let mut b = build(s, p)?;
     apply_layers_off(p, &mut b.entities);
     let dxf = solidcraft_io::write_dxf_r12(&b.layers, &b.entities);
     let mut result = b.summary;
+    let made = AUTO_DIMS.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    if !made.is_empty() {
+        result["auto_dims"] = json!(made);
+    }
     if let Some(path) = b.path {
         solidcraft_io::vfs::check(&path).map_err(|e| crate::EngineError::Other(e.to_string()))?;
         solidcraft_io::write_atomic(std::path::Path::new(&path), dxf.as_bytes(), false).map_err(|e| crate::EngineError::Other(e.to_string()))?;
@@ -2168,7 +2209,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) const PREVIEW: &str = "drawing.sheet";
 
 pub(super) const PREVIEW_SPEC: CommandSpec = CommandSpec::new(PREVIEW, "Drawing Sheet", preview).noundo().params(
-    "paper?: A0..A4, orientation?, projection?, views?, scale?, title?, hidden?, dimensions?, tolerance? (as file.export_drawing_dxf, without path); warm?: scene|<view> computes and keeps one stage",
+    "paper?: A0..A4, orientation?, projection?, views?, scale?, title?, hidden?, dimensions?, auto_dims?, tolerance? (as file.export_drawing_dxf, without path); warm?: scene|<view> computes and keeps one stage → width, height, summary, items, auto_dims (the dimensions auto_dims made)",
 );
 
 /// The sheet as plain JSON entities in millimetres, for the Drawing workspace to paint.
@@ -2199,7 +2240,8 @@ fn preview(s: &mut Session, p: &Value) -> Result<Value> {
             _ => continue, // ellipses and splines are written to the DXF; the preview skips them
         });
     }
-    Ok(json!({"width": b.sheet.0, "height": b.sheet.1, "summary": b.summary, "items": items}))
+    let made = AUTO_DIMS.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    Ok(json!({"width": b.sheet.0, "height": b.sheet.1, "summary": b.summary, "items": items, "auto_dims": made}))
 }
 
 type Key = (u64, usize, u64, u64);
@@ -2293,6 +2335,9 @@ thread_local! {
     /// `exploded`, while a sheet is being built.
     /// The visible bodies' round-face axes while a sheet is built (see [`round_axes`]).
     static ROUND_AXES: std::cell::RefCell<Option<Vec<(Vec3, Vec3, Vec<f64>)>>> = const { std::cell::RefCell::new(None) };
+    /// The dimensions `auto_dims` made while the last sheet was built, handed back with the result
+    /// so the Drawing workspace can keep them as its own (movable) dimensions.
+    static AUTO_DIMS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
     static EXPLODED: std::cell::RefCell<Option<(std::rc::Rc<meshes::Scene>, std::rc::Rc<Vec<sketch::Part>>, Key)>> = const { std::cell::RefCell::new(None) };
 }
 

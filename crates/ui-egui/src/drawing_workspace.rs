@@ -1927,6 +1927,103 @@ fn auto_balloons(app: &mut SolveApp) -> Result<usize, String> {
     Ok(n)
 }
 
+/// Auto dimension (owner: detail a simple part like a draughtsman): the engine reads every plain
+/// view's lines and holes and places the overall sizes, the hole positions from one corner and a
+/// diameter note per hole size, outside the views. They become ordinary dimensions of the sheet,
+/// to move or delete like any other.
+fn auto_dimension(app: &mut SolveApp) -> Result<usize, String> {
+    if app.drawing.placed.is_empty() {
+        return Err("Place a view first, then add the dimensions".into());
+    }
+    let mut p = params(&app.drawing);
+    p["auto_dims"] = json!(true);
+    p["dimension_items"] = json!([]);
+    let r = run_sheet(app, p)?;
+    let made = r.get("auto_dims").and_then(Value::as_array).cloned().unwrap_or_default();
+    let pos = |v: Option<&Value>| -> Option<Pos2> {
+        let a = v?.as_array()?;
+        let (x, y) = (a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32);
+        (x.is_finite() && y.is_finite()).then(|| pos2(x, y))
+    };
+    let mut n = 0;
+    for d in made.iter().take(600) {
+        let kind = match d.get("kind").and_then(Value::as_str) {
+            Some("horizontal") => 0,
+            Some("vertical") => 1,
+            Some("diameter") => 3,
+            Some("radius") => 4,
+            Some("note") => 6,
+            _ => continue,
+        };
+        let (Some(a), Some(b)) = (pos(d.get("a")), pos(d.get("b"))) else { continue };
+        let Some(at) = d.get("at").and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite()) else { continue };
+        let text = d.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+        let style = d.get("style").and_then(Value::as_i64).unwrap_or(0).clamp(0, 2) as i32;
+        app.drawing.dims.push(DimItem { kind, a, b, at, text, slide: 0.0, decimals: -1, style });
+        n += 1;
+    }
+    if n == 0 {
+        return Err("No views to dimension: place a front, top or side view first".into());
+    }
+    refresh(app);
+    Ok(n)
+}
+
+/// Auto detail (owner: one button, a detail drawing like our examples): the engine turns the shown
+/// part so its main face shows the holes, picks the views for a plate, a shaft or a block, the
+/// paper and the scale, and places the chained dimensions and hole notes. The views and
+/// dimensions become the sheet's own, to move or change like any others.
+fn auto_detail(app: &mut SolveApp) -> Result<String, String> {
+    let mut p = params(&app.drawing);
+    if let Some(o) = p.as_object_mut() {
+        for key in ["placements", "dimension_items", "paper", "size", "scale"] {
+            o.remove(key);
+        }
+    }
+    let r = run_sheet_command(app, "drawing.auto_detail", p)?;
+    let paper = r.get("paper").and_then(Value::as_str).unwrap_or("A3");
+    app.drawing.paper = PAPERS.iter().position(|n| *n == paper).unwrap_or(3);
+    app.drawing.landscape = true;
+    let list = r.get("placements").and_then(Value::as_array).cloned().unwrap_or_default();
+    if list.is_empty() {
+        return Err("Nothing to draw: show the part in 3D first".into());
+    }
+    app.drawing.placed.clear();
+    app.drawing.dims.clear();
+    for it in list.iter().take(12) {
+        let name = it.get("view").and_then(Value::as_str).unwrap_or("front");
+        let view = VIEWS.iter().position(|(n, _)| *n == name).unwrap_or(0);
+        let num = |k: &str| it.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
+        app.drawing.placed.push(PlacedView {
+            spin: 0.0,
+            view,
+            x: num("x"),
+            y: num("y"),
+            scale: format!("{}", num("scale")),
+            dashed: it.get("hidden").and_then(Value::as_str) == Some("dashed"),
+            dims: false,
+            section: None,
+            section_line: None,
+            section_path: None,
+            detail: None,
+            align: None,
+            axis: None,
+            custom: None,
+            rot: (it.get("rot").and_then(Value::as_u64).unwrap_or(0) % 4) as u8,
+            label: None,
+            letter: String::new(),
+            cap: (0.0, 0.0),
+            letter_off: [0.0; 4],
+            flip: false,
+            colour: false,
+            exploded: false,
+        });
+    }
+    let n = auto_dimension(app).unwrap_or(0);
+    begin(app);
+    Ok(format!("{} on {paper}, {} views, {n} dimensions", r.get("kind").and_then(Value::as_str).unwrap_or("part"), list.len()))
+}
+
 /// Explode video (owner): the parts moving out to the exploded view and back, saved as a GIF from
 /// the 3D window's camera; an exploded view is made first when the design has none.
 fn explode_video(app: &mut SolveApp) {
@@ -4607,6 +4704,20 @@ pub fn panel(app: &mut SolveApp, ui: &mut egui::Ui) {
                         if crate::ui_kit::button(ui, "Auto balloons", crate::ui_kit::Button::Small).clicked() {
                             match auto_balloons(app) {
                                 Ok(n) => app.set_status(format!("{n} balloons placed, numbered as the parts list"), false),
+                                Err(e) => app.set_status(e, true),
+                            }
+                            dirty = true;
+                        }
+                        if crate::ui_kit::button(ui, "Auto dimension", crate::ui_kit::Button::Small).clicked() {
+                            match auto_dimension(app) {
+                                Ok(n) => app.set_status(format!("{n} dimensions placed outside the views"), false),
+                                Err(e) => app.set_status(e, true),
+                            }
+                            dirty = true;
+                        }
+                        if crate::ui_kit::button(ui, "Auto detail", crate::ui_kit::Button::Small).clicked() {
+                            match auto_detail(app) {
+                                Ok(t) => app.set_status(t, false),
                                 Err(e) => app.set_status(e, true),
                             }
                             dirty = true;
