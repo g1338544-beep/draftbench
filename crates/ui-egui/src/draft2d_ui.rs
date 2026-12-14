@@ -3435,7 +3435,7 @@ pub fn plot_pdf(page: &Draft2d, set: &PlotSettings) -> Result<(Vec<u8>, f64), St
 }
 
 /// Today's date (UTC) as YYYY-MM-DD, without a date library.
-fn chrono_free_date() -> String {
+pub(crate) fn chrono_free_date() -> String {
     let secs = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
     let days = secs.div_euclid(86_400);
     // Civil from days (Howard Hinnant's algorithm).

@@ -98,6 +98,7 @@ mod material_card_review;
 mod frame_ui;
 mod material_cost;
 mod mold_ui;
+mod report_pdf;
 pub mod relation_bar;
 pub mod reveal;
 pub mod script_panel;

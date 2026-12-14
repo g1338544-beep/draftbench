@@ -68,11 +68,18 @@ pub struct SimState {
     /// Moves cut into the stock so far (all before this index), and the time they were cut to.
     applied: usize,
     applied_time: f64,
+    /// The stock is cut up to `applied_time` already.
+    settled: bool,
     tools: Vec<CamTool>,
     diameters: Vec<(u32, f64)>,
     texture: Option<egui::TextureHandle>,
     /// The 3D view's picture.
     tex3d: Option<egui::TextureHandle>,
+    /// What the picture was made from (a fingerprint), its camera and size: drawn again only
+    /// when something in it changed (owner: "CAM on the web hangs, very jerky").
+    last3d: Option<(u64, crate::sim_render::Camera, usize, usize, f32)>,
+    /// The machine and stock last built for the 3D view (a fingerprint, the scene, its centre and size).
+    scene3d: Option<(u64, std::sync::Arc<crate::sim_render::Scene>, [f32; 3], f32)>,
     /// How the stock is held, and the moves that would hit it (start time, line, what, where).
     pub fixture: Option<cam_sim::Fixture>,
     fx_alarms: Vec<(f64, usize, String, Vec2)>,
@@ -270,10 +277,13 @@ fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>)
         bar0: None,
         applied: 0,
         applied_time: 0.0,
+        settled: false,
         tools,
         diameters,
         texture: None,
         tex3d: None,
+        last3d: None,
+        scene3d: None,
         fixture: None,
         fx_alarms: Vec::new(),
         dirty: true,
@@ -481,7 +491,14 @@ impl SimState {
             self.bar.clone_from(&self.bar0);
             self.applied = 0;
             self.applied_time = 0.0;
+            self.settled = false;
         }
+        // Nothing moved since the last frame: the stock is as it was (a move part way done was
+        // cut again every frame, and the stock's picture made again with it).
+        if self.settled && self.time == self.applied_time {
+            return;
+        }
+        self.settled = true;
         let beam = self.kind == SimKind::Beam;
         let n = self.sim.segs.len();
         while self.applied < n {
@@ -1299,276 +1316,353 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     let cutting = seg.is_some_and(|s| !s.rapid);
     // Shown turning slower than it does (once a second for each 3000 rpm), or it would only flicker.
     let turn = (wall * std::f64::consts::TAU * (rpm / 3000.0)).rem_euclid(std::f64::consts::TAU) as f32;
-    let mut sc = sr::Scene::default();
-    // What the camera looks at, and how big the scene is.
-    let mut centre = [0.0f32; 3];
-    let mut size = 200.0f32;
-    let p3 = pos.map(|(p, _)| [p[0] as f32, p[1] as f32, p[2] as f32]);
-    if let Some(stock) = &st.stock {
-        let (x0, y0) = (stock.lo.x as f32, stock.lo.y as f32);
-        let (x1, y1) = (x0 + (stock.nx as f64 * stock.cell) as f32, y0 + (stock.ny as f64 * stock.cell) as f32);
-        let zb = stock.bottom as f32;
-        let (w, d) = (x1 - x0, y1 - y0);
-        size = w.max(d).max(60.0);
-        centre = [(x0 + x1) / 2.0, (y0 + y1) / 2.0, zb / 2.0];
-        let (tx0, tx1, ty0, ty1) = (x0 - 0.3 * w - 60.0, x1 + 0.3 * w + 60.0, y0 - 0.25 * d - 50.0, y1 + 0.25 * d + 50.0);
-        let beam = st.kind == SimKind::Beam;
-        if beam {
-            // A cutting table: slats under the sheet, side rails, the gantry and the head.
-            sc.cuboid([tx0, ty0, zb - 120.0], [tx1, ty1, zb - 60.0], mats::PAINT_DARK);
-            let n = ((tx1 - tx0) / 25.0) as usize;
-            for k in 0..=n.min(200) {
-                let x = tx0 + 25.0 * k as f32;
-                sc.cuboid([x - 1.0, ty0, zb - 60.0], [x + 1.0, ty1, zb - 0.2], mats::IRON);
-            }
-            for y in [ty0 - 40.0, ty1 + 10.0] {
-                sc.cuboid([tx0, y, zb - 120.0], [tx1, y + 30.0, zb + 40.0], mats::PAINT);
-            }
-            if let Some(p) = p3 {
-                sc.cuboid([p[0] - 40.0, ty0 - 40.0, 140.0], [p[0] + 40.0, ty1 + 40.0, 210.0], mats::PAINT);
-                sc.cuboid([p[0] - 45.0, ty0 - 40.0, 140.0], [p[0] + 45.0, ty1 + 40.0, 146.0], mats::ACCENT);
-                sc.revolve(
-                    [p[0], p[1], 3.0],
-                    [0.0, 0.0, 1.0],
-                    &[(2.0, 0.0), (8.0, 14.0), (14.0, 24.0), (22.0, 30.0), (22.0, 140.0)],
-                    32,
-                    mats::STEEL,
-                    None,
-                    None,
-                );
-                if cutting {
-                    for k in 0..40u64 {
-                        let seed = (wall * 30.0) as u64 * 97 + k;
-                        let a = hash(seed) * std::f32::consts::TAU;
-                        let r = 1.0 + hash(seed + 7) * 14.0;
-                        let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, zb - 1.0 - hash(seed + 13) * 40.0];
-                        sc.glow_tri(c, [c[0] + 0.8, c[1], c[2] - 3.0], [c[0], c[1] + 0.8, c[2] - 3.0], mats::HOT);
-                    }
-                    sc.glow_tri([p[0] - 0.8, p[1], 3.0], [p[0] + 0.8, p[1], 3.0], [p[0], p[1], zb], mats::HOT);
-                }
-            }
-        } else {
-            // The table a parallel's height under the stock, the parallels, the clamps where
-            // they were put clear of the moves.
-            let tt = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
-            let slot_y = st.fixture.as_ref().map_or(centre[1], |f| f.slot_y as f32);
-            sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], cam_sim::SLOT_PITCH as f32, slot_y);
-            if let Some(fx) = &st.fixture {
-                let pb = zb - cam_sim::PARALLEL_H as f32;
-                for y in &fx.parallels {
-                    let y = *y as f32;
-                    sc.cuboid([x0 - 5.0, y - 6.0, pb], [x1 + 5.0, y + 6.0, zb], mats::STEEL);
-                }
-                if let Some(v) = &fx.vise {
-                    sr::vise(&mut sc, v.xc as f32, v.width as f32, v.y0 as f32, v.y1 as f32, v.jaw_top as f32, pb, tt);
-                }
-                for c in &fx.clamps {
-                    sr::clamp(&mut sc, c, fx.top as f32, tt);
-                }
-            }
-            // The column behind the table.
-            let cy0 = ty1 + 140.0;
-            sc.cuboid([centre[0] - 220.0, cy0, tt - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
-            sc.cuboid([centre[0] - 221.0, cy0 - 1.0, 300.0], [centre[0] + 221.0, cy0 + 10.0, 330.0], mats::ACCENT);
-            // (No tool in the path preview: nothing moves yet, and the paths show clear.)
-            if let Some(p) = p3.filter(|_| !st.preview) {
-                let t = tool.as_ref();
-                let stick = t.map_or(30.0, |t| t.stickout) as f32;
-                let look = match t.map(|t| t.kind) {
-                    Some(ToolType::BallMill) => CutterLook::Ball,
-                    Some(ToolType::BullMill) => CutterLook::Bull,
-                    Some(ToolType::Drill) => CutterLook::Drill,
-                    Some(ToolType::SpotDrill) => CutterLook::Spot,
-                    Some(ToolType::Tap) => CutterLook::Tap,
-                    Some(ToolType::ChamferMill) => CutterLook::Chamfer,
-                    Some(ToolType::FaceMill) => CutterLook::FaceMill,
-                    _ => CutterLook::EndMill,
-                };
-                let d = (cutter.r * 2.0) as f32;
-                sr::cutter(
-                    &mut sc,
-                    p,
-                    look,
-                    d,
-                    cutter.corner as f32,
-                    t.map_or(3, |t| t.flutes),
-                    t.map_or(stick, |t| t.flute_length as f32),
-                    stick,
-                    t.map_or(1.0, |t| t.pitch as f32),
-                    turn,
-                );
-                let (hd, hl) = t.map_or((50.0, 60.0), |t| (t.holder_diameter as f32, t.holder_length as f32));
-                let top = sr::holder(&mut sc, [p[0], p[1], p[2] + stick], d, hd, hl, turn);
-                if st.head && st.zoom < 4.0 {
-                    sr::spindle_head(&mut sc, [p[0], p[1], p[2] + stick + top - 40.0], hd, cy0);
-                }
-                if cutting && p[2] < 0.3 {
-                    // Chips: little curls thrown off the edges.
-                    for k in 0..36u64 {
-                        let seed = (wall * 24.0) as u64 * 131 + k;
-                        let a = hash(seed) * std::f32::consts::TAU;
-                        let r = d / 2.0 + 1.0 + hash(seed + 5) * (8.0 + d);
-                        let z = p[2].max(-1.0) + hash(seed + 11) * 10.0;
-                        let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, z];
-                        let s = 0.4 + hash(seed + 17) * 0.8;
-                        sc.flat(c, [c[0] + s, c[1] + s * 0.4, c[2] + s * 0.3], [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], mats::CHIP);
-                        sc.flat(c, [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], [c[0] - s, c[1] + s * 0.2, c[2] + s * 0.2], mats::CHIP);
-                    }
-                }
-            }
-        }
-        // The stock: close up only the cells round the tool, as fine as they are; else at most
-        // about 180 cells a side.
-        let (mut i0, mut i1, mut j0, mut j1) = (0usize, stock.nx, 0usize, stock.ny);
-        if st.zoom > 1.5
-            && let Some(p) = p3
-        {
-            let half = size / st.zoom as f32 * 0.9;
-            let (ci, cj, hc) =
-                (((p[0] - x0) / stock.cell as f32) as i64, ((p[1] - y0) / stock.cell as f32) as i64, (half / stock.cell as f32) as i64);
-            i0 = (ci - hc).clamp(0, stock.nx as i64) as usize;
-            i1 = (ci + hc).clamp(0, stock.nx as i64) as usize;
-            j0 = (cj - hc).clamp(0, stock.ny as i64) as usize;
-            j1 = (cj + hc).clamp(0, stock.ny as i64) as usize;
-        }
-        let floor_z = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
-        let step = (i1.saturating_sub(i0).max(j1.saturating_sub(j0)) / 180).max(1);
-        let cols: Vec<usize> = (i0..i1).step_by(step).chain(std::iter::once(i1.saturating_sub(1))).collect();
-        let rows: Vec<usize> = (j0..j1).step_by(step).chain(std::iter::once(j1.saturating_sub(1))).collect();
-        let mut pts = Vec::with_capacity(rows.len() * cols.len());
-        let mut ms = Vec::with_capacity(rows.len() * cols.len());
-        for j in &rows {
-            for i in &cols {
-                let h = stock.h.get(j * stock.nx + i).copied().unwrap_or(0.0).max(stock.bottom as f32);
-                // Cut right through: the surface drops to what is under the stock.
-                let floor = if h <= zb + 0.01 { floor_z } else { h };
-                pts.push([x0 + (*i as f32 + 0.5) * stock.cell as f32, y0 + (*j as f32 + 0.5) * stock.cell as f32, floor]);
-                ms.push(if h <= zb + 0.01 {
-                    if beam { mats::IRON } else { mats::TABLE }
-                } else if let Some(c) =
-                    if st.colouring == Colouring::ByLayer { layer_colour(h, if st.layer_step > 0.0 { st.layer_step } else { 2.0 }) } else { None }
-                        .or_else(|| {
-                            face_colour(
-                                st.colouring,
-                                &st.tool_order,
-                                stock.by.get(j * stock.nx + i).copied().unwrap_or(0),
-                                st.part.as_ref().and_then(|m| {
-                                    part_gap(
-                                        m,
-                                        f64::from(x0) + (*i as f64 + 0.5) * stock.cell,
-                                        f64::from(y0) + (*j as f64 + 0.5) * stock.cell,
-                                        stock.cell,
-                                        h,
-                                    )
-                                }),
-                            )
-                        })
-                {
-                    sr::Mat { col: [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0], ..mats::CUT }
-                } else if h < -0.01 {
-                    // Machined faces, a shade darker the deeper they are.
-                    let f = 1.0 - 0.25 * (h / zb).clamp(0.0, 1.0);
-                    sr::Mat { col: [mats::CUT.col[0] * f, mats::CUT.col[1] * f, mats::CUT.col[2] * f], ..mats::CUT }
-                } else {
-                    mats::STOCK
-                });
-            }
-        }
-        sc.grid(&pts, &ms, rows.len(), cols.len(), false);
-        if st.zoom <= 1.5 {
-            // The block's sides, following its edge.
-            let edge = |a: usize, b: usize| (pts[a], pts[b]);
-            let (nr, nc) = (rows.len(), cols.len());
-            let mut sides = Vec::new();
-            for c in 0..nc - 1 {
-                sides.push(edge(c, c + 1));
-                sides.push(edge((nr - 1) * nc + c + 1, (nr - 1) * nc + c));
-            }
-            for r in 0..nr - 1 {
-                sides.push(edge((r + 1) * nc, r * nc));
-                sides.push(edge(r * nc + nc - 1, (r + 1) * nc + nc - 1));
-            }
-            for (a, b) in sides {
-                if a[2].max(b[2]) > zb + 0.01 {
-                    sc.quad([a[0], a[1], zb], [b[0], b[1], zb], b, a, mats::STOCK);
-                }
-            }
-        }
-    }
-    if let Some(bar) = &st.bar {
-        let x0 = bar.x0 as f32;
-        let x1 = x0 + (bar.r.len() as f64 * bar.cell) as f32;
-        let r_bar = bar.r.iter().copied().fold(1.0, f64::max) as f32;
-        size = (x1 - x0).max(r_bar * 4.0) * 0.75 + 40.0;
-        centre = [(x0 + x1) / 2.0 - 20.0, r_bar * 0.5, 0.0];
-        // The bed, headstock and chuck.
-        let bed_z = -r_bar * 2.5 - 90.0;
-        sc.cuboid([x0 - 260.0, -r_bar * 3.0 - 120.0, bed_z - 80.0], [x1 + 220.0, r_bar * 3.0 + 260.0, bed_z], mats::PAINT_DARK);
-        sc.cuboid([x0 - 260.0, -r_bar * 3.0 - 100.0, bed_z], [x0 - 130.0, r_bar * 3.0 + 100.0, r_bar * 3.0 + 120.0], mats::PAINT);
-        sc.cuboid([x0 - 262.0, -r_bar * 3.0 - 102.0, r_bar * 1.5], [x0 - 128.0, r_bar * 3.0 + 102.0, r_bar * 1.5 + 14.0], mats::ACCENT);
-        let spin = (wall * std::f64::consts::TAU * (rpm / 3000.0)).rem_euclid(std::f64::consts::TAU) as f32;
-        sr::chuck(&mut sc, x0 - 10.0, r_bar * 1.9 + 45.0, r_bar.min(bar.r.first().copied().unwrap_or(10.0) as f32), spin);
-        // The bar as it is now, turned round its axis.
-        let step = (bar.r.len() / 220).max(1);
-        let mut prof: Vec<(f32, f32)> = Vec::new();
-        let mut last = -1.0f32;
-        for (i, r) in bar.r.iter().enumerate().step_by(step) {
-            let r = *r as f32;
-            let x = (i as f64 * bar.cell) as f32;
-            if (r - last).abs() > 1e-3 && last >= 0.0 {
-                prof.push((last, x));
-            }
-            prof.push((r, x));
-            last = r;
-        }
-        prof.push((last.max(0.0), x1 - x0));
-        let streak = move |t: f32, _h: f32| if ((t + spin) * 9.0).sin() > 0.97 { mats::CUT } else { mats::STEEL };
-        sc.revolve(
-            [x0 - 10.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            &prof.iter().map(|(r, x)| (*r, x + 10.0)).collect::<Vec<_>>(),
-            56,
-            mats::STEEL,
-            None,
-            Some(&streak),
-        );
-        if let Some(p) = p3 {
-            sr::turning_tool(&mut sc, [p[0], p[1], 0.0]);
-            if cutting {
-                for k in 0..30u64 {
-                    let seed = (wall * 24.0) as u64 * 131 + k;
-                    let a = hash(seed) * std::f32::consts::TAU;
-                    let r = 2.0 + hash(seed + 5) * 18.0;
-                    let c = [p[0] + 3.0 + a.cos() * r * 0.4, p[1] + 3.0 + hash(seed + 9) * 16.0, a.sin() * r];
-                    let s = 0.6 + hash(seed + 17) * 1.4;
-                    sc.flat(c, [c[0] + s, c[1] + s * 0.5, c[2]], [c[0], c[1] + s, c[2] + s * 0.7], sr::Mat::new(0.45, 0.50, 0.70, 0.9, 60.0));
-                }
-            }
-        }
-    }
-    if sc.tri.is_empty() {
-        return;
-    }
-    // The camera: round the work, or close round the tool.
-    let (yaw, pitch) = (st.yaw.to_radians() as f32, st.pitch.to_radians() as f32);
-    let target = match p3 {
-        Some(p) if st.zoom > 1.5 => p,
-        _ => centre,
+    // The picture is made again only when what it shows changed.
+    let interacting = ui.input(|i| i.pointer.any_down()) && ui.rect_contains_pointer(rect);
+    let quality: u8 = if st.playing || interacting {
+        0
+    } else if cfg!(target_arch = "wasm32") {
+        1
+    } else {
+        2
     };
-    let dist = size * 2.1 / st.zoom as f32 + 40.0;
-    let dir = [pitch.cos() * yaw.sin(), -pitch.cos() * yaw.cos(), pitch.sin()];
-    let cam = sr::Camera { eye: [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist], target, fov: 38f32.to_radians() };
-    let ppp = ui.ctx().pixels_per_point();
-    let (w, h) = (((rect.width() * ppp) as usize).clamp(16, 1400), ((rect.height() * ppp) as usize).clamp(16, 900));
-    // Sharper (four samples a pixel) when standing still.
-    let ss = if st.playing { 1 } else { 2 };
-    let img = sr::render(&sc, &cam, w, h, ss);
+    let sig = {
+        use std::hash::{Hash, Hasher};
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        for v in [
+            st.time,
+            st.yaw,
+            st.pitch,
+            st.zoom,
+            st.layer_step,
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+            f64::from(ui.ctx().pixels_per_point()),
+        ] {
+            v.to_bits().hash(&mut hs);
+        }
+        (st.applied, quality, st.preview, st.preview_tool, st.head, st.setup_only, st.colouring as u8, st.kind as u8).hash(&mut hs);
+        format!("{:?}", st.fixture).hash(&mut hs);
+        if st.playing {
+            // The spindle turns and the chips fly while it plays.
+            ((wall * 30.0) as i64).hash(&mut hs);
+        }
+        hs.finish()
+    };
+    let p3 = pos.map(|(p, _)| [p[0] as f32, p[1] as f32, p[2] as f32]);
+    let cached = st.last3d.filter(|c| c.0 == sig && st.tex3d.is_some()).map(|c| (c.1, c.2, c.3, c.4));
+    let (cam, w, h, size) = if let Some(c) = cached {
+        c
+    } else {
+        // The machine and the stock: built again only when they changed, not when the view turns.
+        let scene_sig = {
+            use std::hash::{Hash, Hasher};
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            for v in [st.time, st.zoom, st.layer_step] {
+                v.to_bits().hash(&mut hs);
+            }
+            (st.applied, st.preview, st.preview_tool, st.head, st.setup_only, st.colouring as u8, st.kind as u8).hash(&mut hs);
+            format!("{:?}", st.fixture).hash(&mut hs);
+            if st.playing {
+                ((wall * 30.0) as i64).hash(&mut hs);
+            }
+            hs.finish()
+        };
+        let (sc, centre, size) = match st.scene3d.as_ref().filter(|c| c.0 == scene_sig) {
+            Some(c) => (c.1.clone(), c.2, c.3),
+            None => {
+                let mut sc = sr::Scene::default();
+                // What the camera looks at, and how big the scene is.
+                let mut centre = [0.0f32; 3];
+                let mut size = 200.0f32;
+                if let Some(stock) = &st.stock {
+                    let (x0, y0) = (stock.lo.x as f32, stock.lo.y as f32);
+                    let (x1, y1) = (x0 + (stock.nx as f64 * stock.cell) as f32, y0 + (stock.ny as f64 * stock.cell) as f32);
+                    let zb = stock.bottom as f32;
+                    let (w, d) = (x1 - x0, y1 - y0);
+                    size = w.max(d).max(60.0);
+                    centre = [(x0 + x1) / 2.0, (y0 + y1) / 2.0, zb / 2.0];
+                    let (tx0, tx1, ty0, ty1) = (x0 - 0.3 * w - 60.0, x1 + 0.3 * w + 60.0, y0 - 0.25 * d - 50.0, y1 + 0.25 * d + 50.0);
+                    let beam = st.kind == SimKind::Beam;
+                    if beam {
+                        // A cutting table: slats under the sheet, side rails, the gantry and the head.
+                        sc.cuboid([tx0, ty0, zb - 120.0], [tx1, ty1, zb - 60.0], mats::PAINT_DARK);
+                        let n = ((tx1 - tx0) / 25.0) as usize;
+                        for k in 0..=n.min(200) {
+                            let x = tx0 + 25.0 * k as f32;
+                            sc.cuboid([x - 1.0, ty0, zb - 60.0], [x + 1.0, ty1, zb - 0.2], mats::IRON);
+                        }
+                        for y in [ty0 - 40.0, ty1 + 10.0] {
+                            sc.cuboid([tx0, y, zb - 120.0], [tx1, y + 30.0, zb + 40.0], mats::PAINT);
+                        }
+                        if let Some(p) = p3 {
+                            sc.cuboid([p[0] - 40.0, ty0 - 40.0, 140.0], [p[0] + 40.0, ty1 + 40.0, 210.0], mats::PAINT);
+                            sc.cuboid([p[0] - 45.0, ty0 - 40.0, 140.0], [p[0] + 45.0, ty1 + 40.0, 146.0], mats::ACCENT);
+                            sc.revolve(
+                                [p[0], p[1], 3.0],
+                                [0.0, 0.0, 1.0],
+                                &[(2.0, 0.0), (8.0, 14.0), (14.0, 24.0), (22.0, 30.0), (22.0, 140.0)],
+                                32,
+                                mats::STEEL,
+                                None,
+                                None,
+                            );
+                            if cutting {
+                                for k in 0..40u64 {
+                                    let seed = (wall * 30.0) as u64 * 97 + k;
+                                    let a = hash(seed) * std::f32::consts::TAU;
+                                    let r = 1.0 + hash(seed + 7) * 14.0;
+                                    let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, zb - 1.0 - hash(seed + 13) * 40.0];
+                                    sc.glow_tri(c, [c[0] + 0.8, c[1], c[2] - 3.0], [c[0], c[1] + 0.8, c[2] - 3.0], mats::HOT);
+                                }
+                                sc.glow_tri([p[0] - 0.8, p[1], 3.0], [p[0] + 0.8, p[1], 3.0], [p[0], p[1], zb], mats::HOT);
+                            }
+                        }
+                    } else {
+                        // The table a parallel's height under the stock, the parallels, the clamps where
+                        // they were put clear of the moves.
+                        let tt = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
+                        let slot_y = st.fixture.as_ref().map_or(centre[1], |f| f.slot_y as f32);
+                        sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], cam_sim::SLOT_PITCH as f32, slot_y);
+                        if let Some(fx) = &st.fixture {
+                            let pb = zb - cam_sim::PARALLEL_H as f32;
+                            for y in &fx.parallels {
+                                let y = *y as f32;
+                                sc.cuboid([x0 - 5.0, y - 6.0, pb], [x1 + 5.0, y + 6.0, zb], mats::STEEL);
+                            }
+                            if let Some(v) = &fx.vise {
+                                sr::vise(&mut sc, v.xc as f32, v.width as f32, v.y0 as f32, v.y1 as f32, v.jaw_top as f32, pb, tt);
+                            }
+                            for c in &fx.clamps {
+                                sr::clamp(&mut sc, c, fx.top as f32, tt);
+                            }
+                        }
+                        // The column behind the table.
+                        let cy0 = ty1 + 140.0;
+                        sc.cuboid([centre[0] - 220.0, cy0, tt - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
+                        sc.cuboid([centre[0] - 221.0, cy0 - 1.0, 300.0], [centre[0] + 221.0, cy0 + 10.0, 330.0], mats::ACCENT);
+                        // (No tool in the path preview: nothing moves yet, and the paths show clear.)
+                        if let Some(p) = p3.filter(|_| !st.preview) {
+                            let t = tool.as_ref();
+                            let stick = t.map_or(30.0, |t| t.stickout) as f32;
+                            let look = match t.map(|t| t.kind) {
+                                Some(ToolType::BallMill) => CutterLook::Ball,
+                                Some(ToolType::BullMill) => CutterLook::Bull,
+                                Some(ToolType::Drill) => CutterLook::Drill,
+                                Some(ToolType::SpotDrill) => CutterLook::Spot,
+                                Some(ToolType::Tap) => CutterLook::Tap,
+                                Some(ToolType::ChamferMill) => CutterLook::Chamfer,
+                                Some(ToolType::FaceMill) => CutterLook::FaceMill,
+                                _ => CutterLook::EndMill,
+                            };
+                            let d = (cutter.r * 2.0) as f32;
+                            sr::cutter(
+                                &mut sc,
+                                p,
+                                look,
+                                d,
+                                cutter.corner as f32,
+                                t.map_or(3, |t| t.flutes),
+                                t.map_or(stick, |t| t.flute_length as f32),
+                                stick,
+                                t.map_or(1.0, |t| t.pitch as f32),
+                                turn,
+                            );
+                            let (hd, hl) = t.map_or((50.0, 60.0), |t| (t.holder_diameter as f32, t.holder_length as f32));
+                            let top = sr::holder(&mut sc, [p[0], p[1], p[2] + stick], d, hd, hl, turn);
+                            if st.head && st.zoom < 4.0 {
+                                sr::spindle_head(&mut sc, [p[0], p[1], p[2] + stick + top - 40.0], hd, cy0);
+                            }
+                            if cutting && p[2] < 0.3 {
+                                // Chips: little curls thrown off the edges.
+                                for k in 0..36u64 {
+                                    let seed = (wall * 24.0) as u64 * 131 + k;
+                                    let a = hash(seed) * std::f32::consts::TAU;
+                                    let r = d / 2.0 + 1.0 + hash(seed + 5) * (8.0 + d);
+                                    let z = p[2].max(-1.0) + hash(seed + 11) * 10.0;
+                                    let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, z];
+                                    let s = 0.4 + hash(seed + 17) * 0.8;
+                                    sc.flat(c, [c[0] + s, c[1] + s * 0.4, c[2] + s * 0.3], [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], mats::CHIP);
+                                    sc.flat(c, [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], [c[0] - s, c[1] + s * 0.2, c[2] + s * 0.2], mats::CHIP);
+                                }
+                            }
+                        }
+                    }
+                    // The stock: close up only the cells round the tool, as fine as they are; else at most
+                    // about 180 cells a side.
+                    let (mut i0, mut i1, mut j0, mut j1) = (0usize, stock.nx, 0usize, stock.ny);
+                    if st.zoom > 1.5
+                        && let Some(p) = p3
+                    {
+                        let half = size / st.zoom as f32 * 0.9;
+                        let (ci, cj, hc) =
+                            (((p[0] - x0) / stock.cell as f32) as i64, ((p[1] - y0) / stock.cell as f32) as i64, (half / stock.cell as f32) as i64);
+                        i0 = (ci - hc).clamp(0, stock.nx as i64) as usize;
+                        i1 = (ci + hc).clamp(0, stock.nx as i64) as usize;
+                        j0 = (cj - hc).clamp(0, stock.ny as i64) as usize;
+                        j1 = (cj + hc).clamp(0, stock.ny as i64) as usize;
+                    }
+                    let floor_z = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
+                    let step = (i1.saturating_sub(i0).max(j1.saturating_sub(j0)) / 180).max(1);
+                    let cols: Vec<usize> = (i0..i1).step_by(step).chain(std::iter::once(i1.saturating_sub(1))).collect();
+                    let rows: Vec<usize> = (j0..j1).step_by(step).chain(std::iter::once(j1.saturating_sub(1))).collect();
+                    let mut pts = Vec::with_capacity(rows.len() * cols.len());
+                    let mut ms = Vec::with_capacity(rows.len() * cols.len());
+                    for j in &rows {
+                        for i in &cols {
+                            let h = stock.h.get(j * stock.nx + i).copied().unwrap_or(0.0).max(stock.bottom as f32);
+                            // Cut right through: the surface drops to what is under the stock.
+                            let floor = if h <= zb + 0.01 { floor_z } else { h };
+                            pts.push([x0 + (*i as f32 + 0.5) * stock.cell as f32, y0 + (*j as f32 + 0.5) * stock.cell as f32, floor]);
+                            ms.push(if h <= zb + 0.01 {
+                                if beam { mats::IRON } else { mats::TABLE }
+                            } else if let Some(c) = if st.colouring == Colouring::ByLayer {
+                                layer_colour(h, if st.layer_step > 0.0 { st.layer_step } else { 2.0 })
+                            } else {
+                                None
+                            }
+                            .or_else(|| {
+                                face_colour(
+                                    st.colouring,
+                                    &st.tool_order,
+                                    stock.by.get(j * stock.nx + i).copied().unwrap_or(0),
+                                    st.part.as_ref().and_then(|m| {
+                                        part_gap(
+                                            m,
+                                            f64::from(x0) + (*i as f64 + 0.5) * stock.cell,
+                                            f64::from(y0) + (*j as f64 + 0.5) * stock.cell,
+                                            stock.cell,
+                                            h,
+                                        )
+                                    }),
+                                )
+                            }) {
+                                sr::Mat { col: [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0], ..mats::CUT }
+                            } else if h < -0.01 {
+                                // Machined faces, a shade darker the deeper they are.
+                                let f = 1.0 - 0.25 * (h / zb).clamp(0.0, 1.0);
+                                sr::Mat { col: [mats::CUT.col[0] * f, mats::CUT.col[1] * f, mats::CUT.col[2] * f], ..mats::CUT }
+                            } else {
+                                mats::STOCK
+                            });
+                        }
+                    }
+                    sc.grid(&pts, &ms, rows.len(), cols.len(), false);
+                    if st.zoom <= 1.5 {
+                        // The block's sides, following its edge.
+                        let edge = |a: usize, b: usize| (pts[a], pts[b]);
+                        let (nr, nc) = (rows.len(), cols.len());
+                        let mut sides = Vec::new();
+                        for c in 0..nc - 1 {
+                            sides.push(edge(c, c + 1));
+                            sides.push(edge((nr - 1) * nc + c + 1, (nr - 1) * nc + c));
+                        }
+                        for r in 0..nr - 1 {
+                            sides.push(edge((r + 1) * nc, r * nc));
+                            sides.push(edge(r * nc + nc - 1, (r + 1) * nc + nc - 1));
+                        }
+                        for (a, b) in sides {
+                            if a[2].max(b[2]) > zb + 0.01 {
+                                sc.quad([a[0], a[1], zb], [b[0], b[1], zb], b, a, mats::STOCK);
+                            }
+                        }
+                    }
+                }
+                if let Some(bar) = &st.bar {
+                    let x0 = bar.x0 as f32;
+                    let x1 = x0 + (bar.r.len() as f64 * bar.cell) as f32;
+                    let r_bar = bar.r.iter().copied().fold(1.0, f64::max) as f32;
+                    size = (x1 - x0).max(r_bar * 4.0) * 0.75 + 40.0;
+                    centre = [(x0 + x1) / 2.0 - 20.0, r_bar * 0.5, 0.0];
+                    // The bed, headstock and chuck.
+                    let bed_z = -r_bar * 2.5 - 90.0;
+                    sc.cuboid([x0 - 260.0, -r_bar * 3.0 - 120.0, bed_z - 80.0], [x1 + 220.0, r_bar * 3.0 + 260.0, bed_z], mats::PAINT_DARK);
+                    sc.cuboid([x0 - 260.0, -r_bar * 3.0 - 100.0, bed_z], [x0 - 130.0, r_bar * 3.0 + 100.0, r_bar * 3.0 + 120.0], mats::PAINT);
+                    sc.cuboid([x0 - 262.0, -r_bar * 3.0 - 102.0, r_bar * 1.5], [x0 - 128.0, r_bar * 3.0 + 102.0, r_bar * 1.5 + 14.0], mats::ACCENT);
+                    let spin = (wall * std::f64::consts::TAU * (rpm / 3000.0)).rem_euclid(std::f64::consts::TAU) as f32;
+                    sr::chuck(&mut sc, x0 - 10.0, r_bar * 1.9 + 45.0, r_bar.min(bar.r.first().copied().unwrap_or(10.0) as f32), spin);
+                    // The bar as it is now, turned round its axis.
+                    let step = (bar.r.len() / 220).max(1);
+                    let mut prof: Vec<(f32, f32)> = Vec::new();
+                    let mut last = -1.0f32;
+                    for (i, r) in bar.r.iter().enumerate().step_by(step) {
+                        let r = *r as f32;
+                        let x = (i as f64 * bar.cell) as f32;
+                        if (r - last).abs() > 1e-3 && last >= 0.0 {
+                            prof.push((last, x));
+                        }
+                        prof.push((r, x));
+                        last = r;
+                    }
+                    prof.push((last.max(0.0), x1 - x0));
+                    let streak = move |t: f32, _h: f32| if ((t + spin) * 9.0).sin() > 0.97 { mats::CUT } else { mats::STEEL };
+                    sc.revolve(
+                        [x0 - 10.0, 0.0, 0.0],
+                        [1.0, 0.0, 0.0],
+                        &prof.iter().map(|(r, x)| (*r, x + 10.0)).collect::<Vec<_>>(),
+                        56,
+                        mats::STEEL,
+                        None,
+                        Some(&streak),
+                    );
+                    if let Some(p) = p3 {
+                        sr::turning_tool(&mut sc, [p[0], p[1], 0.0]);
+                        if cutting {
+                            for k in 0..30u64 {
+                                let seed = (wall * 24.0) as u64 * 131 + k;
+                                let a = hash(seed) * std::f32::consts::TAU;
+                                let r = 2.0 + hash(seed + 5) * 18.0;
+                                let c = [p[0] + 3.0 + a.cos() * r * 0.4, p[1] + 3.0 + hash(seed + 9) * 16.0, a.sin() * r];
+                                let s = 0.6 + hash(seed + 17) * 1.4;
+                                sc.flat(
+                                    c,
+                                    [c[0] + s, c[1] + s * 0.5, c[2]],
+                                    [c[0], c[1] + s, c[2] + s * 0.7],
+                                    sr::Mat::new(0.45, 0.50, 0.70, 0.9, 60.0),
+                                );
+                            }
+                        }
+                    }
+                }
+                let sc = std::sync::Arc::new(sc);
+                st.scene3d = Some((scene_sig, sc.clone(), centre, size));
+                (sc, centre, size)
+            }
+        };
+        if sc.tri.is_empty() {
+            return;
+        }
+        // The camera: round the work, or close round the tool.
+        let (yaw, pitch) = (st.yaw.to_radians() as f32, st.pitch.to_radians() as f32);
+        let target = match p3 {
+            Some(p) if st.zoom > 1.5 => p,
+            _ => centre,
+        };
+        let dist = size * 2.1 / st.zoom as f32 + 40.0;
+        let dir = [pitch.cos() * yaw.sin(), -pitch.cos() * yaw.cos(), pitch.sin()];
+        let cam =
+            sr::Camera { eye: [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist], target, fov: 38f32.to_radians() };
+        let ppp = ui.ctx().pixels_per_point();
+        // Half the pixels while it moves or the view is turned; four samples a pixel only when
+        // standing still on the desktop (the web draws on one thread).
+        let shrink = if quality > 0 {
+            1.0
+        } else if cfg!(target_arch = "wasm32") {
+            2.5
+        } else {
+            2.0
+        };
+        let (w, h) = (((rect.width() * ppp / shrink) as usize).clamp(16, 1400), ((rect.height() * ppp / shrink) as usize).clamp(16, 900));
+        let ss = if quality == 2 { 2 } else { 1 };
+        let img = sr::render_with(&sc, &cam, w, h, ss, quality < 2);
+        let opts = egui::TextureOptions::LINEAR;
+        match st.tex3d.as_mut() {
+            Some(t) => t.set(img, opts),
+            None => st.tex3d = Some(ui.ctx().load_texture("draft2d_sim_3d", img, opts)),
+        }
+        st.last3d = Some((sig, cam, w, h, size));
+        (cam, w, h, size)
+    };
     st.view_cam = Some((cam.eye, cam.target, cam.fov, w as f32 / h as f32, rect));
-    let opts = egui::TextureOptions::LINEAR;
-    match st.tex3d.as_mut() {
-        Some(t) => t.set(img, opts),
-        None => st.tex3d = Some(ui.ctx().load_texture("draft2d_sim_3d", img, opts)),
-    }
     let painter = ui.painter_at(rect);
     if let Some(t) = &st.tex3d {
         painter.image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -1608,7 +1702,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             let all = st.sim.segs.len();
             // Every move (thinned only for a very long program), faint where passes lie close,
             // so the part shows through them.
-            let stride = (all / 150_000).max(1);
+            let stride = (all / if cfg!(target_arch = "wasm32") { 40_000 } else { 150_000 }).max(1);
             let mut run: Vec<Pos2> = Vec::new();
             let mut colour = Color32::WHITE;
             let mut k = 0;
@@ -1813,6 +1907,13 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             st.yaw -= 360.0;
         }
         st.pitch = (st.pitch + f64::from(d.y) * 0.3).clamp(5.0, 89.0);
+    }
+    // The mouse wheel brings it closer or further, like the model's view.
+    if drag.hovered() {
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel.abs() > 0.01 && wheel.is_finite() {
+            st.zoom = (st.zoom * (f64::from(wheel) * 0.004).exp()).clamp(0.6, 4.0);
+        }
     }
     // Closeness, turn and tilt on the right.
     for (k, (value, range, tip, log)) in [

@@ -257,6 +257,12 @@ pub struct Camera {
 
 /// Draws the scene into a `w` × `h` picture (drawn `ss` times larger and shrunk, for smooth edges).
 pub fn render(scene: &Scene, cam: &Camera, w: usize, h: usize, ss: usize) -> ColorImage {
+    render_with(scene, cam, w, h, ss, false)
+}
+
+/// As [`render`]; `fast` lights each corner and blends the colours across (owner: "as smooth as
+/// it can be"): several times quicker, the shine a little softer.
+pub fn render_with(scene: &Scene, cam: &Camera, w: usize, h: usize, ss: usize, fast: bool) -> ColorImage {
     let ss = ss.clamp(1, 3);
     let (rw, rh) = (w * ss, h * ss);
     let mut col = vec![[0f32; 3]; rw * rh];
@@ -284,6 +290,33 @@ pub fn render(scene: &Scene, cam: &Camera, w: usize, h: usize, ss: usize) -> Col
     let vp: Vec<V3> = scene.pos.iter().map(|p| to_cam(*p)).collect();
     let vn: Vec<V3> = scene.nrm.iter().map(|n| [dot(*n, right), dot(*n, up), dot(*n, fwd)]).collect();
     let near = 1.0f32;
+    // Lit as the light falls on a point (`base` its colour, `n` its normal, `pos` where it is).
+    let shade = |base: V3, spec: f32, gloss: f32, n: V3, pos: V3| {
+        let view = norm(mul(pos, -1.0));
+        let n = if dot(n, view) < 0.0 { mul(n, -1.0) } else { n };
+        let mut c = mul(base, 0.2);
+        for (l, kl) in &lc {
+            let d = dot(n, *l).max(0.0);
+            c = add(c, mul(base, d * kl));
+            let hv = norm(add(*l, view));
+            let s = dot(n, hv).max(0.0).powf(gloss) * spec * kl * 0.8;
+            c = add(c, [s, s, s]);
+        }
+        let fog = ((pos[2] - 200.0) / 4000.0).clamp(0.0, 0.35);
+        add(mul(c, 1.0 - fog), mul([0.18, 0.21, 0.26], fog))
+    };
+    // Fast: each corner lit once.
+    let lit: Vec<V3> = if fast {
+        vp.iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let (Some(m), Some(n)) = (scene.mat.get(i), vn.get(i)) else { return [0.0; 3] };
+                if scene.glow.get(i).copied().unwrap_or(false) { m.col } else { shade(m.col, m.spec, m.gloss, *n, *p) }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let sx = |p: V3| ((p[0] * f / aspect / p[2]) * 0.5 + 0.5) * rw as f32;
     let sy = |p: V3| (0.5 - (p[1] * f / p[2]) * 0.5) * rh as f32;
     for t in &scene.tri {
@@ -308,6 +341,7 @@ pub fn render(scene: &Scene, cam: &Camera, w: usize, h: usize, ss: usize) -> Col
         let glow = scene.glow.get(i0).copied().unwrap_or(false);
         let (m0, m1, m2) = (scene.mat[i0], scene.mat[i1], scene.mat[i2]);
         let (n0, n1, n2) = (vn[i0], vn[i1], vn[i2]);
+        let corners = if fast { (lit.get(i0).copied(), lit.get(i1).copied(), lit.get(i2).copied()) } else { (None, None, None) };
         for py in miny..=maxy {
             let yc = py as f32 + 0.5;
             for px in minx..=maxx {
@@ -326,6 +360,10 @@ pub fn render(scene: &Scene, cam: &Camera, w: usize, h: usize, ss: usize) -> Col
                 depth[k] = iz;
                 // Perspective-correct weights.
                 let (a0, a1, a2) = (w0 * iz0 / iz, w1 * iz1 / iz, w2 * iz2 / iz);
+                if let (Some(c0), Some(c1), Some(c2)) = corners {
+                    col[k] = add(add(mul(c0, a0), mul(c1, a1)), mul(c2, a2));
+                    continue;
+                }
                 let base = add(add(mul(m0.col, a0), mul(m1.col, a1)), mul(m2.col, a2));
                 if glow {
                     col[k] = base;
@@ -333,28 +371,25 @@ pub fn render(scene: &Scene, cam: &Camera, w: usize, h: usize, ss: usize) -> Col
                 }
                 let spec = m0.spec * a0 + m1.spec * a1 + m2.spec * a2;
                 let gloss = m0.gloss * a0 + m1.gloss * a1 + m2.gloss * a2;
-                let mut n = norm(add(add(mul(n0, a0), mul(n1, a1)), mul(n2, a2)));
+                let n = norm(add(add(mul(n0, a0), mul(n1, a1)), mul(n2, a2)));
                 let pos = add(add(mul(*p0, a0), mul(*p1, a1)), mul(*p2, a2));
-                let view = norm(mul(pos, -1.0));
-                if dot(n, view) < 0.0 {
-                    n = mul(n, -1.0);
-                }
-                let mut c = mul(base, 0.2);
-                for (l, kl) in &lc {
-                    let d = dot(n, *l).max(0.0);
-                    c = add(c, mul(base, d * kl));
-                    let hv = norm(add(*l, view));
-                    let s = dot(n, hv).max(0.0).powf(gloss) * spec * kl * 0.8;
-                    c = add(c, [s, s, s]);
-                }
-                // A little fog with distance.
-                let fog = ((pos[2] - 200.0) / 4000.0).clamp(0.0, 0.35);
-                col[k] = add(mul(c, 1.0 - fog), mul([0.18, 0.21, 0.26], fog));
+                col[k] = shade(base, spec, gloss, n, pos);
             }
         }
     }
     let mut img = ColorImage::new([w, h], vec![Color32::BLACK; w * h]);
     let inv = 1.0 / (ss * ss) as f32;
+    // A gentle tone curve, worked out once (a power for every pixel was slow).
+    const TONE_STEPS: f32 = 512.0;
+    thread_local! {
+        static TONE_TABLE: Vec<u8> = (0..=1024)
+            .map(|i| {
+                let v = i as f32 / TONE_STEPS;
+                ((v / (1.0 + 0.25 * v) * 1.2).powf(1.0 / 1.1).min(1.0) * 255.0) as u8
+            })
+            .collect();
+    }
+    let tone_table = TONE_TABLE.with(Clone::clone);
     for y in 0..h {
         for x in 0..w {
             let mut c = [0f32; 3];
@@ -363,10 +398,12 @@ pub fn render(scene: &Scene, cam: &Camera, w: usize, h: usize, ss: usize) -> Col
                     c = add(c, col[(y * ss + dy) * rw + x * ss + dx]);
                 }
             }
-            // Gentle tone curve.
-            let tone = |v: f32| ((v * inv).max(0.0) / (1.0 + 0.25 * (v * inv).max(0.0)) * 1.2).powf(1.0 / 1.1).min(1.0);
+            let tone = |v: f32| {
+                let i = ((v * inv).max(0.0) * TONE_STEPS).min(tone_table.len().saturating_sub(1) as f32) as usize;
+                tone_table.get(i).copied().unwrap_or(255)
+            };
             if let Some(px) = img.pixels.get_mut(y * w + x) {
-                *px = Color32::from_rgb((tone(c[0]) * 255.0) as u8, (tone(c[1]) * 255.0) as u8, (tone(c[2]) * 255.0) as u8);
+                *px = Color32::from_rgb(tone(c[0]), tone(c[1]), tone(c[2]));
             }
         }
     }

@@ -178,6 +178,10 @@ pub struct MoldWindow {
     pub bearing: usize,
     /// The footer's action button was pressed: the page runs its command.
     pub go: bool,
+    /// What the page shows as typed and chosen (words, value), for the report.
+    pub inputs: Vec<(String, String)>,
+    /// The inputs of the result shown.
+    pub ran: Vec<(String, String)>,
 }
 
 impl MoldWindow {
@@ -208,6 +212,8 @@ impl MoldWindow {
             metal: 0,
             bearing: 5,
             go: false,
+            inputs: Vec::new(),
+            ran: Vec::new(),
         }
     }
 
@@ -403,6 +409,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     w.result = None;
                     w.error = None;
                 }
+                w.inputs.clear();
                 egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.7).show(ui, |ui| match w.page {
                     0 => check_page(app, ui, &mut w),
                     1 => core_page(app, ui, &mut w),
@@ -453,9 +460,16 @@ fn material_row(ui: &mut egui::Ui, w: &mut MoldWindow, process: Option<Process>)
     let mut at = list.iter().position(|(i, _)| *i == w.material).unwrap_or(0);
     let names: Vec<&str> = list.iter().map(|l| l.1).collect();
     choice_row(ui, "Material", "mold_material", &mut at, &names);
-    if let Some((i, _)) = list.get(at) {
+    if let Some((i, name)) = list.get(at) {
         w.material = *i;
+        inp(w, "Material", name);
     }
+}
+
+/// An input as the report shows it (the words translated, the value as typed or chosen).
+fn inp(w: &mut MoldWindow, label: &str, value: &str) {
+    let v = if value.trim().is_empty() { tr_label("auto") } else { tr_label(value) };
+    w.inputs.push((tr_label(label).to_string(), v.to_string()));
 }
 
 fn run(app: &mut SolveApp, w: &mut MoldWindow, id: &str, p: Value) {
@@ -463,6 +477,7 @@ fn run(app: &mut SolveApp, w: &mut MoldWindow, id: &str, p: Value) {
         Ok(r) => {
             w.result = Some(r);
             w.error = None;
+            w.ran = w.inputs.clone();
         }
         Err(e) => {
             w.result = None;
@@ -480,9 +495,13 @@ fn check_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
         ui_kit::Text::Hint("mold_hint"),
     );
     let b = body_row(app, ui);
+    inp(w, "Part", b.as_deref().unwrap_or(""));
     let names: Vec<&str> = PULLS.iter().map(|p| p.0).collect();
     choice_row(ui, "Mold opens along", "mold_pull", &mut w.pull, &names);
+    inp(w, "Mold opens along", names.get(w.pull).copied().unwrap_or(""));
     hint_row(ui, "Least draft (°)", &mut w.draft, "1");
+    let d = if w.draft.trim().is_empty() { "1".to_string() } else { w.draft.clone() };
+    inp(w, "Least draft (°)", &d);
     material_row(ui, w, None);
     if (std::mem::take(&mut w.go) || ui.add_enabled(b.is_some(), egui::Button::new(tr_label("Check the part"))).clicked())
         && let Some(b) = b
@@ -516,6 +535,7 @@ fn check_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
         row(ui, "No draft / undercut", format!("{:.0} / {:.0} mm²", a["no_draft"].as_f64().unwrap_or(0.0), a["undercut"].as_f64().unwrap_or(0.0)));
         row(ui, "Parting height", format!("{:.2} mm", f("parting")));
         notes(ui, &r["findings"]);
+        report_button(app, ui, w);
         ui.horizontal(|ui| {
             if ui.button(tr_label("Use for the core and cavity")).clicked() {
                 w.parting = format!("{:.2}", f("parting"));
@@ -568,11 +588,17 @@ fn core_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
         ui_kit::Text::Hint("mold_hint"),
     );
     let b = body_row(app, ui);
+    inp(w, "Part", b.as_deref().unwrap_or(""));
     material_row(ui, w, None);
     let shrink = MOLD_MATERIALS.get(w.material).map_or(0.5, |m| m.shrink);
     hint_row(ui, "Shrinkage (%)", &mut w.shrink, &format!("{shrink}"));
+    let sh = if w.shrink.trim().is_empty() { format!("{shrink}") } else { w.shrink.clone() };
+    inp(w, "Shrinkage (%)", &sh);
     hint_row(ui, "Parting height Z (mm)", &mut w.parting, tr_label("where it is widest"));
+    let (pa, ma) = (w.parting.clone(), w.margin.clone());
+    inp(w, "Parting height Z (mm)", &pa);
     hint_row(ui, "Block round the part (mm)", &mut w.margin, tr_label("auto"));
+    inp(w, "Block round the part (mm)", &ma);
     if (std::mem::take(&mut w.go) || ui.add_enabled(b.is_some(), egui::Button::new(tr_label("Make the core and cavity"))).clicked())
         && let Some(b) = b
     {
@@ -610,6 +636,7 @@ fn core_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
             tr_label("Hide the part and the cavity to see the core (Browser). Undo takes it all back in one step."),
             ui_kit::Text::Note("mold_how"),
         );
+        report_button(app, ui, w);
     }
     error(ui, w);
 }
@@ -623,8 +650,10 @@ fn fill_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
         ui_kit::Text::Hint("mold_hint"),
     );
     let b = body_row(app, ui);
+    inp(w, "Part", b.as_deref().unwrap_or(""));
     let before = w.process;
     choice_row(ui, "Process", "mold_process", &mut w.process, &["Plastic injection", "Die casting"]);
+    inp(w, "Process", if w.process == 1 { "Die casting" } else { "Plastic injection" });
     let process = if w.process == 1 { Process::DieCasting } else { Process::Injection };
     if w.process != before || MOLD_MATERIALS.get(w.material).is_none_or(|m| m.process != process) {
         w.material = MOLD_MATERIALS.iter().position(|m| m.process == process).unwrap_or(0);
@@ -638,8 +667,14 @@ fn fill_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
             }
         }
     }
+    let gate = if w.gate_auto == 1 { format!("X{} Y{} Z{}", w.gate[0], w.gate[1], w.gate[2]) } else { "Auto (suggested)".to_string() };
+    inp(w, "Gate", &gate);
     hint_row(ui, "Fill time (s)", &mut w.fill_time, tr_label("auto"));
-    choice_row(ui, "Detail", "mold_detail", &mut w.detail, &["Fast", "Normal", "Fine (slow)"]);
+    let ft = w.fill_time.clone();
+    inp(w, "Fill time (s)", &ft);
+    const DETAILS: [&str; 3] = ["Fast", "Normal", "Fine (slow)"];
+    choice_row(ui, "Detail", "mold_detail", &mut w.detail, &DETAILS);
+    inp(w, "Detail", DETAILS[w.detail.min(2)]);
     if (std::mem::take(&mut w.go) || ui.add_enabled(b.is_some(), egui::Button::new(tr_label("Run the fill analysis"))).clicked())
         && let Some(b) = b
     {
@@ -698,6 +733,7 @@ fn fill_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
             &format!("{} {:.2} mm", tr_label("Worked out on cubes of"), r["detail_mm"].as_f64().unwrap_or(0.0)),
             ui_kit::Text::Note("mold_how"),
         );
+        report_button(app, ui, w);
     }
     if matches!(app.session.mold_view.as_deref(), Some(MoldView { what: MoldShow::Fill { .. }, .. })) {
         let o = &mut app.mold_show;
@@ -725,7 +761,8 @@ fn fill_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
 fn calc_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
     let names: Vec<&str> = CALCS.iter().map(|c| c.0).collect();
     choice_row(ui, "Calculate", "mold_calc", &mut w.calc, &names);
-    let (_, cmd, kind) = CALCS.get(w.calc).copied().unwrap_or(CALCS[0]);
+    let (calc_name, cmd, kind) = CALCS.get(w.calc).copied().unwrap_or(CALCS[0]);
+    inp(w, "Calculate", calc_name);
     let mut p = json!({"kind": kind});
     // The choices of each kind.
     match kind {
@@ -744,9 +781,12 @@ fn calc_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
             let names: Vec<&str> = SHEET_MATERIALS.iter().map(|m| m.name).collect();
             choice_row(ui, "Sheet", "mold_sheet", &mut w.sheet, &names);
             p["sheet"] = json!(SHEET_MATERIALS.get(w.sheet).map_or("spcc", |m| m.id));
+            inp(w, "Sheet", names.get(w.sheet).copied().unwrap_or(""));
             if kind == "bending" {
-                choice_row(ui, "Bend", "mold_bend", &mut w.bend, &["V bend", "U bend (channel)", "Wipe (edge) bend"]);
+                const BEND_NAMES: [&str; 3] = ["V bend", "U bend (channel)", "Wipe (edge) bend"];
+                choice_row(ui, "Bend", "mold_bend", &mut w.bend, &BEND_NAMES);
                 p["bend"] = json!(BENDS[w.bend.min(2)]);
+                inp(w, "Bend", BEND_NAMES[w.bend.min(2)]);
             }
         }
         "bolt" => {
@@ -756,17 +796,23 @@ fn calc_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
             choice_row(ui, "Grade", "mold_grade", &mut w.grade, &grades);
             p["size"] = json!(BOLTS.get(w.bolt).map_or("M10", |b| b.0));
             p["grade"] = json!(BOLT_GRADES.get(w.grade).map_or("10.9", |g| g.0));
+            inp(w, "Bolt size", BOLTS.get(w.bolt).map_or("M10", |b| b.0));
+            inp(w, "Grade", BOLT_GRADES.get(w.grade).map_or("10.9", |g| g.0));
         }
         "beam" => {
             let names: Vec<&str> = SECTIONS.iter().map(|s| s.0).collect();
             choice_row(ui, "Section", "mold_section", &mut w.section, &names);
-            let (_, id, dims) = SECTIONS.get(w.section).copied().unwrap_or(SECTIONS[0]);
+            let (section_name, id, dims) = SECTIONS.get(w.section).copied().unwrap_or(SECTIONS[0]);
             p["section"] = json!(id);
+            inp(w, "Section", section_name);
             for (k, label, default) in dims {
                 let key = format!("{id}_{k}");
                 let v = w.value(&key, default);
                 hint_row(ui, label, v, default);
-                match number(v) {
+                let shown = if v.trim().is_empty() { default.to_string() } else { v.clone() };
+                let v = v.clone();
+                inp(w, label, &shown);
+                match number(&v) {
                     Ok(Some(x)) => p[*k] = json!(x),
                     Ok(None) => p[*k] = json!(default.parse::<f64>().unwrap_or(0.0)),
                     Err(e) => w.error = Some(e),
@@ -775,17 +821,21 @@ fn calc_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
             let names: Vec<&str> = SUPPORTS.iter().map(|s| s.0).collect();
             choice_row(ui, "Held and loaded", "mold_support", &mut w.support, &names);
             p["support"] = json!(SUPPORTS.get(w.support).map_or("simple_point", |s| s.1));
+            inp(w, "Held and loaded", SUPPORTS.get(w.support).map_or("", |s| s.0));
             let metals: Vec<&str> = METALS.iter().map(|m| m.name).collect();
             choice_row(ui, "Material", "mold_metal", &mut w.metal, &metals);
             p["material"] = json!(METALS.get(w.metal).map_or("ss400", |m| m.id));
+            inp(w, "Material", METALS.get(w.metal).map_or("", |m| m.name));
         }
         "roller" => {
             let metals: Vec<&str> = METALS.iter().map(|m| m.name).collect();
             choice_row(ui, "Material", "mold_metal", &mut w.metal, &metals);
             p["material"] = json!(METALS.get(w.metal).map_or("ss400", |m| m.id));
+            inp(w, "Material", METALS.get(w.metal).map_or("", |m| m.name));
             let names: Vec<&str> = BEARINGS.iter().map(|b| b.0).collect();
             choice_row(ui, "Bearings", "mold_bearing", &mut w.bearing, &names);
             p["bearing"] = json!(BEARINGS.get(w.bearing).map_or("6204", |b| b.0));
+            inp(w, "Bearings", BEARINGS.get(w.bearing).map_or("6204", |b| b.0));
         }
         _ => {}
     }
@@ -805,6 +855,7 @@ fn calc_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
             w.values.insert((*k).to_string(), text.clone());
         }
         w.values.insert(key, text.clone());
+        inp(w, label, &text);
         match number(&text) {
             Ok(Some(x)) => p[*k] = json!(x),
             Ok(None) => {}
@@ -822,13 +873,283 @@ fn calc_page(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
     }
     if w.error.is_none() {
         match app.session.execute(cmd, &p) {
-            Ok(r) => lines(ui, &r),
+            Ok(r) => {
+                lines(ui, &r);
+                w.result = Some(r);
+                w.ran = w.inputs.clone();
+                report_button(app, ui, w);
+            }
             Err(e) => {
                 ui_kit::text(ui, &say(&e.to_string()), ui_kit::Text::Error("mold_error"));
             }
         }
     }
     error(ui, w);
+}
+
+/// The "Save the report (PDF)" button under a result.
+fn report_button(app: &mut SolveApp, ui: &mut egui::Ui, w: &mut MoldWindow) {
+    if ui.button(tr_label("Save the report (PDF)")).clicked() {
+        match report(app, w, &crate::draft2d_ui::chrono_free_date()) {
+            Ok((bytes, what)) => {
+                let name = crate::report_pdf::file_name(&app.session.doc.name, what);
+                crate::report_pdf::save(app, bytes, &name);
+            }
+            Err(e) => w.error = Some(e),
+        }
+    }
+}
+
+/// A number as the window shows it.
+fn shown(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 { format!("{}", v.round() as i64) } else { format!("{v}") }
+}
+
+/// The engine's notes for a report: in the UI's language, a "!" one a worry.
+fn report_notes(v: &Value) -> Vec<(String, bool)> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).take(40).map(|n| (say(n.trim_start_matches("! ")), n.starts_with('!'))).collect()
+}
+
+/// The part as a report picture from `eye`, each triangle coloured by `colour(k)`.
+fn part_scene(view: &MoldView, eye: solidcraft_engine::geom::Vec3, colour: &dyn Fn(usize) -> crate::report_pdf::Rgb) -> crate::report_pdf::Scene {
+    let mut s = crate::report_pdf::Scene { eye, ..Default::default() };
+    for (k, t) in view.tris.iter().enumerate().take(2_000_000) {
+        s.tris.push((*t, colour(k)));
+    }
+    s
+}
+
+/// The page's result as a PDF report (and a word for the file's name).
+fn report(app: &SolveApp, w: &MoldWindow, date: &str) -> Result<(Vec<u8>, &'static str), String> {
+    use crate::report_pdf::{ISO, Key, Mark, Report, rgb};
+    use solidcraft_engine::geom::Vec3;
+    let Some(r) = w.result.as_ref() else { return Err(tr_label("Run it first").to_string()) };
+    let subject = if app.session.doc.name.is_empty() { tr_label("Mold & Die").to_string() } else { app.session.doc.name.clone() };
+    let f = |k: &str| r[k].as_f64().unwrap_or(0.0);
+    let row = |label: &str, v: String| (tr_label(label).to_string(), v, false);
+    let inputs: Vec<(String, String, bool)> = w.ran.iter().map(|(a, b)| (a.clone(), b.clone(), false)).collect();
+    let view = app.session.mold_view.as_deref();
+    match w.page {
+        0 => {
+            let mut rep = Report::new(tr_label("Mold check report"), &subject, date);
+            rep.heading(tr_label("What went in"));
+            rep.rows(&inputs);
+            let a = &r["side_areas"];
+            let undercut = a["undercut"].as_f64().unwrap_or(0.0);
+            let notes = report_notes(&r["findings"]);
+            let level = if undercut > 1e-6 {
+                2
+            } else if notes.iter().any(|n| n.1) {
+                1
+            } else {
+                0
+            };
+            rep.heading(tr_label("Result"));
+            rep.verdict(
+                level,
+                tr_label(match level {
+                    0 => "PASS: the part moulds in a two-plate mold as it is",
+                    1 => "CAUTION: it moulds, but see the notes",
+                    _ => "UNDERCUTS: the part needs a slide, a lifter or a change",
+                }),
+            );
+            if let Some(v) = view
+                && let MoldShow::Check { sides } = &v.what
+            {
+                let colour = |k: usize| rgb(sides.get(k).and_then(|s| SIDE_COLOURS.get(*s as usize)).copied().unwrap_or(Color32::GRAY));
+                let key = Key {
+                    title: tr_label("Sides").to_string(),
+                    swatches: [(0, "Cavity side"), (1, "Core side"), (2, "No draft"), (3, "Undercut")]
+                        .iter()
+                        .map(|(i, l)| (rgb(SIDE_COLOURS[*i]), tr_label(l).to_string()))
+                        .collect(),
+                    ..Key::default()
+                };
+                rep.picture(&part_scene(v, ISO, &colour), 92.0, tr_label("Seen from above (the cavity side)"), Some(&key));
+                rep.picture(&part_scene(v, Vec3::new(1.0, -1.0, -1.0), &colour), 92.0, tr_label("Seen from below (the core side)"), Some(&key));
+            }
+            rep.rows(&[
+                row("Projected area", format!("{:.1} cm²", f("projected_area_cm2"))),
+                row("Volume", format!("{:.2} cm³", f("volume_cm3"))),
+                row("Weight", format!("{:.1} g", f("mass_g"))),
+                row(
+                    "Wall thickness (thinnest / mean / thickest)",
+                    format!(
+                        "{:.2} / {:.2} / {:.2} mm",
+                        r["wall"]["thinnest"].as_f64().unwrap_or(0.0),
+                        r["wall"]["mean"].as_f64().unwrap_or(0.0),
+                        r["wall"]["thickest"].as_f64().unwrap_or(0.0)
+                    ),
+                ),
+                row("Cavity side / core side", format!("{:.0} / {:.0} mm²", a["cavity"].as_f64().unwrap_or(0.0), a["core"].as_f64().unwrap_or(0.0))),
+                (
+                    tr_label("No draft / undercut").to_string(),
+                    format!("{:.0} / {undercut:.0} mm²", a["no_draft"].as_f64().unwrap_or(0.0)),
+                    undercut > 1e-6,
+                ),
+                row("Parting height", format!("{:.2} mm", f("parting"))),
+            ]);
+            rep.heading(tr_label("Notes"));
+            rep.notes(&notes);
+            Ok((rep.finish(), "mold-check-report"))
+        }
+        1 => {
+            let mut rep = Report::new(tr_label("Core and cavity report"), &subject, date);
+            rep.heading(tr_label("What went in"));
+            rep.rows(&inputs);
+            let size: Vec<String> = r["block"].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|v| format!("{v:.0}")).collect();
+            rep.heading(tr_label("Result"));
+            rep.rows(&[
+                row("Core:", r["core"].as_str().unwrap_or("").to_string()),
+                row("Cavity:", r["cavity"].as_str().unwrap_or("").to_string()),
+                row("Block", format!("{} mm", size.join(" × "))),
+            ]);
+            rep.notes(&[(tr_label("The block is the part's size grown by the shrinkage; the core is below the parting height, the cavity above. The mold opens along +Z.").to_string(), false)]);
+            Ok((rep.finish(), "core-cavity-report"))
+        }
+        2 => {
+            let die = r["process"] == "die_casting";
+            let mut rep = Report::new(tr_label(if die { "Die casting fill report" } else { "Injection fill report" }), &subject, date);
+            rep.heading(tr_label("What went in"));
+            rep.rows(&inputs);
+            let notes = report_notes(&r["notes"]);
+            let level = u8::from(notes.iter().any(|n| n.1));
+            rep.heading(tr_label("Result"));
+            rep.verdict(level, tr_label(if level == 0 { "PASS: no problems found in the estimate" } else { "CAUTION: see the notes" }));
+            let t = f("fill_time");
+            let mut rows = vec![
+                row("Fill time", if die { format!("{:.0} ms", t * 1000.0) } else { format!("{t:.2} s") }),
+                row(if die { "Casting pressure" } else { "Pressure to fill (at the gate)" }, format!("{:.0} MPa", f("pressure"))),
+                row("Longest flow", format!("{:.0} mm", f("flow_length"))),
+            ];
+            if let Some(g) = r["gate"].as_array() {
+                let g: Vec<String> = g.iter().filter_map(Value::as_f64).map(|v| format!("{v:.1}")).collect();
+                rows.push(row(
+                    "Gate at",
+                    format!(
+                        "X{} Y{} Z{}",
+                        g.first().cloned().unwrap_or_default(),
+                        g.get(1).cloned().unwrap_or_default(),
+                        g.get(2).cloned().unwrap_or_default()
+                    ),
+                ));
+            }
+            rows.push(row("Worked out on cubes of", format!("{:.2} mm", f("detail_mm"))));
+            rep.rows(&rows);
+            if let Some(v) = view
+                && let MoldShow::Fill { time, pressure, wall, fill_time, gate, last, welds, air, frozen, die, .. } = &v.what
+            {
+                let mean = |a: &[[f32; 3]], k: usize| a.get(k).map_or(f32::NAN, |c| (c[0] + c[1] + c[2]) / 3.0);
+                let range = |a: &[[f32; 3]]| {
+                    let lo = a.iter().flatten().copied().filter(|v| v.is_finite()).fold(f32::INFINITY, f32::min);
+                    let hi = a.iter().flatten().copied().filter(|v| v.is_finite()).fold(f32::NEG_INFINITY, f32::max);
+                    if lo.is_finite() && hi.is_finite() { (lo, hi.max(lo + 1e-6)) } else { (0.0, 1.0) }
+                };
+                let grey = (0.47, 0.47, 0.47);
+                let paint = |a: &[[f32; 3]], lo: f32, hi: f32, reversed: bool| -> Vec<crate::report_pdf::Rgb> {
+                    (0..v.tris.len())
+                        .map(|k| {
+                            let m = mean(a, k);
+                            if m.is_finite() {
+                                let f = (m - lo) / (hi - lo);
+                                rgb(ramp(if reversed { 1.0 - f } else { f }))
+                            } else {
+                                grey
+                            }
+                        })
+                        .collect()
+                };
+                let by = |cols: Vec<crate::report_pdf::Rgb>| move |k: usize| cols.get(k).copied().unwrap_or(grey);
+                let marked = |mut s: crate::report_pdf::Scene| {
+                    for q in welds.iter().take(400) {
+                        s.marks.push((*q, Mark::Dot((0.59, 0.16, 0.78), 0.8)));
+                    }
+                    for q in air.iter().take(60) {
+                        s.marks.push((*q, Mark::Ring((0.86, 0.12, 0.12), 1.6)));
+                    }
+                    if !*die {
+                        for q in frozen.iter().take(200) {
+                            s.marks.push((*q, Mark::Cross((0.1, 0.75, 0.95))));
+                        }
+                    }
+                    s.marks.push((*last, Mark::Label((1.0, 0.0, 0.78), tr_label("Fills last").to_string())));
+                    s.marks.push((*gate, Mark::Label((1.0, 0.55, 0.0), tr_label("Gate").to_string())));
+                    s
+                };
+                let ms = *fill_time < 0.2;
+                let key = Key {
+                    title: tr_label("When it fills").to_string(),
+                    lo: 0.0,
+                    hi: if ms { fill_time * 1000.0 } else { *fill_time },
+                    unit: if ms { "ms".into() } else { "s".into() },
+                    decimals: if ms { 0 } else { 2 },
+                    foot: vec![tr_label("Purple dots: weld lines").to_string(), tr_label("Red rings: air traps").to_string()],
+                    ..Key::default()
+                };
+                rep.picture(
+                    &marked(part_scene(v, ISO, &by(paint(time, 0.0, (*fill_time as f32).max(1e-9), false)))),
+                    100.0,
+                    tr_label("The order it fills in, from the gate"),
+                    Some(&key),
+                );
+                let (plo, phi) = range(pressure);
+                let key =
+                    Key { title: tr_label("Pressure").to_string(), lo: 0.0, hi: f64::from(phi), unit: "MPa".into(), decimals: 1, ..Key::default() };
+                rep.picture(
+                    &part_scene(v, ISO, &by(paint(pressure, plo.min(0.0), phi, false))),
+                    92.0,
+                    tr_label("The pressure at the end of the fill"),
+                    Some(&key),
+                );
+                let (wlo, whi) = range(wall);
+                let key = Key {
+                    title: tr_label("Wall thickness").to_string(),
+                    lo: f64::from(wlo),
+                    hi: f64::from(whi),
+                    unit: "mm".into(),
+                    decimals: 2,
+                    reversed: true,
+                    ..Key::default()
+                };
+                rep.picture(&part_scene(v, ISO, &by(paint(wall, wlo, whi, true))), 92.0, tr_label("Wall thickness: thin walls red"), Some(&key));
+            }
+            rep.heading(tr_label("Notes"));
+            let mut notes = notes;
+            notes.push((tr_label("An estimate to compare gates and walls, not a full mold-filling simulation.").to_string(), false));
+            rep.notes(&notes);
+            Ok((rep.finish(), "fill-report"))
+        }
+        _ => {
+            let (name, _, _) = CALCS.get(w.calc).copied().unwrap_or(CALCS[0]);
+            let mut rep = Report::new(tr_label(name), &subject, date);
+            rep.heading(tr_label("What went in"));
+            rep.rows(&inputs);
+            rep.heading(tr_label("Result"));
+            let lines: Vec<(String, String, String)> = r["lines"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(60)
+                .map(|l| {
+                    (
+                        tr_label(l["label"].as_str().unwrap_or("")).to_string(),
+                        format!("{} {}", shown(l["value"].as_f64().unwrap_or(0.0)), l["unit"].as_str().unwrap_or("")),
+                        l["how"].as_str().unwrap_or("").to_string(),
+                    )
+                })
+                .collect();
+            rep.worked(&lines);
+            let notes = report_notes(&r["notes"]);
+            if notes.iter().any(|n| n.1) {
+                rep.verdict(1, tr_label("CAUTION: see the notes"));
+            }
+            if !notes.is_empty() {
+                rep.heading(tr_label("Notes"));
+                rep.notes(&notes);
+            }
+            Ok((rep.finish(), "calculation"))
+        }
+    }
 }
 
 const DETAIL: [usize; 3] = [150_000, 400_000, 1_000_000];
@@ -1055,6 +1376,22 @@ mod tests {
             assert!(!r["lines"].as_array().unwrap().is_empty(), "{kind}");
         }
         assert_eq!(number("12.5 mm"), Ok(Some(12.5)));
+        // The reports: the check, the fill and a calculator, each a PDF with its numbers.
+        let mut w = MoldWindow::new(0);
+        w.inputs = vec![("Part".into(), "Body1".into())];
+        run(&mut app, &mut w, "mold.check", json!({"body": "Body1"}));
+        let (pdf, _) = report(&app, &w, "2026-12-14").unwrap();
+        let t = String::from_utf8_lossy(&pdf);
+        assert!(t.contains("(Mold check report)") && t.contains("(Body1)") && t.contains("(Cavity side)"), "check report");
+        let mut w = MoldWindow::new(2);
+        run(&mut app, &mut w, "mold.flow", json!({"body": "Body1", "material": "pp", "detail": 50000}));
+        let (pdf, _) = report(&app, &w, "2026-12-14").unwrap();
+        let t = String::from_utf8_lossy(&pdf);
+        assert!(t.contains("(Injection fill report)") && t.contains("(Gate)") && t.contains("(When it fills)"), "fill report");
+        let mut w = MoldWindow::new(3);
+        w.result = Some(app.run("mold.calc", json!({"kind": "bolt", "size": "M10", "grade": "10.9"})).unwrap());
+        let (pdf, _) = report(&app, &w, "2026-12-14").unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains("(Injection clamping force)"), "the calculator's name heads its report");
         assert!(number("abc").is_err());
         assert_eq!(number(""), Ok(None));
     }
