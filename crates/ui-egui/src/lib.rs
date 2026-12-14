@@ -95,6 +95,7 @@ mod look_at_tests;
 #[cfg(test)]
 mod manage_dialogs_tests;
 mod material_card_review;
+mod frame_ui;
 mod material_cost;
 mod mold_ui;
 pub mod relation_bar;
@@ -444,6 +445,9 @@ pub struct SolveApp {
     /// The MOLD tab's window, when open, and how the 3D view shows a mold check or fill.
     pub mold: Option<mold_ui::MoldWindow>,
     pub mold_show: mold_ui::MoldShowOptions,
+    /// The Frame Stress window, when open, and how the view shows the frame worked out.
+    pub frame_window: Option<frame_ui::FrameWindow>,
+    pub frame_show: frame_ui::FrameShow,
     /// The web AI assistant's panel and conversation.
     pub ai_web: ai_web::AiWeb,
     /// Context menus, rename box and Properties window.
@@ -619,6 +623,8 @@ impl SolveApp {
             material_cost: None,
             mold: None,
             mold_show: Default::default(),
+            frame_window: None,
+            frame_show: Default::default(),
             ai_web: Default::default(),
             menu: context_menu::MenuState::default(),
             gesture: mouse_gesture::State::default(),
@@ -1042,6 +1048,11 @@ impl SolveApp {
             if let Some(item) = context_menu::items(self, &target).into_iter().find(|item| item.id == "ui.moveOccurrence") {
                 context_menu::run_item(self, &item, egui::Pos2::ZERO);
             }
+            return;
+        }
+        if id == "frame.analyze" {
+            self.frame_window = Some(frame_ui::FrameWindow::new());
+            self.home.open = false;
             return;
         }
         if let Some(w) = mold_ui::MoldWindow::for_command(id) {
@@ -2104,6 +2115,7 @@ impl SolveApp {
         material_card_review::show(self, ui.ctx());
         material_cost::show(self, ui.ctx());
         mold_ui::show(self, ui.ctx());
+        frame_ui::show(self, ui.ctx());
         ai_web::show(self, ui.ctx());
         recovery_ui::show(self, ui.ctx());
         stand_up::show(self, ui.ctx());

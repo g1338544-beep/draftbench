@@ -4252,6 +4252,7 @@ fn circle_of(pts: &[Vec3]) -> Option<(f64, bool)> {
 
 fn overlays(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     crate::mold_ui::overlay(app, painter, proj);
+    crate::frame_ui::overlay(app, painter, proj);
     let t = Tokens::get();
     let st = crate::open_meshing::shown_world(app);
     // Owner: an edge picked with no command open says its size in the lower right (NX's quick

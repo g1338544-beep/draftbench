@@ -312,7 +312,7 @@ pub const SECTIONS: &[Section] = &[
         promoted: 6,
         ids: &["mold.calc", "mold.ribbon.die_force", "mold.ribbon.blanking", "mold.ribbon.bending", "mold.ribbon.drawing", "mold.ribbon.strip"],
     },
-    Section { tab: "MOLD", panel: "MACHINE", promoted: 4, ids: &["calc.machine", "mold.ribbon.roller", "mold.ribbon.conveyor", "mold.ribbon.bolt"] },
+    Section { tab: "MOLD", panel: "MACHINE", promoted: 5, ids: &["frame.analyze", "calc.machine", "mold.ribbon.roller", "mold.ribbon.conveyor", "mold.ribbon.bolt"] },
     Section { tab: "VIEW", panel: "SELECT", promoted: 0, ids: &[] },
     Section {
         tab: "SKETCH",
