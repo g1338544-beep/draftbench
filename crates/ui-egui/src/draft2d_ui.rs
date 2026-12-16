@@ -4272,7 +4272,7 @@ fn clamps_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label("   Clamps");
-        if ui.selectable_label(app.draft2d.cam_clamps.is_none(), "Auto").on_hover_text("Put clear of the moves, two on each long side").clicked()
+        if ui.selectable_label(app.draft2d.cam_clamps.is_none(), "Auto").on_hover_text("Try both opposing side pairs with cutter and holder clearance").clicked()
             && app.draft2d.cam_clamps.is_some()
         {
             app.draft2d.cam_clamps = None;
@@ -4351,6 +4351,13 @@ fn clamps_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
         });
     }
     if let Some(st) = app.draft2d.sim.as_ref() {
+        if let Some(f) = &st.fixture && f.vise.is_none() {
+            if f.clamps.is_empty() {
+                ui.colored_label(egui::Color32::from_rgb(230, 70, 60), "NO CLAMPS — no setup verified. Review stock, tools and holding before use.");
+            } else if app.draft2d.cam_clamps.as_ref().is_some_and(|v| v.len() != f.clamps.len()) {
+                ui.colored_label(egui::Color32::from_rgb(230, 70, 60), "Some manual clamps could not reach a slot. Review the setup.");
+            }
+        }
         let hits = st.fixture_alarm_count();
         if hits > 0 {
             ui.colored_label(egui::Color32::from_rgb(220, 70, 60), format!("   {hits} moves hit the setup: see the alarms, move the clamps"));
@@ -4586,6 +4593,10 @@ fn auto_cam3d(app: &mut SolveApp) {
     // first when the page is empty (the holes are drilled from them).
     if app.session.doc.draft2d.entities.is_empty() {
         from_model(app, "top");
+        if app.session.doc.draft2d.entities.is_empty() {
+            say(app, "Auto CAM stopped: no top-view geometry. Check the import and visible bodies.");
+            return;
+        }
     }
     let Some(r) = run(app, "cam.auto3d", json!({"material": material})) else {
         return;
@@ -4596,7 +4607,8 @@ fn auto_cam3d(app: &mut SolveApp) {
     for l in r["summary"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         say(app, format!("  {l}"));
     }
-    if let Some(g) = run(app, "cam.gcode", json!({})) {
+    let hold = if app.draft2d.cam_hold == crate::draft2d_sim::Hold::Clamps { "clamps" } else { "vise" };
+    if let Some(g) = run(app, "cam.gcode", json!({"hold": hold})) {
         app.draft2d.cam_code = g["gcode"].as_str().map(str::to_string);
         take_checks(app, &g["checks"]);
         take_setup(app, &g);
@@ -4609,8 +4621,11 @@ fn auto_cam3d(app: &mut SolveApp) {
         );
         // Straight into the simulation, standing still with every tool path shown in its
         // tool's colour: a check before anything moves; Run plays it.
-        if crate::draft2d_sim::start(app).is_ok()
-            && let Some(st) = app.draft2d.sim.as_mut()
+        if let Err(e) = crate::draft2d_sim::start_generated(app, &g) {
+            say(app, format!("CAM preview failed: {e}"));
+            return;
+        }
+        if let Some(st) = app.draft2d.sim.as_mut()
         {
             st.view3d = true;
             st.speed = 100.0;
