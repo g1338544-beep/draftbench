@@ -1021,55 +1021,120 @@ impl Fixture {
         f
     }
 
-    /// Where the clamps go left to itself: on the two long sides, two on each, each in the place
-    /// along its half of the side that keeps clearest of the moves.
+    /// Cutter-only compatibility entry point. The interactive simulator also supplies the holder.
     pub fn auto_specs(&self, segs: &[Seg], radius: &dyn Fn(u32) -> f64) -> Vec<ClampSpec> {
-        // Moves low enough to meet a clamp (its nut stands 28 over the top).
-        let low: Vec<&Seg> = segs.iter().filter(|s| s.a[2].min(s.b[2]) < self.top + 30.0).take(200_000).collect();
+        self.auto_specs_with_tool(segs, &|t| (radius(t), 0.0, 0.0))
+    }
+
+    /// Return a complete opposing set or no recommendation. Test the installed
+    /// geometry after slot snapping, including rapids and the end of long programs.
+    pub fn auto_specs_with_tool(&self, segs: &[Seg], tool: &dyn Fn(u32) -> (f64, f64, f64)) -> Vec<ClampSpec> {
+        let mut tools = std::collections::HashMap::new();
+        let mut low = Vec::new();
+        for s in segs {
+            let z = s.a[2].min(s.b[2]);
+            if z > self.top + 28.0 {
+                continue;
+            }
+            let (r, stick, holder) = *tools.entry(s.tool).or_insert_with(|| tool(s.tool));
+            if !r.is_finite() || r <= 0.0 || !stick.is_finite() || stick < 0.0 || !holder.is_finite() || holder < 0.0 {
+                return Vec::new();
+            }
+            low.push((s, z, r, stick, holder));
+        }
         let clearance = |boxes: &[([f64; 3], [f64; 3], &str)]| {
-            let mut best = f64::INFINITY;
-            for s in &low {
-                let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
-                let zmin = s.a[2].min(s.b[2]);
-                for (blo, bhi, _) in boxes {
-                    if zmin >= bhi[2] {
+            let mut best = 15.0_f64;
+            // Square straps: the union of their overlapping pieces is a rectangle.
+            let mut bounds: Vec<([f64; 3], [f64; 3])> = Vec::new();
+            for &(lo, hi, name) in boxes {
+                if name == "clamp" && let Some((a, b)) = bounds.first_mut() {
+                        for k in 0..2 {
+                            a[k] = a[k].min(lo[k]);
+                            b[k] = b[k].max(hi[k]);
+                        }
+                        continue;
+                }
+                bounds.push((lo, hi));
+            }
+            for &(s, z, r, stick, holder) in &low {
+                let a = Vec2::new(s.a[0], s.a[1]);
+                let b = Vec2::new(s.b[0], s.b[1]);
+                for &(lo, hi) in &bounds {
+                    if z > hi[2] {
                         continue;
                     }
-                    let d = seg_rect(a, b, Vec2::new(blo[0], blo[1]), Vec2::new(bhi[0], bhi[1])) - radius(s.tool);
-                    best = best.min(d);
+                    let reach = if z + stick <= hi[2] { r.max(holder) } else { r };
+                    let pad = reach + best;
+                    if a.x.max(b.x) < lo[0] - pad || a.x.min(b.x) > hi[0] + pad
+                        || a.y.max(b.y) < lo[1] - pad || a.y.min(b.y) > hi[1] + pad
+                    {
+                        continue;
+                    }
+                    let gap = seg_rect(a, b, Vec2::new(lo[0], lo[1]), Vec2::new(hi[0], hi[1])) - reach;
+                    if gap <= 1e-6 {
+                        return None;
+                    }
+                    best = best.min(gap);
                 }
             }
-            best
+            Some(best)
         };
-        let sides = if self.y1 - self.y0 > (self.x1 - self.x0) * 1.2 { [Side::Left, Side::Right] } else { [Side::Front, Side::Back] };
-        let mut out = Vec::new();
-        for side in sides {
-            let len = self.side_len(side);
-            let step = (len / 60.0).max(2.0);
-            for (from, to) in [(20.0f64.min(len / 4.0), len / 2.0), (len / 2.0, len - 20.0f64.min(len / 4.0))] {
-                let mut best: Option<(ClampSpec, f64)> = None;
-                let mut x = from;
-                while x <= to + 1e-9 {
+        let mut pairs = [[Side::Front, Side::Back], [Side::Left, Side::Right]];
+        if self.y1 - self.y0 > self.x1 - self.x0 {
+            pairs.reverse();
+        }
+        'pair: for sides in pairs {
+            let mut out = Vec::new();
+            let mut occupied: Vec<Clamp> = Vec::new();
+            for side in sides {
+                let len = self.side_len(side);
+                if !len.is_finite() || len < 48.0 {
+                    continue 'pair;
+                }
+                let mut candidates = Vec::new();
+                let mut seen = Vec::new();
+                for i in 0..=60 {
+                    let x = STRAP_HW + (len - 2.0 * STRAP_HW) * i as f64 / 60.0;
                     let spec = ClampSpec { side, along: x, angle: 0.0 };
-                    if let Some(c) = self.clamp_from(spec) {
-                        let one = Fixture { clamps: vec![c], parallels: Vec::new(), vise: None, ..self.clone() };
-                        let c = clearance(&one.boxes());
-                        // Prefer clear, then near the middle of the half.
-                        let score = c.min(15.0) - (x - (from + to) / 2.0).abs() * 0.001;
-                        if best.is_none_or(|b| score > b.1) {
-                            best = Some((spec, score));
+                    let Some(c) = self.clamp_from(spec) else { continue };
+                    if seen.contains(&c) {
+                        continue;
+                    }
+                    seen.push(c);
+                    if occupied.iter().any(|other| other.nose.dist(c.nose) <= 24.0) {
+                        continue;
+                    }
+                    let one = Fixture { clamps: vec![c], parallels: Vec::new(), vise: None, ..self.clone() };
+                    if let Some(gap) = clearance(&one.boxes()) {
+                        let at = match side {
+                            Side::Front | Side::Back => c.nose.x - self.x0,
+                            Side::Left | Side::Right => c.nose.y - self.y0,
+                        };
+                        candidates.push((ClampSpec { along: at, ..spec }, c, gap));
+                    }
+                }
+                let mut best = None;
+                let mut score = f64::NEG_INFINITY;
+                for &(a, ca, ga) in &candidates {
+                    for &(b, cb, gb) in &candidates {
+                        if a.along >= len / 2.0 || b.along <= len / 2.0 || b.along - a.along <= 24.0 {
+                            continue;
+                        }
+                        let penalty = (a.along - len * 0.25).abs() + (b.along - len * 0.75).abs();
+                        let rank = ga.min(gb) - penalty * 0.001;
+                        if rank > score {
+                            score = rank;
+                            best = Some(([a, b], [ca, cb]));
                         }
                     }
-                    x += step;
                 }
-                if let Some((spec, _)) = best
-                    && !out.iter().any(|o: &ClampSpec| o.side == spec.side && self.clamp_from(*o) == self.clamp_from(spec))
-                {
-                    out.push(spec);
-                }
+                let Some((specs, clamps)) = best else { continue 'pair };
+                out.extend(specs);
+                occupied.extend(clamps);
             }
+            return out;
         }
-        out
+        Vec::new()
     }
 
     /// Every move that would hit the setup: the tool (`r`, `stick` out of its holder) or its
@@ -1089,7 +1154,7 @@ impl Fixture {
             let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
             let zmin = s.a[2].min(s.b[2]);
             let low = if s.a[2] <= s.b[2] { a } else { b };
-            if zmin > 40.0 {
+            if zmin > (self.top + 28.0).max(40.0) {
                 continue;
             }
             for (blo, bhi, what) in &boxes {
@@ -1115,6 +1180,32 @@ impl Fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_auto_clamps_when_only_the_holder_hits_on_the_last_move() {
+        let f = Fixture::bare(Vec2::ZERO, Vec2::new(180.0, 140.0), -12.0, 0.0);
+        let mut s = read("T01 M06\nG00 X90. Y70. Z50.\n", SimKind::Mill, &machine()).segs[0];
+        s.a = [90.0, 70.0, 20.0];
+        s.b = s.a;
+        let mut moves = vec![s; 200_000];
+        assert_eq!(f.auto_specs_with_tool(&moves, &|_| (2.0, 35.0, 12.0)).len(), 4);
+        s.a[2] = -30.0;
+        s.b = s.a;
+        moves.push(s);
+        assert!(f.auto_specs_with_tool(&moves, &|_| (2.0, 35.0, 200.0)).is_empty());
+    }
+
+    #[test]
+    fn blocked_front_edge_uses_opposing_sides_or_declines() {
+        let f = Fixture::bare(Vec2::ZERO, Vec2::new(220.0, 180.0), -12.0, 0.0);
+        let mut s = read("T01 M06\nG00 X90. Y70. Z50.\n", SimKind::Mill, &machine()).segs[0];
+        s.a = [0.0, 0.0, 1.0];
+        s.b = [220.0, 0.0, 1.0];
+        let specs = f.auto_specs(&[s], &|_| 3.0);
+        assert_eq!(specs.len(), 4);
+        assert!(specs.iter().all(|c| matches!(c.side, Side::Left | Side::Right)));
+        assert!(f.auto_specs(&[s], &|_| 300.0).is_empty());
+    }
 
     fn machine() -> CamMachine {
         CamMachine::default()
