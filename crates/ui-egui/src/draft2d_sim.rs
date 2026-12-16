@@ -133,9 +133,14 @@ pub fn active(app: &SolveApp) -> bool {
 pub fn start(app: &mut SolveApp) -> Result<(), String> {
     let hold = if app.draft2d.cam_hold == Hold::Clamps { "clamps" } else { "vise" };
     let r = app.run("cam.gcode", json!({"hold": hold})).map_err(|e| e.to_string())?;
-    let code = r["gcode"].as_str().unwrap_or_default().to_string();
+    start_generated(app, &r)
+}
+
+/// Reuse the exact checked program, including its workholding origin.
+pub(crate) fn start_generated(app: &mut SolveApp, r: &Value) -> Result<(), String> {
+    let code = r["gcode"].as_str().filter(|v| !v.trim().is_empty()).ok_or("No program to simulate")?;
     let ops: Vec<_> = app.session.doc.draft2d.cam.iter().filter(|o| o.enabled).cloned().collect();
-    start_with(app, &code, &r, ops)
+    start_with(app, code, r, ops)
 }
 
 /// How far the stock's top stands over Z0: as set up, else the deepest facing.
@@ -144,15 +149,22 @@ fn stock_top(r: &Value, ops: &[cam2d::CamOp]) -> f64 {
 }
 
 impl SimState {
+    fn fixture_tool(&self, number: u32) -> (f64, f64, f64) {
+        let c = self.cutter(number);
+        let lib = self.tools.iter().find(|x| x.number == number);
+        (c.r, lib.map_or(40.0, |x| x.stickout), lib.map_or(25.0, |x| x.holder_diameter / 2.0))
+    }
+
+    fn auto_fixture(&self, lo: Vec2, hi: Vec2, bottom: f64, top: f64) -> cam_sim::Fixture {
+        let f = cam_sim::Fixture::bare(lo, hi, bottom, top);
+        let specs = f.auto_specs_with_tool(&self.sim.segs, &|t| self.fixture_tool(t));
+        cam_sim::Fixture::with_clamps(&self.sim.segs, &|t| self.cutter(t).r, lo, hi, bottom, top, &specs)
+    }
+
     /// The setup the stock is held in, and every move that would hit it.
     pub(crate) fn set_fixture(&mut self, fx: cam_sim::Fixture) {
         let (lo, hi) = (Vec2::new(fx.x0, fx.y0), Vec2::new(fx.x1, fx.y1));
-        let tool = |t: u32| {
-            let c = self.cutter(t);
-            let lib = self.tools.iter().find(|x| x.number == t);
-            (c.r, lib.map_or(40.0, |x| x.stickout), lib.map_or(25.0, |x| x.holder_diameter / 2.0))
-        };
-        self.fx_alarms = fx.check(&self.sim.segs, &tool, (lo, hi));
+        self.fx_alarms = fx.check(&self.sim.segs, &|t| self.fixture_tool(t), (lo, hi));
         self.fixture = Some(fx);
         self.dirty = true;
     }
@@ -164,7 +176,7 @@ impl SimState {
         let radius = |t: u32| self.cutter(t).r;
         let fx = match specs {
             Some(specs) => cam_sim::Fixture::with_clamps(&self.sim.segs, &radius, lo, hi, old.bottom, old.top, specs),
-            None => cam_sim::Fixture::place(&self.sim.segs, &radius, lo, hi, old.bottom, old.top),
+            None => self.auto_fixture(lo, hi, old.bottom, old.top),
         };
         self.set_fixture(fx);
     }
@@ -177,8 +189,7 @@ impl SimState {
     /// Where the clamps are now, as they would be put by hand.
     pub(crate) fn clamp_specs(&self) -> Vec<cam_sim::ClampSpec> {
         let Some(f) = self.fixture.as_ref() else { return Vec::new() };
-        let radius = |t: u32| self.cutter(t).r;
-        f.auto_specs(&self.sim.segs, &radius)
+        f.auto_specs_with_tool(&self.sim.segs, &|t| self.fixture_tool(t))
     }
 }
 
@@ -387,7 +398,7 @@ fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>)
                 } else if let Some(specs) = &app.draft2d.cam_clamps {
                     cam_sim::Fixture::with_clamps(&st.sim.segs, &radius, slo, shi, stock.bottom, top, specs)
                 } else {
-                    cam_sim::Fixture::place(&st.sim.segs, &radius, slo, shi, stock.bottom, top)
+                    st.auto_fixture(slo, shi, stock.bottom, top)
                 };
                 st.set_fixture(fx);
             }
