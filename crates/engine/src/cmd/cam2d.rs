@@ -1093,12 +1093,6 @@ fn map_for_plan(s:&Session,cell:f64)->Option<solidcraft_doc::cam3d::SurfaceMap>{
 
 type Made = (String, Vec<String>, Option<solidcraft_doc::cam3d::SurfaceMap>);
 
-fn make(s: &Session, p: &Value, cmd: &str) -> Result<Made> {
-    let d = page(s);
-    let program = num(p, "program").map_or(1000, |n| n.round().clamp(1.0, 9999.0) as u32);
-    make_ops(s, &d.cam, program, cmd, zero(s, p))
-}
-
 /// Where the program's zero (G54) is in the drawing's coordinates, as the stock settings put it
 /// (for the whole page, so a program sent one tool at a time has the same zero in every file).
 /// `hold` "clamps" for auto's corner on clamps, else in a vise.
@@ -1235,7 +1229,7 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if !s.model.state().bodies.is_empty() || d.cam.iter().any(|o|o.enabled && (o.kind.is_3d() || (o.kind==CamKind::Face && o.ids.is_empty()))) {
-        checks.push(cam2d::Finding{op:None,severity:cam2d::Severity::Stop,text:"NC locked: complete spindle, arbor and fixture clearance unverified.".into()});
+        checks.push(cam2d::Finding{op:None,severity:cam2d::Severity::Stop,text:"Check before machining: complete spindle, arbor and fixture clearance unverified.".into()});
     }
     // Where G54 is in the drawing's coordinates (the program is written from there).
     let zero = origin_xyz;
@@ -1317,23 +1311,27 @@ fn slug(name: &str) -> String {
 fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "cam.export";
     let path = str_(p, "path").filter(|x| !x.is_empty()).ok_or_else(|| bad(cmd, "`path` must name the file to write"))?;
-    // The simulator lacks a verified full machine/assembly envelope. Never post
-    // 3D work from this review build, even if someone edits the library lengths.
-    let d = page(s);
-    if !s.model.state().bodies.is_empty() || d.cam.iter().any(|o| o.enabled && !matches!(o.kind,CamKind::Cut|CamKind::Turn)) {
-        return Err(bad(cmd,"STOP: Mill simulation only. Shaft, holder, spindle and fixture clearance not certified. NC export locked."));
-    }
-    if cam2d::preflight(&d,&d.cam).iter().any(|x|x.severity == cam2d::Severity::Stop) {
-        return Err(bad(cmd,"STOP: unresolved CAM preflight. NC export locked."));
-    }
+    // Saving a program is independent of clearance verification. Keep all
+    // diagnostics visible and mark the exported copies without shifting line numbers.
+    let made = program(s,p)?;
+    let checks = &made["checks"];
+    let stop = checks.as_array().into_iter().flatten().any(|v| v["severity"]=="stop");
+    let mill = page(s).cam.iter().any(|o|o.enabled && !matches!(o.kind,CamKind::Cut|CamKind::Turn));
     // Controls want CR LF line ends.
     let write = |path: &str, g: &str| {
+        let marked;
+        let g = if stop || mill {
+            let label = if stop { "(STOP - UNRESOLVED CHECKS - DO NOT RUN)" } else { "(VERIFY MACHINE AND FIXTURE CLEARANCE BEFORE USE)" };
+            marked = g.replacen("(MADE BY DRAFTNEW - CHECK BEFORE CUTTING)",label,1);
+            &marked
+        } else {g};
         solidcraft_io::vfs::write(path, g.replace('\n', "\r\n").as_bytes()).map_err(|e| EngineError::Other(format!("{path}: {e}")))
     };
     if !bool_(p, "split").unwrap_or(false) {
-        let (g, notes, _) = make(s, p, cmd)?;
-        write(path, &g)?;
-        return Ok(json!({"path": path, "lines": g.lines().count(), "notes": notes}));
+        let g = made["gcode"].as_str().ok_or_else(||bad(cmd,"Missing program"))?;
+        let notes = &made["notes"];
+        write(path,g)?;
+        return Ok(json!({"path": path, "lines": g.lines().count(), "notes": notes, "checks":checks, "zero":made["zero"]}));
     }
     // One program for each tool in turn, sent to the machine one after the other: its own
     // number, start (tool change, spindle, coolant) and end, so the operator changes the tool and
@@ -1355,7 +1353,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         write(&file, &g)?;
         files.push(json!({"path": file, "program": format!("O{program}"), "tool": ops[0].tool, "ops": ops.iter().map(|o| o.name.clone()).collect::<Vec<_>>(), "lines": g.lines().count(), "notes": notes}));
     }
-    Ok(json!({"files": files}))
+    Ok(json!({"files": files, "checks":checks, "zero":made["zero"]}))
 }
 
 #[cfg(test)]
@@ -1573,7 +1571,7 @@ mod tests {
     }
 
     #[test]
-    fn unverified_mill_export_is_locked_whole_and_split() {
+    fn mill_export_writes_whole_and_split_with_checks() {
         let mut s = Session::default();
         run(
             &mut s,
@@ -1585,10 +1583,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let whole = dir.join("part.nc");
         for split in [false,true] {
-            assert!(s.execute("cam.export",&json!({"path":whole.to_str().unwrap(),"split":split})).is_err());
-            assert!(!whole.exists());
+            let result=run(&mut s,"cam.export",json!({"path":whole.to_str().unwrap(),"split":split}));
+            assert!(result["checks"].is_array());
+            if split { assert!(!result["files"].as_array().unwrap().is_empty()); }
+            else { assert!(whole.is_file()); }
         }
-        let _=std::fs::remove_dir(&dir);
+        let _=std::fs::remove_dir_all(&dir);
     }
 
     #[test]

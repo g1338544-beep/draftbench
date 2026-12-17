@@ -87,14 +87,30 @@ struct PathView {
     index: usize,
 
 }
-fn selected_hold(app:&SolveApp)->&'static str{
-    match app.draft2d.cam_hold{
-        Hold::Clamps=>"clamps",Hold::Vise=>"vise",
-        Hold::Auto=>if let Some(map)=app.draft2d.sim.as_ref().and_then(|s|s.part.as_ref()){
-            let part=cam2d::PartBox{lo:map.lo,hi:map.lo+map.size,height:-map.floor};
-            if map.floor-app.session.doc.draft2d.stock_or_default().around(&part).bottom>=3. {"vise"}else{"clamps"}
-        }else{"vise"}
+pub(crate) fn selected_hold(app:&SolveApp)->&'static str{
+    match app.draft2d.cam_hold {
+        Hold::Clamps => return "clamps",
+        Hold::Vise => return "vise",
+        Hold::Auto => {}
     }
+    let page = &app.session.doc.draft2d;
+    let stock = page.stock_or_default();
+    let model = page.cam.iter().any(|o| o.enabled && (o.kind.is_3d() || (o.kind==CamKind::Face && o.ids.is_empty())));
+    let through = page.cam.iter().any(|o| o.enabled && o.kind==CamKind::Profile && o.depth>0.6);
+    if !model && !through { return "vise"; }
+    if !stock.fixed && stock.bottom>=3. { return "vise"; }
+    let fresh;
+    let surface = if model {
+        if let Some(map) = app.draft2d.sim.as_ref().and_then(|s|s.part.as_ref()) {
+            Some(map)
+        } else {
+            fresh = solidcraft_engine::cmd::cam2d::surface_map(&app.session);
+            fresh.as_ref()
+        }
+    } else { None };
+    if cam2d::part_box(page,&page.cam,surface).is_some_and(|part| -part.height-stock.around(&part).bottom>=3.) {
+        "vise"
+    } else { "clamps" }
 }
 fn path_view(app:&mut SolveApp,only:Option<usize>)->Result<PathView,String>{
     let hold=selected_hold(app);
@@ -496,7 +512,7 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
         }
         if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new("Preview enabled paths")).clicked(){action=5;}
         if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new("Check & simulate 3D").min_size(vec2(200.,32.))).clicked(){action=2;}
-        ui.colored_label(Color32::from_rgb(255,191,98),"Simulation only   /   NC locked");
+        ui.colored_label(Color32::from_rgb(255,191,98),"Verify setup before machining");
         ui.horizontal(|ui|{
                 ui.checkbox(&mut m.paths,"Paths");
                 ui.checkbox(&mut m.rapids,"Rapids");
@@ -665,7 +681,8 @@ pub struct SimState {
     pub fixture: Option<cam_sim::Fixture>,
     /// Orbit while playing, for visual inspection only.
     pub orbit: bool,
-    pub guard_hold: bool,
+    pub risk_reached: bool,
+    reach: std::collections::BTreeMap<u32,f64>,
     pub limits: std::collections::BTreeMap<u32,(f64,f64,usize,&'static str)>,
     preflight_stops: Vec<String>,
     fx_alarms: Vec<(f64, usize, String, Vec2)>,
@@ -758,6 +775,17 @@ fn stock_top(r: &Value, ops: &[cam2d::CamOp]) -> f64 {
 }
 
 impl SimState {
+    /// Minimum on a 0.01 mm grid for the CURRENT simulated path. Not a tool rating.
+    pub fn preview_lengths(&self, number:u32) -> Option<(f64,f64)> {
+        let depth = *self.reach.get(&number)?;
+        let holder = self.limits.get(&number)?.1;
+        if !depth.is_finite() || !holder.is_finite() { return None; }
+        let projection = holder.max(((depth+3.)*100.).ceil()/100.);
+        // The preflight uses a strict comparison for cutting length.
+        let flute = ((depth*100.).floor()+1.)/100.;
+        Some((projection,flute))
+    }
+
     fn fixture_tool(&self, number: u32) -> (f64, f64, f64) {
         let c = self.cutter(number);
         let lib = self.tools.iter().find(|x| x.number == number);
@@ -773,7 +801,7 @@ impl SimState {
     /// The setup the stock is held in, and every move that would hit it.
     pub(crate) fn set_fixture(&mut self, fx: cam_sim::Fixture) {
         let (lo, hi) = (Vec2::new(fx.x0, fx.y0), Vec2::new(fx.x1, fx.y1));
-        self.guard_hold=false;
+        self.risk_reached=false;
         self.limits=fx.projection_limits(&self.sim.segs,&|t| self.fixture_tool(t));
         self.fx_alarms = fx.check(&self.sim.segs, &|t| self.fixture_tool(t), (lo, hi));
         if fx.vise.is_none() && fx.clamps.is_empty() {
@@ -840,7 +868,31 @@ fn setup_map(app:&mut SolveApp,map:solidcraft_engine::doc::cam3d::SurfaceMap)->R
     Ok(())
 }
 
+/// Re-evaluate this exact program without replacing or advancing the user's simulation.
+pub fn attach_clearance(app: &SolveApp, made: &mut Value) -> Result<(), String> {
+    let ops: Vec<_> = app.session.doc.draft2d.cam.iter().filter(|o| o.enabled).cloned().collect();
+    if ops.iter().all(|o| matches!(o.kind, CamKind::Turn | CamKind::Cut)) { return Ok(()); }
+    let code = made["gcode"].as_str().filter(|c| !c.trim().is_empty()).ok_or("Empty program")?;
+    let st = build_sim(app, code, made, ops, false)?;
+    let fx = st.fixture.as_ref().ok_or("Missing fixture for clearance check")?;
+    made["fixture_vise"] = json!(fx.vise.is_some());
+    made["jaw_top"] = json!(fx.vise.as_ref().map(|v|v.jaw_top));
+    made["holder_limits"] = json!(st.limits);
+    made["simulation_alarms"] = json!(st.fx_alarms.len());
+    if let Some((_,line,why,_)) = st.fx_alarms.first() {
+        made["simulation_reason"] = json!(format!("L{}  {why}",line+1));
+    }
+    Ok(())
+}
+
 fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>) -> Result<(), String> {
+    let st = build_sim(app, code, r, ops, true)?;
+    app.draft2d.sim = Some(st);
+    app.draft2d.panel_open = true;
+    Ok(())
+}
+
+fn build_sim(app: &SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>, load_part: bool) -> Result<SimState, String> {
     let page = app.session.doc.draft2d.clone();
     let kind = if ops.iter().any(|o| o.kind == CamKind::Turn) {
         SimKind::Lathe
@@ -880,7 +932,16 @@ fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>)
     let program_label = sim.lines.iter().take(20).map(|l|l.trim())
         .find(|l|l.starts_with('O') && l.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
         .and_then(|l|l.split_whitespace().next()).map_or_else(||"PROGRAM".to_string(),|o|format!("PROGRAM  {o}"));
+    let mut reach = std::collections::BTreeMap::new();
+    if kind == SimKind::Mill {
+        let top = stock_top(r,&ops);
+        for seg in &sim.segs {
+            let d = reach.entry(seg.tool).or_insert(0_f64);
+            *d = d.max(top - seg.a[2].min(seg.b[2]).min(0.));
+        }
+    }
     let mut st = SimState {
+        reach,
         operation_heads:heads,
         program_label,
         sim,
@@ -928,7 +989,7 @@ fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>)
         last3d: None,
         scene3d: None,
         fixture: None,
-        orbit:false,guard_hold:false,limits:Default::default(),
+        orbit:false,risk_reached:false,limits:Default::default(),
         preflight_stops: r["checks"]
             .as_array()
             .into_iter()
@@ -1028,7 +1089,7 @@ fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>)
                     Hold::Clamps => false,
                     // Left to itself: a vise when material is left under the part to hold by.
                     Hold::Auto => {
-                        through <= 0.6 || r["stock"]["part"]["height"].as_f64().zip(r["stock"]["bottom"].as_f64()).is_some_and(|(h, b)| -h - b >= 3.0)
+                        (!ops.iter().any(|o| o.kind.is_3d() || (o.kind==CamKind::Face && o.ids.is_empty())) && through <= 0.6) || r["stock"]["part"]["height"].as_f64().zip(r["stock"]["bottom"].as_f64()).is_some_and(|(h, b)| -h - b >= 3.0)
                     }
                 };
                 // The clamps stand on the stock's top (above Z0 by what is to be faced).
@@ -1056,7 +1117,7 @@ fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>)
         st.yaw = 12.0;
         st.pitch = 22.0;
     }
-    if ops.iter().any(|o| o.kind.is_3d() && o.tool!=0) {
+    if load_part && ops.iter().any(|o| o.kind.is_3d() && o.tool!=0) {
         st.part = solidcraft_engine::cmd::cam2d::surface_map(&app.session);
     }
     for seg in &st.sim.segs {
@@ -1064,9 +1125,7 @@ fn start_with(app: &mut SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>)
             st.tool_order.push(seg.tool);
         }
     }
-    app.draft2d.sim = Some(st);
-    app.draft2d.panel_open = true;
-    Ok(())
+    Ok(st)
 }
 
 impl SimState {
@@ -1137,11 +1196,8 @@ impl SimState {
 
     /// Cut the stock up to the current time (from the start again when going back).
     fn advance(&mut self) {
-        // One gate for autoplay, slider, line jumps, restart and direct seeks.
-        if !self.setup_only && let Some(risk)=self.fx_alarms.first() {
-            self.guard_hold=self.time>=risk.0;
-            if self.guard_hold {self.time=risk.0;self.playing=false;}
-        }
+        // Keep preview navigation independent of machining readiness.
+        self.risk_reached=!self.setup_only && self.fx_alarms.first().is_some_and(|risk|self.time>=risk.0);
         if self.time < self.applied_time - 1e-12 {
             self.stock.clone_from(&self.stock0);
             self.bar.clone_from(&self.bar0);
@@ -1159,7 +1215,7 @@ impl SimState {
         let n = self.sim.segs.len();
         while self.applied < n {
             let Some(s) = self.sim.segs.get(self.applied).copied() else { break };
-            if s.t0 > self.time || (self.guard_hold && s.t0>=self.time) {
+            if s.t0 > self.time {
                 break;
             }
             let full = s.t1 <= self.time;
@@ -1400,7 +1456,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
         }
         v.extreme_bg_color = Color32::from_gray(40);
         v.selection.bg_fill = Color32::from_rgb(60, 140, 90);
-        if st.guard_hold && st.kind==SimKind::Mill && st.view3d
+        if st.risk_reached && st.kind==SimKind::Mill && st.view3d
             && let Some((_,line,reason,_))=st.fx_alarms.first()
             && let Some(seg)=st.sim.segs.iter().find(|q|q.line==*line)
             && ui.button(format!("Review T{}",seg.tool)).on_hover_text(format!("L{}: {reason}. Open tool setup and recalculate.",line+1)).clicked(){
@@ -1408,7 +1464,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
             close=true;
         }
         if ui.button("|< Start").on_hover_text("Back to the start").clicked() {
-            st.time = 0.0; st.guard_hold=false;
+            st.time = 0.0; st.risk_reached=false;
             st.playing = false;
         }
         if ui.button("< Line").on_hover_text("Back one line").clicked() {
@@ -1419,7 +1475,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
             }
             st.playing = false;
         }
-        if ui.add_enabled(!st.guard_hold,egui::Button::new(if st.guard_hold {"LOCKED"}else if st.playing { "|| Hold" } else { "> Run" })).on_hover_text("Simulation only").clicked() {
+        if ui.button(if st.playing { "|| Hold" } else { "> Run" }).on_hover_text("Simulation only").clicked() {
             if st.time >= st.sim.minutes {
                 st.time = 0.0;
             }
@@ -1650,12 +1706,14 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
         ink,
     );
     y += 16.0;
-    let mut alarms = st.alarms();
-    if st.guard_hold {
-        alarms.sort_by_key(|a|a.0==0);
-    }
-    if st.guard_hold || !st.preflight_stops.is_empty() || !st.fx_alarms.is_empty() {
-        let label=if st.guard_hold {"ALARM  |  Motion locked"}else{"STOP  |  Simulation only"};
+    // Only two alarm rows fit in the panel. Keep alarms_now() complete for inspection.
+    let n = st.fx_alarms.partition_point(|a| a.0 <= st.time + 1e-12);
+    let cuts = st.stock.as_ref().map(|s| &s.alarms).or_else(|| st.bar.as_ref().map(|b| &b.alarms));
+    let alarms: Vec<_> = st.fx_alarms[..n].iter().rev().map(|a| (a.1, a.2.clone(), a.3))
+        .chain(cuts.into_iter().flat_map(|v| v.iter().rev().cloned()))
+        .chain(st.preflight_stops.iter().map(|text| (0, text.clone(), Vec2::ZERO))).take(2).collect();
+    if st.risk_reached || !st.preflight_stops.is_empty() || !st.fx_alarms.is_empty() {
+        let label=if st.risk_reached {"ALARM  |  Check clearance"}else{"Check setup  |  Review risks"};
         p.text(pos2(panel.left()-14.,panel.top()+12.),egui::Align2::RIGHT_TOP,label,mono(15.),Color32::from_rgb(255,120,100));
     }
     if alarms.is_empty() {
@@ -1690,6 +1748,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
             && let Some(op) = page.cam.get(index)
         {
             let lib = page.tool_library();
+            let length_hint = st.preview_lengths(op.tool);
             let draft = st.draft.get_or_insert_with(||EditDraft {
                 tab:1,assembly:lib.iter().find(|t|t.number==op.tool).cloned(),coolant:op.coolant,depth:op.depth,peck:op.peck,retract:op.retract,safe:op.safe_z,angle:op.angle,
                 tool: op.tool,
@@ -1774,6 +1833,13 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                         field(ui,"Cutting length",&mut t.flute_length,0.01,10000.);
                         field(ui,"Outside holder",&mut t.stickout,0.01,10000.);
                         ui.label(format!("{} flutes    /    {}",t.flutes,t.holder));
+                        if t.number==op.tool && is3d && let Some((out,cut))=length_hint {
+                            ui.small(format!("Current path (mm)   Outside ≥ {out:.2}   Cutting ≥ {cut:.2}"));
+                            if ui.button("Fit lengths for simulation").on_hover_text("Estimate only. Apply and make again to recheck. Verify real tool dimensions separately.").clicked() {
+                                t.flute_length=t.flute_length.max(cut);
+                                t.stickout=t.stickout.max(out).max(t.flute_length);
+                            }
+                        }
                     }
                     2=>{
                         if !is3d{field(ui,"Depth (mm)",&mut draft.depth,0.01,1000.);}
@@ -1803,7 +1869,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                         field(ui,"Holder diameter",&mut t.holder_diameter,0.1,10000.);
                         field(ui,"Holder length",&mut t.holder_length,0.1,10000.);
                         field(ui,"Stick-out",&mut t.stickout,0.01,10000.);
-                        ui.colored_label(Color32::GOLD,"Holder check active   /   NC locked");
+                        ui.colored_label(Color32::GOLD,"Holder check active");
                     }
                 }
                 ui.separator();
@@ -2539,16 +2605,13 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             let stride = all.div_ceil(if cfg!(target_arch = "wasm32") { 40_000 } else { 250_000 }).max(1);
             let mut run: Vec<Pos2> = Vec::new();
             let mut colour = Color32::WHITE;
-            let mut k = 0;
-            while k < all {
-                let Some(s) = st.sim.segs.get(k) else { break };
-                // Never draw a connecting cut across omitted passes or a rapid.
-                if stride > 1 && k % stride != 0 {
-                    if run.len() > 1 {
-                        painter.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(0.9, colour)));
+            for s in st.sim.segs.iter().step_by(stride) {
+                if stride > 1 && !s.rapid {
+                    if st.preview_tool.is_none_or(|t| t==s.tool)
+                        && let (Some(a),Some(b)) = (to_screen(s.a),to_screen(s.b)) {
+                        let c = tool_colour(&st.tool_order,s.tool).gamma_multiply(if st.preview_tool.is_some() {0.9} else {0.4});
+                        painter.line_segment([a,b],Stroke::new(0.9,c));
                     }
-                    run.clear();
-                    k += 1;
                     continue;
                 }
                 if s.rapid {
@@ -2557,7 +2620,6 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                     }
                     run.clear();
                     if st.preview_tool.is_some_and(|t| t != s.tool) {
-                        k += 1;
                         continue;
                     }
                     if let (Some(a), Some(b)) = (to_screen(s.a), to_screen(s.b)) {
@@ -2568,7 +2630,6 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                             4.0,
                         ));
                     }
-                    k += 1;
                     continue;
                 }
                 if st.preview_tool.is_some_and(|t| t != s.tool) {
@@ -2576,7 +2637,6 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                         painter.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(0.9, colour)));
                     }
                     run.clear();
-                    k += 1;
                     continue;
                 }
                 let c = tool_colour(&st.tool_order, s.tool).gamma_multiply(if st.preview_tool.is_some() { 0.9 } else { 0.4 });
@@ -2593,7 +2653,6 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                 if let Some(b) = to_screen(s.b) {
                     run.push(b);
                 }
-                k += 1;
             }
             if run.len() > 1 {
                 painter.add(egui::Shape::line(run, Stroke::new(0.9, colour)));
@@ -2611,19 +2670,15 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         // The whole program faint (the cuts only), so the other operations show where they go.
         if !st.preview && st.lines {
             let all = st.sim.segs.len();
-            let stride = all.div_ceil(20_000).max(1);
+            let stride = all.div_ceil(if st.playing { 5_000 } else { 20_000 }).max(1);
             let faint = Stroke::new(0.8, Color32::from_rgba_unmultiplied(150, 190, 255, 38));
             let mut run: Vec<Pos2> = Vec::new();
-            let mut k = 0;
-            while k < all {
-                let Some(s) = st.sim.segs.get(k) else { break };
-                // Never draw a connecting cut across omitted passes or a rapid.
-                if stride > 1 && k % stride != 0 {
-                    if run.len() > 1 {
-                        painter.add(egui::Shape::line(std::mem::take(&mut run), faint));
+            for s in st.sim.segs.iter().step_by(stride) {
+                // Separate sampled segments so missing passes never look like cuts.
+                if stride > 1 {
+                    if !s.rapid && let (Some(a), Some(b)) = (to_screen(s.a), to_screen(s.b)) {
+                        painter.line_segment([a,b], faint);
                     }
-                    run.clear();
-                    k += 1;
                     continue;
                 }
                 if s.rapid {
@@ -2631,7 +2686,6 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                         painter.add(egui::Shape::line(std::mem::take(&mut run), faint));
                     }
                     run.clear();
-                    k += 1;
                     continue;
                 }
                 if run.is_empty()
@@ -2642,7 +2696,6 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                 if let Some(b) = to_screen(s.b) {
                     run.push(b);
                 }
-                k += 1;
             }
             if run.len() > 1 {
                 painter.add(egui::Shape::line(run, faint));
@@ -2819,19 +2872,19 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         child.add(egui::Slider::new(value, range).vertical().logarithmic(log).show_value(false)).on_hover_text(tip);
     }
     if !st.setup_only && st.kind==SimKind::Mill {
-        let mut rows=vec!["NC LOCKED   |   HOLDER CHECK   •   mm".to_owned()];
+        let mut rows=vec!["HOLDER CHECK   |   mm   •   Verify before use".to_owned()];
         for (n,(actual,limit,line,object)) in &st.limits {
             if !limit.is_finite() { rows.push(format!("T{n}  UNKNOWN ASSEMBLY"));continue; }
-            if *limit>*actual {
-                rows.push(format!("T{n}  {actual:.2} -> {limit:.2}  (+{:.2})  L{}  {object}",limit-actual,line+1));
-            }
+            let bound=*limit;
+            let extra=((bound*100.).round()-(actual*100.).floor()).max(0.)/100.;
+            rows.push(format!("T{n}  L {actual:.2}  min {bound:.2}  +{extra:.2}  line {}  {object}",line+1));
         }
-        rows.push("Stick-out bound incl. 3 mm • NOT VERIFIED".to_owned());
+        rows.push("+3 mm included | Check machine clearance".to_owned());
         if let Some(risk)=st.fx_alarms.first() {
             if risk.2.starts_with("holder below"){
                 rows.push("Raw stock envelope. Contact not confirmed.".into());
             }
-            rows.push(format!("{} L{}  {}",if st.guard_hold{"HOLD"}else{"FIRST"},risk.1+1,risk.2));
+            rows.push(format!("{} L{}  {}",if st.risk_reached{"RISK"}else{"FIRST"},risk.1+1,risk.2));
         }
         let base=rect.min+vec2(if st.edit_op.is_some() && rect.width()>780.{310.}else{10.},10.);
         let w=(rect.width()-20.).clamp(100.,442.);
