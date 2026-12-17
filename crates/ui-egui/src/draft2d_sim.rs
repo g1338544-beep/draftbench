@@ -96,9 +96,15 @@ fn selected_hold(app:&SolveApp)->&'static str{
         }else{"vise"}
     }
 }
-fn path_view(app:&mut SolveApp)->Result<PathView,String>{
+fn path_view(app:&mut SolveApp,only:Option<usize>)->Result<PathView,String>{
     let hold=selected_hold(app);
-    let r=app.run("cam.gcode",json!({"hold":hold}))?;
+    let mut preview=app.session.scratch();
+    if let Some(i)=only{
+        let ops=&mut std::sync::Arc::make_mut(&mut preview.doc).draft2d.cam;
+        if i>=ops.len(){return Err("Operation missing".into());}
+        for (k,o) in ops.iter_mut().enumerate(){o.enabled=k==i;}
+    }
+    let r=preview.execute("cam.gcode",&json!({"hold":hold})).map_err(|e|e.to_string())?;
     let code=r["gcode"].as_str().ok_or("Missing path")?;
     let sim=cam_sim::read(code,SimKind::Mill,&app.session.doc.draft2d.machine_or_default());
     if sim.truncated{return Err("Incomplete preview".into());}
@@ -106,7 +112,7 @@ fn path_view(app:&mut SolveApp)->Result<PathView,String>{
     for (i,z) in zero.iter_mut().enumerate(){*z=r["zero"][i].as_f64().filter(|v|v.is_finite()).ok_or("Missing origin")?;}
     let world=|a:[f64;3]| [0,1,2].map(|i|a[i]+zero[i]);
     let moves:Vec<_>=sim.segs.iter().map(|q|(world(q.a),world(q.b),q.rapid,q.tool)).collect();
-    let index=moves.iter().rposition(|q|!q.2).ok_or("No feed moves")?;
+    let index=moves.iter().position(|q|!q.2 && ((q.1[0]-q.0[0]).abs()+(q.1[1]-q.0[1]).abs()>0.01)).or_else(||moves.iter().rposition(|q|!q.2)).ok_or("No feed moves")?;
     Ok(PathView{moves,index})
 }
 pub struct Pick3 {
@@ -402,6 +408,7 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
     let Some(st)=app.draft2d.sim.as_mut()else{return;};
     let Some(m)=st.manual.as_mut()else{return;};
     let mut action=0;
+    let mut single=None;
     let ops=&app.session.doc.draft2d.cam;
     let mut child=ui.new_child(egui::UiBuilder::new().max_rect(panel));
     egui::Frame::new().fill(Color32::from_rgb(22,36,56)).inner_margin(14.).corner_radius(8.).show(&mut child,|ui|{
@@ -481,15 +488,21 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
         if !m.loops.is_empty() && ui.small_button("Undo last region").clicked(){m.loops.pop();}
         if ui.small_button("Clear selection").clicked(){st.picked.clear();m.loops.clear();for h in &mut m.holes{h.2=false;}}
         ui.separator();ui.colored_label(Color32::LIGHT_BLUE,"Operations   /   append");
-        for (i,op) in ops.iter().enumerate().filter(|(_,o)|o.enabled).take(5){ui.label(format!("{}   T{}   {}   ({})",i+1,op.tool,op.name,op.ids.len()));}
+        let top=app.session.doc.draft2d.stock_or_default().top;
+        if ui.button(format!("Face only   /   Top {top:.2} mm")).on_hover_text("Face entire stock to Z0. Disable other operations without deleting them.").clicked(){action=4;}
+        ui.small("Click a row for its path + tool");
+        for (i,op) in ops.iter().enumerate().filter(|(_,o)|o.enabled){
+            if ui.small_button(format!("{}   T{}   {}",i+1,op.tool,op.name)).clicked(){single=Some(i);action=5;}
+        }
+        if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new("Preview enabled paths")).clicked(){action=5;}
         if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new("Check & simulate 3D").min_size(vec2(200.,32.))).clicked(){action=2;}
         ui.colored_label(Color32::from_rgb(255,191,98),"Simulation only   /   NC locked");
-        if let Some(v)=&mut m.path{
-            ui.horizontal(|ui|{
+        ui.horizontal(|ui|{
                 ui.checkbox(&mut m.paths,"Paths");
                 ui.checkbox(&mut m.rapids,"Rapids");
                 ui.checkbox(&mut m.tool,"Tool");
             });
+        if let Some(v)=&mut m.path{
             ui.horizontal(|ui|{
                 ui.add(egui::Slider::new(&mut v.index,0..=v.moves.len()-1).text("Move"));
             });
@@ -508,9 +521,28 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
             m.message="Stock too small. Check Stock dimensions.".into();return;
         }
     }
+    if matches!(action,4|5){
+        let result=if action==4{
+            app.run("cam.face_only",json!({})).map(|_|())
+        }else{Ok(())};
+        if action==4 && result.is_ok(){app.draft2d.cam_code=None;app.draft2d.cam_paths=None;app.draft2d.cam_checks.clear();app.draft2d.cam_setup.clear();}
+        let view=result.and_then(|_|path_view(app,single));
+        let page=&app.session.doc.draft2d;
+        if let Some(st)=app.draft2d.sim.as_mut() && let Some(m)=st.manual.as_mut(){
+            st.tools=page.tool_library();
+            st.diameters=page.cam.iter().map(|o|(o.tool,o.diameter)).collect();
+            m.path=None;
+            if action==4{m.reselect=None;}
+            match view{
+                Ok(v)=>{m.path=Some(v);m.paths=true;m.tool=true;m.message=if action==4{"Facing only. Other operations disabled."}else if single.is_some(){"One operation preview. Simulation runs all enabled rows."}else{"All enabled paths."}.into();}
+                Err(e)=>m.message=e
+            }
+        }
+        return;
+    }
     if action==2{
         match start(app){
-            Ok(())=>{if let Some(st)=app.draft2d.sim.as_mut(){st.view3d=true;st.playing=false;st.head=false;st.lines=false;st.pitch=60.;st.yaw=14.;st.zoom=1.4;}}
+            Ok(())=>{if let Some(st)=app.draft2d.sim.as_mut(){st.view3d=true;st.playing=false;st.head=false;st.lines=true;st.show_cutter=true;st.pitch=60.;st.yaw=14.;st.zoom=1.4;}}
             Err(e)=>if let Some(m)=app.draft2d.sim.as_mut().and_then(|s|s.manual.as_mut()){m.message=e;}
         }
         return;
@@ -542,7 +574,7 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
     if let Some(i)=m.reselect{params["reselect"]=json!(i);}
     params["shapes"]=json!(shapes);params["face_region"]=json!(m.area&&m.mode==1);
     let result=crate::draft2d_ui::apply_selected3(app,params);
-    let preview=result.as_ref().ok().filter(|_|app.session.doc.draft2d.cam.len()<=3 && app.draft2d.sim.as_ref().and_then(|s|s.part.as_ref()).is_none_or(|m|m.nx.saturating_mul(m.ny)<=100000)).map(|_|path_view(app));
+    let preview=result.as_ref().ok().filter(|_|app.draft2d.sim.as_ref().and_then(|s|s.part.as_ref()).is_none_or(|m|m.nx.saturating_mul(m.ny)<=100000)).map(|_|path_view(app,if app.session.doc.draft2d.cam.len()>3{app.session.doc.draft2d.cam.len().checked_sub(1)}else{None}));
     let page=&app.session.doc.draft2d;
     if let Some(st)=app.draft2d.sim.as_mut()&&let Some(m)=st.manual.as_mut(){
         match result{Ok(_)=>{st.tools=page.tool_library();

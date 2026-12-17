@@ -11,6 +11,7 @@ use crate::params::{bad, bool_, num, str_};
 use crate::{EngineError, Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("cam.face_only","Face stock only",face_only).icon("compute").doc_only().params("tool?: face mill number. Use Stock top and disable other operations."),
     CommandSpec::new("cam.selected","CAM selection",selected).icon("compute").doc_only().params("kind: drill|finish3d|rough3d|waterline3d, ids, depth (drill), stepover (mm), only (disable previous operations), material, spiral"),
     CommandSpec::new("cam.tools", "CAM Tool Library", tools).icon("list").noundo().doc_only().params(
         "No parameters → tools (the library: number, name, kind, grade, diameter, corner_radius, flutes, flute_length, stickout, tip_angle, pitch, holder, holder_diameter, holder_length, vc, fz), machine {name, spindle, max_rpm, max_feed, rapid, travel, tool_change}, material, kinds, spindles",
@@ -127,6 +128,32 @@ fn settings(cmd: &str, op: &mut CamOp, p: &Value) -> Result<()> {
         op.enabled = b;
     }
     op.check().map_err(|e| bad(cmd, e))
+}
+
+fn face_only(s:&mut Session,p:&Value)->Result<Value>{
+    let cmd="cam.face_only";
+    let mut d=page(s);
+    let depth=d.stock_or_default().top;
+    if !depth.is_finite() || depth<=0. {return Err(bad(cmd,"Set a positive Top / facing allowance in Stock first."));}
+    let map=map_for_plan(s,1e12).ok_or_else(||bad(cmd,"No visible part"))?;
+    let part=cam2d::PartBox{lo:map.lo,hi:map.lo+map.size,height:-map.floor};
+    let blank=d.stock_or_default().around(&part);
+    if blank.size()[0]+1e-6<map.size.x || blank.size()[1]+1e-6<map.size.y || blank.bottom>map.floor+1e-6{return Err(bad(cmd,"Stock too small"));}
+    let lib=d.tool_library();
+    let t=lib.iter().find(|t|t.kind==ToolType::FaceMill && p["tool"].as_u64().is_none_or(|n|n==u64::from(t.number))).ok_or_else(||bad(cmd,"Select a face mill in Tools"))?;
+    let material=d.material.unwrap_or_default();
+    let sp=cam_tools::speeds(t,material,&d.machine_or_default());
+    let at=d.cam.iter().position(|o|o.kind==CamKind::Face && o.ids.is_empty() && o.tool==t.number && (o.depth-depth).abs()<1e-6);
+    for o in &mut d.cam{o.enabled=false;}
+    if let Some(i)=at{d.cam[i].enabled=true;}else{
+        if d.cam.len()>=cam2d::MAX_OPS{return Err(bad(cmd,"Too many operations"));}
+        let op=CamOp{name:format!("Face {} mm",num_s(depth)),depth,tool:t.number,diameter:t.diameter,
+            step_down:depth.min(sp.step_down).min(1.),rpm:sp.rpm,feed:sp.feed,plunge:sp.plunge,coolant:material.metal(),
+            safe_z:(depth+5.).max(10.),..CamOp::new(CamKind::Face)};
+        op.check().map_err(|e|bad(cmd,e))?;
+        d.cam.insert(0,op);
+    }
+    let ops=ops_json(&d);commit(s,d);Ok(json!({"ops":ops}))
 }
 
 /// Build the requested operations atomically. A failed selection never falls back to the whole model.
