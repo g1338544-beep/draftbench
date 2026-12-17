@@ -1833,7 +1833,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         format!("{:?}", st.fixture).hash(&mut hs);
         ghost.map(|q|(q.1.map(f64::to_bits),q.3)).hash(&mut hs);
         if st.playing {
-            // The spindle turns and the chips fly while it plays.
+            // The spindle turns during playback.
             ((wall * 30.0) as i64).hash(&mut hs);
         }
         hs.finish()
@@ -1994,19 +1994,6 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                             let top = sr::holder(&mut sc, [p[0], p[1], p[2] + stick], d, hd, hl, turn);
                             if st.head && st.zoom < 4.0 {
                                 sr::spindle_head(&mut sc, [p[0], p[1], p[2] + stick + top - 40.0], hd, cy0);
-                            }
-                            if cutting && p[2] < 0.3 {
-                                // Chips: little curls thrown off the edges.
-                                for k in 0..36u64 {
-                                    let seed = (wall * 24.0) as u64 * 131 + k;
-                                    let a = hash(seed) * std::f32::consts::TAU;
-                                    let r = d / 2.0 + 1.0 + hash(seed + 5) * (8.0 + d);
-                                    let z = p[2].max(-1.0) + hash(seed + 11) * 10.0;
-                                    let c = [p[0] + a.cos() * r, p[1] + a.sin() * r, z];
-                                    let s = 0.4 + hash(seed + 17) * 0.8;
-                                    sc.flat(c, [c[0] + s, c[1] + s * 0.4, c[2] + s * 0.3], [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], mats::CHIP);
-                                    sc.flat(c, [c[0] - s * 0.3, c[1] + s, c[2] + s * 0.7], [c[0] - s, c[1] + s * 0.2, c[2] + s * 0.2], mats::CHIP);
-                                }
                             }
                         }
                     }
