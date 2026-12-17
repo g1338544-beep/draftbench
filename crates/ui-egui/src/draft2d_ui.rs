@@ -281,9 +281,9 @@ pub struct State {
     pub local_only:bool,
     pub local_spiral:bool,
     /// The paths last worked out, and the design revision they belong to.
-    cam_paths: Option<(u64, Vec<(usize, bool, Vec<[f64; 3]>)>)>,
+    pub(crate) cam_paths: Option<(u64, Vec<(usize, bool, Vec<[f64; 3]>)>)>,
     /// The G-code last made (shown in the panel).
-    cam_code: Option<String>,
+    pub(crate) cam_code: Option<String>,
     /// What Auto CAM makes the program for.
     pub cam_machine: solidcraft_engine::doc::cam2d::Machine,
     pub cam_material: solidcraft_engine::doc::cam2d::Material,
@@ -3578,7 +3578,7 @@ fn value_row(
 }
 
 /// The machine and spindle, the material, and the tool library, as other CAM programs keep them.
-fn library_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
+pub(crate) fn library_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
     use solidcraft_engine::doc::cam_tools::{SPINDLES, ToolType};
     use solidcraft_engine::doc::cam2d::Material;
     let page = app.session.doc.draft2d.clone();
@@ -4665,65 +4665,20 @@ fn take_checks(app: &mut SolveApp, v: &Value) {
 
 /// Auto CAM 3D: the shown 3D model roughed with a flat end mill and finished with a ball end mill.
 fn auto_cam3d(app: &mut SolveApp) {
-    use solidcraft_engine::doc::cam2d::Material;
-    let material = match app.draft2d.cam_material {
-        Material::Aluminium => "aluminium",
-        Material::Steel => "steel",
-        Material::Stainless => "stainless",
-        Material::Plastic => "plastic",
-        Material::Wood => "wood",
-    };
-    app.draft2d.panel_open = true;
-    app.ui.tab = CAM_TAB.into();
-    // One button from the part to the program: the model's outline and holes onto the page
-    // first when the page is empty (the holes are drilled from them).
-    if app.session.doc.draft2d.entities.is_empty() {
-        from_model(app, "top");
-        if app.session.doc.draft2d.entities.is_empty() {
-            say(app, "Auto CAM stopped: no top-view geometry. Check the import and visible bodies.");
-            return;
-        }
-    }
-    let Some(r) = run(app, "cam.auto3d", json!({"material": material,"stepover":app.draft2d.finish_spacing,"include_holes":false})) else {
-        return;
-    };
-    app.draft2d.cam_show = true;
-    app.draft2d.cam_code = None;
-    say(app, format!("CAM3D  {} on the mill, 3-axis: rough then finish", app.draft2d.cam_material.label()));
-    for l in r["summary"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        say(app, format!("  {l}"));
-    }
-    let hold = if app.draft2d.cam_hold == crate::draft2d_sim::Hold::Clamps { "clamps" } else { "vise" };
-    if let Some(g) = run(app, "cam.gcode", json!({"hold": hold})) {
-        app.draft2d.cam_code = g["gcode"].as_str().map(str::to_string);
-        take_checks(app, &g["checks"]);
-        take_setup(app, &g);
-        say(
-            app,
-            format!(
-                "  about {} min of cutting.  Change anything in the panel; Setup Sheet prints the sheet for the machine.",
-                trim_num((g["minutes"].as_f64().unwrap_or(0.0) * 10.0).round() / 10.0)
-            ),
-        );
-        // Straight into the simulation, standing still with every tool path shown in its
-        // tool's colour: a check before anything moves; Run plays it.
-        if let Err(e) = crate::draft2d_sim::start_generated(app, &g) {
-            say(app, format!("CAM preview failed: {e}"));
-            return;
-        }
-        if let Some(st) = app.draft2d.sim.as_mut() {
-            st.view3d = true;
-            st.speed = 100.0;
-            st.playing = false;
-            st.preview = true;
-            st.head = false;
-            say(app, "  PATH PREVIEW: check every tool path (each tool in its colour, rapids dashed red), then press Run");
-        }
-    }
+    if let Err(e)=crate::draft2d_sim::start_manual3(app){say(app,format!("CAM: {e}"));return;}
+    if let Some(m)=app.draft2d.sim.as_mut().and_then(|st|st.manual.as_mut()){m.pane=3;}
 }
 
 pub fn ribbon(app: &mut SolveApp, id: &str) {
     let name = id.trim_start_matches("draft2d.ribbon.");
+    if let Some(m)=app.draft2d.sim.as_mut().and_then(|st|st.manual.as_mut()){
+        match name{
+            "cam_auto"|"cam_3d"=>{m.pane=3;return;}
+            "cam_tools"=>{m.pane=2;app.draft2d.cam_lib_open=true;return;}
+            "cam_stock"=>{m.pane=1;return;}
+            _=>{}
+        }
+    }
     match name {
         "layers" => app.draft2d.panel_open = !app.draft2d.panel_open,
         "cam_profile" | "cam_pocket" | "cam_drill" | "cam_laser" | "cam_plasma" | "cam_turn" | "cam_spot" | "cam_chamfer" => {
@@ -4750,6 +4705,7 @@ pub fn ribbon(app: &mut SolveApp, id: &str) {
         "leader" => submit(app, "MLD"),
         "centermark" => submit(app, "CM"),
         "dimstyle" => submit(app, "DIMSTYLE"),
+        "cam_auto" if !app.session.model.state().bodies.is_empty() && app.session.doc.draft2d.entities.is_empty() => auto_cam3d(app),
         "cam_auto" => auto_cam(app),
         "cam_stock" => {
             app.ui.tab = CAM_TAB.into();
@@ -5598,20 +5554,24 @@ mod tests {
     }
 
     #[test]
-    fn one_button_cam_makes_the_program_and_the_setup_sheet_and_plays_it() {
+    fn auto_preview_then_generate_and_check_setup_sheet() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
         arched_part(&mut app);
         enter_cam(&mut app).unwrap();
         assert!(app.session.doc.draft2d.entities.is_empty());
-        // One press: the outline and holes onto the page, the program, the simulation playing.
+        // Opening Auto never generates the full program implicitly.
         ribbon(&mut app, "draft2d.ribbon.cam_3d");
-        assert!(!app.session.doc.draft2d.entities.is_empty(), "{:?}", app.draft2d.log);
+        assert_eq!(app.draft2d.sim.as_ref().unwrap().manual.as_ref().unwrap().pane,3);
+        assert!(app.session.doc.draft2d.cam.is_empty());
+        from_model(&mut app,"top");
+        app.run("cam.auto3d",json!({"include_holes":true,"rest":false})).unwrap();
+        crate::draft2d_sim::start(&mut app).unwrap();
         let kinds: Vec<_> = app.session.doc.draft2d.cam.iter().map(|o| o.kind).collect();
         use solidcraft_engine::doc::cam2d::CamKind as K;
         assert!(kinds.contains(&K::Drill) && kinds.contains(&K::Waterline3d), "{kinds:?}");
         let st = app.draft2d.sim.as_ref().expect("the simulation runs");
         // It stands still with the paths shown for a check first.
-        assert!(!st.playing && st.preview && st.view3d);
+        assert!(!st.sim.segs.is_empty());
         // The setup sheet: one A4 page with the stock, the tools' stick-out and the operations.
         let g = app.run("cam.gcode", json!({})).unwrap();
         use crate::cam_sheet::SheetLang;

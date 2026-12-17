@@ -154,7 +154,7 @@ fn selected(s:&mut Session,p:&Value)->Result<Value>{
     };
     let lib=d.tool_library();
     let mut groups=std::collections::BTreeMap::<u32,Vec<String>>::new();
-    let mut exclusions=Vec::new();
+    let mut regions:Vec<(Vec<String>,Vec<String>)>=Vec::new();
     let mut depth=0.;
     if matches!(kind,CamKind::Drill|CamKind::Spot) {
         depth=num(p,"depth").filter(|x|x.is_finite()&&*x>0.).ok_or_else(||bad(cmd,"Enter drill depth from part top in mm"))?;
@@ -163,7 +163,7 @@ fn selected(s:&mut Session,p:&Value)->Result<Value>{
             let Some(Shape::Circle{c,r})=d.entity(&id).map(|e|&e.shape) else{return Err(bad(cmd,"Drill only accepts full circles"));};
             if centres.iter().any(|pt|c.dist(*pt)<1e-5){return Err(bad(cmd,"Same centre selected twice. Select a single diameter per hole."));}
             centres.push(*c);
-            let t=lib.iter().filter(|t|if kind==CamKind::Spot{t.kind==ToolType::SpotDrill}else{t.kind==ToolType::Drill && (t.diameter-2.0*r).abs()<1e-5})
+            let t=lib.iter().filter(|t|p["drill_number"].as_u64().is_none_or(|n|n==u64::from(t.number))).filter(|t|if kind==CamKind::Spot{t.kind==ToolType::SpotDrill}else{t.kind==ToolType::Drill && (t.diameter-2.0*r).abs()<1e-5})
                 .max_by_key(|t| (t.flute_length>=depth && t.stickout>=depth+3.) as u8)
                 .ok_or_else(||bad(cmd,format!("Add a matching drill to Tools first: diameter {:.4} mm",2.*r)))?;
             groups.entry(t.number).or_default().push(id);
@@ -179,20 +179,27 @@ fn selected(s:&mut Session,p:&Value)->Result<Value>{
         let number=p.get("mill_number").map(|v|v.as_u64().and_then(|x|u32::try_from(x).ok()).ok_or_else(||bad(cmd,"Invalid tool number"))).transpose()?;
         let tool=lib.iter().filter(|t|number.is_none_or(|n|n==t.number)).filter(|t|t.kind==if rough{ToolType::FlatMill}else{ToolType::BallMill})
            .min_by(|a,b|(a.diameter-target).abs().total_cmp(&(b.diameter-target).abs())).ok_or_else(||bad(cmd,"No matching mill in Tools"))?;
-        let mut ids=ids;
-        if bool_(p,"face_region").unwrap_or(false){
+        if let Some(counts)=p["regions"].as_array(){
+            if counts.is_empty()||counts.len()>cam2d::MAX_OPS || loops.len()!=ids.len(){return Err(bad(cmd,"Invalid face list"));}
+            let mut rest=ids.as_slice();
+            for count in counts{
+                let n=count.as_u64().filter(|n|*n>0 && *n<=rest.len() as u64).ok_or_else(||bad(cmd,"Invalid boundary count"))? as usize;
+                regions.push((vec![rest[0].clone()],rest[1..n].to_vec()));rest=&rest[n..];
+            }
+            if !rest.is_empty(){return Err(bad(cmd,"Incomplete region list"));}
+        }else if bool_(p,"face_region").unwrap_or(false){
             if loops.len()!=ids.len(){return Err(bad(cmd,"Invalid projected face"));}
-            exclusions=ids.split_off(1);
+            regions.push((vec![ids[0].clone()],ids[1..].to_vec()));
         }
         groups.insert(tool.number,ids);
     }
-    if d.cam.len()+groups.len()>cam2d::MAX_OPS{return Err(bad(cmd,"Too many operations"));}
+    if d.cam.len()+groups.len().max(regions.len())>cam2d::MAX_OPS{return Err(bad(cmd,"Too many operations"));}
     let start=d.cam.len();
     if bool_(p,"only").unwrap_or(false){for op in &mut d.cam{op.enabled=false;}}
     for (number,ids) in groups {
         let t=lib.iter().find(|t|t.number==number).ok_or_else(||bad(cmd,"Tool missing"))?;
         let sp=cam_tools::speeds(t,material,&d.machine_or_default());
-        let mut op=CamOp{ids,avoid:exclusions.clone(),tool:number,diameter:t.diameter,rpm:sp.rpm,feed:sp.feed,plunge:sp.plunge,..CamOp::new(kind)};
+        let mut op=CamOp{ids,tool:number,diameter:t.diameter,rpm:sp.rpm,feed:sp.feed,plunge:sp.plunge,..CamOp::new(kind)};
         op.name=format!("Local {} D{}",op.name,num_s(t.diameter));
         if matches!(kind,CamKind::Drill|CamKind::Spot){
             op.depth=depth;
@@ -221,7 +228,22 @@ fn selected(s:&mut Session,p:&Value)->Result<Value>{
             op.name=format!("{} {}",op.name,method);
         }
         op.check().map_err(|e|bad(cmd,e))?;
-        d.cam.push(op);
+        if regions.is_empty(){d.cam.push(op);}else{
+            for (id,skip) in &regions{
+                let mut part=op.clone();part.ids=id.clone();part.avoid=skip.clone();d.cam.push(part);
+            }
+        }
+    }
+    if let Some(i)=p["reselect"].as_u64(){
+        let i=i as usize;
+        if i>=start || !kind.is_3d() || d.cam[i].kind!=kind{return Err(bad(cmd,"Select the original operation type"));}
+        let old=d.cam[i].clone();
+        let mut parts=d.cam.split_off(start);
+        for part in &mut parts{
+            let ids=std::mem::take(&mut part.ids);let avoid=std::mem::take(&mut part.avoid);
+            *part=old.clone();part.ids=ids;part.avoid=avoid;
+        }
+        d.cam.splice(i..=i,parts);
     }
     d.material=Some(material);
     let r=json!({"ops":ops_json(&d),"start":start,"added":d.cam.len()-start});
@@ -544,7 +566,8 @@ fn use_tool(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn auto3d(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "cam.auto3d";
-    let map = surface_map(s).ok_or_else(|| bad(cmd, "there is no 3D model shown to cut"))?;
+    // The non-rest planner only needs bounds. Never rasterize the high resolution cutting surface here.
+    let map = map_for_plan(s,if bool_(p,"rest").unwrap_or(true){0.25}else{1.0e12}).ok_or_else(|| bad(cmd, "there is no 3D model shown to cut"))?;
     let mut d = page(s);
     let material = match str_(p, "material") {
         Some(m) => serde_json::from_value::<cam2d::Material>(json!(m))
@@ -570,6 +593,8 @@ fn auto3d(s: &mut Session, p: &Value) -> Result<Value> {
         let key = |t: &CamTool| (t.diameter >= 6.0 - 1e-9, if t.diameter >= 6.0 - 1e-9 { -t.diameter } else { t.diameter });
         key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
     });
+    if p.get("finish_tool").is_some() && finish_t.as_ref().is_none_or(|t|t.kind!=ToolType::BallMill){return Err(bad(cmd,"Select a ball mill"));}
+    if p.get("rough_tool").is_some() && rough_t.as_ref().is_none_or(|t|t.kind!=ToolType::FlatMill){return Err(bad(cmd,"Select a flat mill"));}
     if finish_t.is_none() {
         let n = lib.iter().map(|t| t.number).max().unwrap_or(0) + 1;
         let t = CamTool::new(n, ToolType::BallMill, 6.0);
@@ -877,7 +902,10 @@ fn auto3d(s: &mut Session, p: &Value) -> Result<Value> {
     summary.insert(0, format!("3D model {:.1} × {:.1} × {:.1} mm, its top at Z0", size.x, size.y, deep));
     d.tools = lib;
     d.material = Some(material);
-    d.cam = ops;
+    if bool_(p,"append_plan").unwrap_or(false){
+        if d.cam.len()+ops.len()>cam2d::MAX_OPS{return Err(bad(cmd,"Too many operations"));}
+        d.cam.extend(ops);
+    }else{d.cam=ops;}
     let ops = ops_json(&d);
     commit(s, d);
     Ok(json!({"ops": ops, "summary": summary}))
@@ -918,6 +946,11 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     let mut d = page(s);
     let i = index(cmd, &d, p)?;
     let mut op = d.cam.get(i).cloned().ok_or_else(|| bad(cmd, "no operation"))?;
+    if let Some(j)=p["move_to"].as_u64(){
+        if j>=d.cam.len() as u64{return Err(bad(cmd,"Bad position"));}
+        d.cam.remove(i);d.cam.insert(j as usize,op);
+        let ops=ops_json(&d);commit(s,d);return Ok(json!({"ops":ops}));
+    }
     if let Some(raw)=p.get("assembly"){
         let mut tool:CamTool=serde_json::from_value(raw.clone()).map_err(|_|bad(cmd,"Invalid tool assembly"))?;
         tool.check().map_err(|e|bad(cmd,e))?;
@@ -957,7 +990,8 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The shown bodies of the 3D model as a height map (their top at Z0), for 3D operations.
-pub fn surface_map(s: &Session) -> Option<solidcraft_doc::cam3d::SurfaceMap> {
+pub fn surface_map(s: &Session) -> Option<solidcraft_doc::cam3d::SurfaceMap> {map_for_plan(s,0.25)}
+fn map_for_plan(s:&Session,cell:f64)->Option<solidcraft_doc::cam3d::SurfaceMap>{
     let world = s.world_state();
     let mut tris: Vec<[[f64; 3]; 3]> = Vec::new();
     for b in world.bodies.iter().filter(|b| s.body_visible(&b.name)) {
@@ -972,7 +1006,7 @@ pub fn surface_map(s: &Session) -> Option<solidcraft_doc::cam3d::SurfaceMap> {
             }
         }
     }
-    solidcraft_doc::cam3d::SurfaceMap::from_triangles(&tris, 0.25)
+    solidcraft_doc::cam3d::SurfaceMap::from_triangles(&tris, cell)
 }
 
 type Made = (String, Vec<String>, Option<solidcraft_doc::cam3d::SurfaceMap>);
@@ -993,7 +1027,7 @@ fn zero(s: &Session, p: &Value) -> [f64; 3] {
         return [0.0; 3];
     }
     let map =
-        if d.cam.iter().any(|o| o.enabled && (o.kind.is_3d() || (o.kind == CamKind::Face && o.ids.is_empty()))) { surface_map(s) } else { None };
+        if d.cam.iter().any(|o| o.enabled && (o.kind.is_3d() || (o.kind == CamKind::Face && o.ids.is_empty()))) { map_for_plan(s,1.0e12) } else { None };
     let vise = p.get("hold").and_then(Value::as_str) != Some("clamps");
     cam2d::part_box(&d, &d.cam, map.as_ref()).map_or([0.0; 3], |part| st.zero_point(&st.around(&part), &part, vise))
 }
@@ -1005,6 +1039,30 @@ fn make_ops(s: &Session, ops: &[cam2d::CamOp], program: u32, cmd: &str, zero: [f
     d.cam = ops.to_vec();
     let mut map =
         if d.cam.iter().any(|o| o.enabled && (o.kind.is_3d() || (o.kind == CamKind::Face && o.ids.is_empty()))) { surface_map(s) } else { None };
+    // Web builds generate synchronously. Reject oversized batches before allocating paths.
+    #[cfg(target_arch="wasm32")]
+    if let Some(m)=map.as_ref(){
+        let stride=(1.5*m.cell).clamp(0.05,1.);
+        let mut work=0.;
+        for op in d.cam.iter().filter(|o|o.enabled && o.kind.is_3d()){
+            let d=op.diameter.max(0.1);
+            let w=m.size.x+d;
+            let h=m.size.y+d;
+            let (sin,cos)=op.angle_deg().to_radians().sin_cos();
+            let step=(op.stepover*d).max(0.02);
+            let points=if op.kind==CamKind::Waterline3d{
+                (w/stride+6.)*(h/stride+6.)
+            }else{
+                ((w*cos.abs()+h*sin.abs())/stride+2.)*((h*cos.abs()+w*sin.abs())/step+2.)
+            };
+            let layers=if op.kind==CamKind::Finish3d{1.}else{(-m.floor/op.step_down.max(0.02)).ceil().max(1.)};
+            work+=points*((2.*(d*0.5/m.cell).ceil()+1.).powi(2)+layers*8.);
+            if op.rest>0.{work+=m.nx as f64*m.ny as f64*(op.rest/m.cell+1.).powi(2);}
+            if !work.is_finite() || work>350_000_000.{
+                return Err(bad(cmd,"Web preview too large. Disable some operations in Operations or use Windows Portable. No paths generated."));
+            }
+        }
+    }
     // Holes drilled are passed over by the 3D passes, not dipped into.
     if let Some(m) = map.as_mut() {
         let ids: Vec<String> =
@@ -1022,7 +1080,9 @@ fn make_ops(s: &Session, ops: &[cam2d::CamOp], program: u32, cmd: &str, zero: [f
 }
 
 fn program(s: &mut Session, p: &Value) -> Result<Value> {
-    let (g, notes, map) = make(s, p, "cam.gcode")?;
+    let origin_xyz=zero(s,p);
+    let number=num(p,"program").map_or(1000,|n|n.round().clamp(1.,9999.) as u32);
+    let (g, notes, map) = make_ops(s,&page(s).cam,number,"cam.gcode",origin_xyz)?;
     let d = page(s);
     let (mut cut, mut rapid, mut minutes) = cam2d::stats(&d, &d.cam);
     let mut depths = std::collections::BTreeMap::<u32, f64>::new();
@@ -1034,7 +1094,7 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
         if sim.truncated {
             return Err(bad("cam.gcode", "Incomplete CAM program: split operations before simulating"));
         }
-        let origin = zero(s, p)[2];
+        let origin = origin_xyz[2];
         for q in &sim.segs {
             let depth = -q.a[2].min(q.b[2]) - origin;
             let previous = depths.entry(q.tool).or_default();
@@ -1093,7 +1153,7 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
         checks.push(cam2d::Finding{op:None,severity:cam2d::Severity::Stop,text:"NC locked: complete spindle, arbor and fixture clearance unverified.".into()});
     }
     // Where G54 is in the drawing's coordinates (the program is written from there).
-    let zero = zero(s, p);
+    let zero = origin_xyz;
     Ok(
         json!({"gcode": g, "notes": notes, "cut_mm": cut, "rapid_mm": rapid, "minutes": minutes, "checks": checks, "stock": stock, "setup": setup, "zero": zero}),
     )
