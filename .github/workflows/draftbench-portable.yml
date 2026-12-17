@@ -1,0 +1,52 @@
+# Builds the Draftbench desktop app for Windows (draftbench-windows.zip artifact and a
+# pre-release on GitHub Releases). Run by hand: Actions -> Draftbench Windows -> Run workflow.
+name: Draftbench Windows Portable CAM
+
+on:
+  push:
+    branches: [portable-cam-20261217]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        shell: bash
+        # The commit goes into the app (top right, next to the version), so which build is running is plain to see.
+        run: DRAFTBENCH_BUILD="${GITHUB_SHA::7}" cargo build --profile release-pc -p solidcraft
+      - name: Build the command-line tools
+        shell: bash
+        # The Assistant's design tools: the ordinary release profile (thin LTO) is fast enough
+        # for them and keeps the job well inside its time limit (the full-LTO build of both ran out).
+        run: cargo build --release -p solidcraft-cli
+      - name: Package (no install)
+        shell: pwsh
+        run: |
+          # The commit is in the file names, so a new download never has the same name as an old one.
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          New-Item -ItemType Directory -Path pack, portable | Out-Null
+          Copy-Item target/release-pc/solidcraft.exe "portable/DraftNew-$sha.exe"
+          # The Assistant starts its design tools from solidcraft-cli.exe next to the app.
+          Copy-Item target/release/solidcraft-cli.exe "portable/solidcraft-cli.exe"
+          Compress-Archive -Path portable/* -DestinationPath "pack/DraftNew-$sha-portable.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: draftbench-windows
+          path: pack/*
+      - name: Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="windows-${GITHUB_SHA::7}"
+          gh release create "$tag" pack/* --prerelease --title "DraftNew for Windows ($tag)" --notes "Desktop build of ${GITHUB_SHA::7}. No install: unzip DraftNew-${GITHUB_SHA::7}-portable.zip and run DraftNew-${GITHUB_SHA::7}.exe." --target "$GITHUB_SHA"
