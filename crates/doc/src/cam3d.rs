@@ -405,7 +405,7 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
         t0 = t0.min(p.dot(v));
         t1 = t1.max(p.dot(v));
     }
-    let n_pass = ((t1 - t0) / step).ceil() as usize + 1;
+    let n_pass = ((t1 - t0) / step - 1e-9).ceil() as usize + 1;
     let n_pt = ((s1 - s0) / along).ceil() as usize + 1;
     if n_pass.saturating_mul(n_pt) > MAX_POINTS {
         return Err(format!("too many points ({} passes of {}): use a bigger stepover", n_pass, n_pt));
@@ -510,6 +510,31 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
                     runs
                 }
             };
+            // Same operation, same samples, same cutter. A point already at its
+            // final tip height on the previous level cannot remove a deeper layer.
+            // Keep one unchanged neighbour on either side of each transition.
+            // Leave short gaps linked since a fresh entry costs more than a short feed.
+            let runs = if li==0 { runs } else {
+                let previous=levels[li-1];
+                let mut trimmed=Vec::new();
+                for (a,b) in runs {
+                    let mut span:Option<(usize,usize)>=None;
+                    for i in a..b {
+                        if row[i][2]>=previous {continue;}
+                        let start=i.saturating_sub(1).max(a);
+                        let end=(i+2).min(b);
+                        if let Some((l,r))=span {
+                            let gap=start.saturating_sub(r) as f64*along;
+                            let cost=2.*(op.safe_z.max(op.retract)-row[start][2]).max(d);
+                            if gap<=cost {span=Some((l,end));continue;}
+                            trimmed.push((l,r));
+                        }
+                        span=Some((start,end));
+                    }
+                    if let Some(run)=span {trimmed.push(run);}
+                }
+                trimmed
+            };
             // Zig-zag: every other pass the other way.
             // Each piece, and whether it starts at the pass's start and ends at its end.
             let mut pieces: Vec<(Vec<[f64; 3]>, bool, bool)> = runs.iter().map(|&(a, b)| (row[a..b].to_vec(), a == 0, b == row.len())).collect();
@@ -531,7 +556,7 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
                 if first || !(linked && at_start) {
                     // From above: up clear of the model, over, and down.
                     if !first {
-                        m.push(Move::Rapid { x: None, y: None, z: Some(op.retract.max(1.0)) });
+                        m.push(Move::Rapid { x: None, y: None, z: Some(op.safe_z.max(op.retract).max(1.0)) });
                     }
                     m.push(Move::Rapid { x: Some(start[0]), y: Some(start[1]), z: None });
                     m.push(Move::Rapid { x: None, y: None, z: Some(op.retract.max(start[2] + op.retract)) });
@@ -541,10 +566,10 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
                     let (hx, hy) = pts.get(1).map_or((1.0, 0.0), |q| (q[0] - start[0], q[1] - start[1]));
                     let hl = (hx * hx + hy * hy).sqrt();
                     let (hx, hy) = if hl > 1e-9 { (hx / hl, hy / hl) } else { (1.0, 0.0) };
-                    let clear = (0..16).all(|k| {
+                    let clear = op.kind == CamKind::Rough3d && at_start && (0..16).all(|k| {
                         let a = std::f64::consts::TAU * f64::from(k) / 16.0;
                         let (x, y) = (start[0] + hx * rh + rh * a.cos(), start[1] + hy * rh + rh * a.sin());
-                        map.tip(x, y, c) + op.stock <= start[2] + 1e-6
+                        inside(x,y) && map.tip(x, y, c) + op.stock <= start[2] + 1e-6
                     });
                     if op.kind == CamKind::Rough3d && !(op.spiral && limited) && clear && helix_from > start[2] + 0.6 && helix_from < op.retract {
                         // Down fast to just over the material, then round and down, 1 mm a turn,

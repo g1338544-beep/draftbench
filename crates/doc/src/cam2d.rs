@@ -1670,22 +1670,66 @@ pub enum Material {
     Stainless,
     Plastic,
     Wood,
+    Epoxy,
+    EpoxyBoard,
+    PuBoard,
+    Acrylic,
+    Pom,
+    Nylon,
+    Hdpe,
+    Pvc,
+    Abs,
+    Polycarbonate,
+    Softwood,
+    Hardwood,
+    Plywood,
+    Mdf,
+    Hdf,
+    Particleboard,
+    Bamboo,
 }
 
 impl Material {
-    pub const ALL: [Material; 5] = [Material::Aluminium, Material::Steel, Material::Stainless, Material::Plastic, Material::Wood];
-
+    pub const ALL: [Material; 22] = [
+        Self::Aluminium, Self::Steel, Self::Stainless,
+        Self::Epoxy, Self::EpoxyBoard, Self::PuBoard,
+        Self::Wood, Self::Softwood, Self::Hardwood, Self::Plywood, Self::Mdf, Self::Hdf, Self::Particleboard, Self::Bamboo,
+        Self::Plastic, Self::Acrylic, Self::Pom, Self::Nylon, Self::Hdpe, Self::Pvc, Self::Abs, Self::Polycarbonate,
+    ];
     pub fn label(self) -> &'static str {
         match self {
-            Material::Aluminium => "Aluminium",
-            Material::Steel => "Mild steel",
-            Material::Stainless => "Stainless steel",
-            Material::Plastic => "Plastic",
-            Material::Wood => "Wood / MDF",
+            Self::Aluminium => "Aluminium",
+            Self::Steel => "Mild steel",
+            Self::Stainless => "Stainless steel",
+            Self::Plastic => "Plastic (general)",
+            Self::Wood => "Wood (general)",
+            Self::Epoxy => "Epoxy resin (cured)",
+            Self::EpoxyBoard => "Epoxy tooling board",
+            Self::PuBoard => "PU tooling board",
+            Self::Acrylic => "Acrylic / PMMA",
+            Self::Pom => "POM / Acetal",
+            Self::Nylon => "Nylon / PA",
+            Self::Hdpe => "HDPE",
+            Self::Pvc => "Rigid PVC",
+            Self::Abs => "ABS",
+            Self::Polycarbonate => "Polycarbonate",
+            Self::Softwood => "Softwood",
+            Self::Hardwood => "Hardwood",
+            Self::Plywood => "Plywood",
+            Self::Mdf => "MDF",
+            Self::Hdf => "HDF",
+            Self::Particleboard => "Particle board",
+            Self::Bamboo => "Bamboo",
         }
     }
-
-    fn metal(self) -> bool {
+    pub fn preview_family(self)->Option<&'static str>{
+        match self {
+            Self::Wood|Self::Plastic|Self::Aluminium|Self::Steel|Self::Stainless=>None,
+            Self::Softwood | Self::Hardwood | Self::Plywood | Self::Mdf | Self::Hdf | Self::Particleboard | Self::Bamboo => Some("wood"),
+            _ => Some("plastic"),
+        }
+    }
+    pub fn metal(self) -> bool {
         matches!(self, Material::Aluminium | Material::Steel | Material::Stainless)
     }
 }
@@ -1788,6 +1832,9 @@ pub fn auto_with(
     thickness: f64,
     opt: &AutoOptions,
 ) -> Result<(Vec<CamOp>, Vec<String>), String> {
+    if material.preview_family().is_some() && machine!=Machine::Mill{
+        return Err("This material is for mill previews only".into());
+    }
     if machine == Machine::Lathe {
         return auto_lathe(page, material, thickness);
     }
@@ -1826,8 +1873,8 @@ pub fn auto_with(
                     Material::Steel => 7000.0,
                     Material::Stainless => 7500.0,
                     Material::Aluminium => 8000.0,
-                    Material::Plastic => 2500.0,
-                    Material::Wood => 1800.0,
+                    Material::Plastic | Material::Epoxy | Material::EpoxyBoard | Material::PuBoard | Material::Acrylic | Material::Pom | Material::Nylon | Material::Hdpe | Material::Pvc | Material::Abs | Material::Polycarbonate => 2500.0,
+                    Material::Wood | Material::Softwood | Material::Hardwood | Material::Plywood | Material::Mdf | Material::Hdf | Material::Particleboard | Material::Bamboo => 1800.0,
                 };
                 (0.15, base, 0.8)
             } else {
@@ -1875,16 +1922,16 @@ pub fn auto_with(
                 Material::Aluminium => (250.0, 0.006, 0.5, 3.0),
                 Material::Steel => (100.0, 0.004, 0.25, 4.0),
                 Material::Stainless => (70.0, 0.003, 0.2, 4.0),
-                Material::Plastic => (200.0, 0.008, 1.0, 2.0),
-                Material::Wood => (300.0, 0.01, 1.0, 2.0),
+                Material::Plastic | Material::Epoxy | Material::EpoxyBoard | Material::PuBoard | Material::Acrylic | Material::Pom | Material::Nylon | Material::Hdpe | Material::Pvc | Material::Abs | Material::Polycarbonate => (200.0, 0.008, 1.0, 2.0),
+                Material::Wood | Material::Softwood | Material::Hardwood | Material::Plywood | Material::Mdf | Material::Hdf | Material::Particleboard | Material::Bamboo => (300.0, 0.01, 1.0, 2.0),
             };
             // Drill: cutting speed (m/min) and feed per turn per mm of diameter, HSS-Co drill.
             let (vd, fd) = match material {
                 Material::Aluminium => (60.0, 0.025),
                 Material::Steel => (25.0, 0.015),
                 Material::Stainless => (12.0, 0.012),
-                Material::Plastic => (40.0, 0.02),
-                Material::Wood => (50.0, 0.03),
+                Material::Plastic | Material::Epoxy | Material::EpoxyBoard | Material::PuBoard | Material::Acrylic | Material::Pom | Material::Nylon | Material::Hdpe | Material::Pvc | Material::Abs | Material::Polycarbonate => (40.0, 0.02),
+                Material::Wood | Material::Softwood | Material::Hardwood | Material::Plywood | Material::Mdf | Material::Hdf | Material::Particleboard | Material::Bamboo => (50.0, 0.03),
             };
             let rpm = |v: f64, d: f64| (v * 1000.0 / (std::f64::consts::PI * d)).round().clamp(100.0, 18_000.0);
             // Each operation with what to tell the person about it; tools are numbered at the end,
@@ -2077,7 +2124,7 @@ pub fn auto_with(
                             Material::Aluminium => 15.0,
                             Material::Steel => 8.0,
                             Material::Stainless => 5.0,
-                            Material::Plastic | Material::Wood => 12.0,
+                            _ => 12.0,
                         },
                         *m,
                     )
@@ -2136,8 +2183,8 @@ fn auto_lathe(page: &Draft2d, material: Material, bar: f64) -> Result<(Vec<CamOp
         Material::Aluminium => (300.0, 2.0, 0.25, 0.1),
         Material::Steel => (180.0, 1.5, 0.25, 0.1),
         Material::Stainless => (120.0, 1.0, 0.2, 0.08),
-        Material::Plastic => (200.0, 2.0, 0.2, 0.1),
-        Material::Wood => (150.0, 2.0, 0.3, 0.15),
+        Material::Plastic | Material::Epoxy | Material::EpoxyBoard | Material::PuBoard | Material::Acrylic | Material::Pom | Material::Nylon | Material::Hdpe | Material::Pvc | Material::Abs | Material::Polycarbonate => (200.0, 2.0, 0.2, 0.1),
+        Material::Wood | Material::Softwood | Material::Hardwood | Material::Plywood | Material::Mdf | Material::Hdf | Material::Particleboard | Material::Bamboo => (150.0, 2.0, 0.3, 0.15),
     };
     let op = CamOp { ids, rpm: vc, depth: ap, feed: f, plunge: ff, bar, coolant: material.metal(), ..CamOp::new(CamKind::Turn) };
     let prof = turn_profile(page, &op)?;

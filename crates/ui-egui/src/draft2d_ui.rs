@@ -4491,20 +4491,14 @@ fn from_model(app: &mut SolveApp, view: &str) {
 
 /// Auto CAM: the whole program from the machine, material and thickness set in the panel.
 fn auto_cam(app: &mut SolveApp) {
-    use solidcraft_engine::doc::cam2d::{Machine, Material};
+    use solidcraft_engine::doc::cam2d::Machine;
     let machine = match app.draft2d.cam_machine {
         Machine::Mill => "mill",
         Machine::Laser => "laser",
         Machine::Plasma => "plasma",
         Machine::Lathe => "lathe",
     };
-    let material = match app.draft2d.cam_material {
-        Material::Aluminium => "aluminium",
-        Material::Steel => "steel",
-        Material::Stainless => "stainless",
-        Material::Plastic => "plastic",
-        Material::Wood => "wood",
-    };
+    let material=app.draft2d.cam_material;
     app.draft2d.panel_open = true;
     app.ui.tab = CAM_TAB.into();
     let mut params = json!({"machine": machine, "material": material, "thickness": app.draft2d.cam_thickness, "bar": app.draft2d.cam_bar});

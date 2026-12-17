@@ -353,8 +353,8 @@ fn table_vc(tool: &CamTool, m: Material) -> f64 {
         Material::Aluminium => 0,
         Material::Steel => 1,
         Material::Stainless => 2,
-        Material::Plastic => 3,
-        Material::Wood => 4,
+        Material::Plastic | Material::Epoxy | Material::EpoxyBoard | Material::PuBoard | Material::Acrylic | Material::Pom | Material::Nylon | Material::Hdpe | Material::Pvc | Material::Abs | Material::Polycarbonate => 3,
+        Material::Wood | Material::Softwood | Material::Hardwood | Material::Plywood | Material::Mdf | Material::Hdf | Material::Particleboard | Material::Bamboo => 4,
     };
     let row: [f64; 5] = match (tool.kind, tool.grade) {
         (ToolType::Tap, _) => [15.0, 8.0, 4.0, 10.0, 10.0],
@@ -373,8 +373,8 @@ fn table_fz(m: Material) -> f64 {
         Material::Aluminium => 0.006,
         Material::Steel => 0.004,
         Material::Stainless => 0.003,
-        Material::Plastic => 0.008,
-        Material::Wood => 0.01,
+        Material::Plastic | Material::Epoxy | Material::EpoxyBoard | Material::PuBoard | Material::Acrylic | Material::Pom | Material::Nylon | Material::Hdpe | Material::Pvc | Material::Abs | Material::Polycarbonate => 0.008,
+        Material::Wood | Material::Softwood | Material::Hardwood | Material::Plywood | Material::Mdf | Material::Hdf | Material::Particleboard | Material::Bamboo => 0.01,
     }
 }
 
@@ -397,8 +397,8 @@ pub fn speeds(tool: &CamTool, m: Material, machine: &CamMachine) -> Speeds {
                 Material::Aluminium => 0.025,
                 Material::Steel => 0.015,
                 Material::Stainless => 0.012,
-                Material::Plastic => 0.02,
-                Material::Wood => 0.03,
+                Material::Plastic | Material::Epoxy | Material::EpoxyBoard | Material::PuBoard | Material::Acrylic | Material::Pom | Material::Nylon | Material::Hdpe | Material::Pvc | Material::Abs | Material::Polycarbonate => 0.02,
+                Material::Wood | Material::Softwood | Material::Hardwood | Material::Plywood | Material::Mdf | Material::Hdf | Material::Particleboard | Material::Bamboo => 0.03,
             };
             let fz = if tool.fz > 0.0 { tool.fz } else { ((k * d.min(25.0)) * 1000.0).round() / 1000.0 };
             let feed = cap(rpm * fz);
@@ -416,7 +416,7 @@ pub fn speeds(tool: &CamTool, m: Material, machine: &CamMachine) -> Speeds {
                 Material::Aluminium => 0.5,
                 Material::Steel => 0.25,
                 Material::Stainless => 0.2,
-                Material::Plastic | Material::Wood => 1.0,
+                _ => 1.0,
             };
             let step = ((ap * d).min(tool.flute_length.max(0.1)) * 10.0).round() / 10.0;
             Speeds { rpm, feed, plunge: (feed / 3.0).round().max(1.0), vc, fz, step_down: step.max(0.1) }
