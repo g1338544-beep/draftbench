@@ -114,7 +114,7 @@ pub struct Pick3 {
     path:Option<PathView>,mill:Option<u32>,inside:String,
     faces:Vec<Option<(usize,u32)>>,
     loops:Vec<Vec<PickLoop>>,
-    pub(crate) pane:usize, stock_view:bool, rough:Option<u32>,drill:Option<u32>,walls:bool,rest:bool,reselect:Option<usize>,
+    pub(crate) pane:usize, stock_view:bool, rough:Option<u32>,drill:Option<u32>,walls:bool,compare_angles:bool,rest:bool,reselect:Option<usize>,
     mode:u8,
     input:String,
     tris: Vec<[[f32;3];3]>,
@@ -166,6 +166,7 @@ fn rims(tris:&[[[f32;3];3]])->Vec<([f64;3],f64,bool)> {
 }
 
 pub fn start_manual3(app:&mut SolveApp)->Result<(),String>{
+    if let Some(mat)=app.session.doc.draft2d.material{app.draft2d.cam_material=mat;}
     let mut tris=Vec::new();
     let mut faces=Vec::new();
     let mut top=f64::NEG_INFINITY;
@@ -198,7 +199,7 @@ pub fn start_manual3(app:&mut SolveApp)->Result<(),String>{
         });
     }
     st.yaw=14.;st.pitch=62.;st.zoom=1.5;
-    st.manual=Some(Pick3{pane:0,stock_view:false,rough:None,drill:None,walls:true,rest:false,reselect:None,strategy:0,cycle:0,q:1.,paths:true,tool:true,rapids:true,path:None,mill:None,inside:String::new(),tris,holes,faces,loops:vec![],mode:0,input:String::new(),area:false,depth:0.,spacing:0.3,message:String::new()});
+    st.manual=Some(Pick3{pane:0,stock_view:false,rough:None,drill:None,walls:true,compare_angles:true,rest:false,reselect:None,strategy:0,cycle:0,q:1.,paths:true,tool:true,rapids:true,path:None,mill:None,inside:String::new(),tris,holes,faces,loops:vec![],mode:0,input:String::new(),area:false,depth:0.,spacing:0.3,message:String::new()});
     Ok(())
 }
 
@@ -237,6 +238,7 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
     let mut set_rough=m.rough;
     let mut set_ball=m.mill;
     let mut set_drill=m.drill;
+    let mut compare_angles=m.compare_angles;
     let mut rest=m.rest;
     let mut walls=m.walls;
     let mut modify=None;
@@ -256,10 +258,20 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
         let title=match pane{1=>"Stock & workholding",2=>"Tool setup",3=>"Auto CAM 3D",_=>"Operation manager"};
         egui::Window::new(title).id(egui::Id::new(("cam_workbar",pane))).open(&mut show)
         .default_pos(bar.left_bottom()+vec2(8.,12.)).default_width(420.).max_height((ui.ctx().content_rect().height()-bar.bottom()-40.).max(230.)).vscroll(true).show(ui.ctx(),|ui|{
+            if let Some(family)=chosen_material.preview_family(){
+                ui.label(format!("{} • {} family preview only",chosen_material.label(),family));
+                ui.small("Verify RPM and feeds. Existing operations keep their settings.");
+            }
             if pane==1{
                 ui.strong(format!("Part   {:.2} × {:.2} × {:.2} mm",part.hi.x-part.lo.x,part.hi.y-part.lo.y,part.height));
                 ui.horizontal(|ui|{
-                    for mat in cam2d::Material::ALL{ui.selectable_value(&mut chosen_material,mat,mat.label());}
+                    ui.label("Material");
+                    egui::ComboBox::from_id_salt("stock_material").width(224.).height(330.).selected_text(chosen_material.label()).show_ui(ui,|ui|{
+                        for mat in cam2d::Material::ALL{
+                            if matches!(mat,cam2d::Material::Epoxy|cam2d::Material::Wood|cam2d::Material::Plastic){ui.separator();}
+                            ui.selectable_value(&mut chosen_material,mat,mat.label());
+                        }
+                    });
                 });
                 ui.horizontal(|ui|{
                     ui.selectable_value(&mut app.draft2d.cam_hold,Hold::Auto,"Auto grip");
@@ -320,6 +332,7 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
                 }else{
                     ui.separator();
                     ui.label("Auto plans milling. Select holes in Manual for drilling.");
+                    ui.checkbox(&mut compare_angles,"Compare X / Y / 45 / 135 deg (estimate)");
                     ui.checkbox(&mut walls,"Waterline walls");
                     let allow_rest=!cfg!(target_arch="wasm32") || (part.hi.x-part.lo.x)*(part.hi.y-part.lo.y)<5000.;
                     if !allow_rest{rest=false;}
@@ -352,12 +365,12 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
     if let Some((index,enabled))=toggle && let Err(e)=app.run("cam.edit",json!({"index":index,"enabled":enabled})){notice=e;}
     if let Some(index)=remove && let Err(e)=app.run("cam.remove",json!({"index":index})){notice=e;}
     if let Some(index)=up && let Err(e)=app.run("cam.edit",json!({"index":index,"move_to":index-1})){notice=e;}
-    let invalid=raw!=app.session.doc.draft2d.stock_or_default() || old_tools!=app.session.doc.draft2d.tools || old_hold!=app.draft2d.cam_hold || remove.is_some() || toggle.is_some() || up.is_some();
+    let invalid=chosen_material!=app.draft2d.cam_material || old_material!=app.session.doc.draft2d.material || raw!=app.session.doc.draft2d.stock_or_default() || old_tools!=app.session.doc.draft2d.tools || old_hold!=app.draft2d.cam_hold || remove.is_some() || toggle.is_some() || up.is_some();
     if pane==2 && let Some(mat)=app.session.doc.draft2d.material && Some(mat)!=old_material{chosen_material=mat;}
     if pane==1 && app.draft2d.cam_material!=chosen_material && let Err(e)=app.run("cam.machine",json!({"material":chosen_material})){notice=e;chosen_material=app.draft2d.cam_material;}
     app.draft2d.cam_material=chosen_material;
     if let Some(append)=auto{
-        let mut params=json!({"material":chosen_material,"stepover":app.draft2d.finish_spacing,"rest":rest,"waterline":walls,"include_holes":false,"append_plan":append});
+        let mut params=json!({"compare_angles":compare_angles,"material":chosen_material,"stepover":app.draft2d.finish_spacing,"rest":rest,"waterline":walls,"include_holes":false,"append_plan":append});
         if let Some(n)=set_ball{params["finish_tool"]=json!(n);}
         if let Some(n)=set_rough{params["rough_tool"]=json!(n);}
         match app.run("cam.auto3d",params){
@@ -371,7 +384,7 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
     }
     if let Some(st)=app.draft2d.sim.as_mut() && let Some(m)=st.manual.as_mut(){
         if invalid{m.path=None;next_edit=None;st.tools=app.session.doc.draft2d.tool_library();}
-        m.rough=set_rough;m.mill=set_ball;m.drill=set_drill;m.rest=rest;m.walls=walls;
+        m.rough=set_rough;m.mill=set_ball;m.drill=set_drill;m.rest=rest;m.walls=walls;m.compare_angles=compare_angles;
         m.reselect=next_edit;
         if let Some((kind,n,spiral,angle))=modify{
             m.area=true;m.mode=1;m.loops.clear();st.picked.clear();
