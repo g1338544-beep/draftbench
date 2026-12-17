@@ -276,6 +276,10 @@ pub struct State {
     pub panel_open: bool,
     /// Tool paths of the CAM operations drawn on the page.
     pub cam_show: bool,
+    pub local_depth:f64,
+    pub finish_spacing:f64,
+    pub local_only:bool,
+    pub local_spiral:bool,
     /// The paths last worked out, and the design revision they belong to.
     cam_paths: Option<(u64, Vec<(usize, bool, Vec<[f64; 3]>)>)>,
     /// The G-code last made (shown in the panel).
@@ -367,6 +371,7 @@ impl Default for State {
             polar: true,
             panel_open: true,
             cam_show: true,
+            local_depth:0.,finish_spacing:0.30,local_only:true,local_spiral:false,
             cam_paths: None,
             cam_code: None,
             cam_machine: Default::default(),
@@ -637,9 +642,26 @@ fn say(app: &mut SolveApp, line: impl Into<String>) {
     }
 }
 
+pub(crate) fn apply_selected3(app:&mut SolveApp,params:Value)->Result<Value,String>{
+    let result=app.run("cam.selected",params)?;
+    app.draft2d.cam_code=None;
+    app.draft2d.cam_paths=None;
+    app.draft2d.cam_checks.clear();
+    app.draft2d.cam_setup.clear();
+    Ok(result)
+}
+
 fn run(app: &mut SolveApp, id: &str, p: Value) -> Option<Value> {
     match app.run(id, p) {
-        Ok(v) => Some(v),
+        Ok(v) => {
+            if (id.starts_with("cam.") && !matches!(id,"cam.check"|"cam.tools"|"cam.gcode"|"cam.export")) || id=="draft2d.from_model" {
+                app.draft2d.cam_code=None;
+                app.draft2d.cam_paths=None;
+                app.draft2d.cam_checks.clear();
+                app.draft2d.cam_setup.clear();
+            }
+            Some(v)
+        },
         Err(e) => {
             say(app, format!("  {e}"));
             None
@@ -2648,7 +2670,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let vis = visible_rect(app, rect);
     let (bar, _, view) = crate::draft2d_sim::layout(vis);
     // The setup alone has no control's screen: the view takes the width.
-    let view = if app.draft2d.sim.as_ref().is_some_and(|s| s.setup_only) {
+    let view = if app.draft2d.sim.as_ref().is_some_and(|s| s.setup_only && s.manual.is_none()) {
         egui::Rect::from_min_max(egui::pos2(vis.min.x, bar.max.y + 4.0), vis.max)
     } else {
         view
@@ -2965,7 +2987,7 @@ fn command_line(app: &mut SolveApp, ui: &mut egui::Ui, area: Rect, line_h: f32) 
 
 pub fn panel(app: &mut SolveApp, ui: &mut egui::Ui) {
     // While the simulation runs in 3D the control's screen takes the right side.
-    if !app.draft2d.panel_open || app.draft2d.sim.as_ref().is_some_and(|s| s.view3d && !s.setup_only) {
+    if !app.draft2d.panel_open || app.draft2d.sim.as_ref().is_some_and(|s| s.view3d && (!s.setup_only || s.manual.is_some())) {
         app.draft2d.panel_rect = None;
         return;
     }
@@ -3760,6 +3782,43 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
         let has_ops = !app.session.doc.draft2d.cam.is_empty();
         let st = app.session.doc.draft2d.stock_or_default();
         egui::Frame::group(ui.style()).show(ui, |ui| {
+            if has_model && ui.add_sized([240.,33.],egui::Button::new("Pick directly on 3D")).clicked(){
+                if let Err(e)=crate::draft2d_sim::start_manual3(app){say(app,e);}
+            }
+            ui.strong("Manual CAM • Selected features");
+            if has_model && app.session.doc.draft2d.entities.is_empty() && ui.button("Project top view only").clicked(){from_model(app,"top");}
+            let ids=app.draft2d.selection.clone();
+            ui.small(format!("{} selected • Pick circles for holes or a closed boundary for milling.",ids.len()));
+            ui.checkbox(&mut app.draft2d.local_only,"Only these • disable earlier operations");
+            ui.horizontal_wrapped(|ui|{
+                ui.label("Depth from part top");
+                ui.add(egui::DragValue::new(&mut app.draft2d.local_depth).speed(0.1).range(0.0..=1000.).suffix(" mm"));
+            });
+            let mut action=None;
+            if ui.add_enabled(!ids.is_empty() && app.draft2d.local_depth>0.,egui::Button::new("Drill selected circles")).clicked(){action=Some("drill");}
+            if has_model{
+                ui.horizontal_wrapped(|ui|{
+                    ui.label("Finish spacing");
+                    ui.add(egui::DragValue::new(&mut app.draft2d.finish_spacing).speed(0.01).range(0.02..=5.).suffix(" mm"));
+                });
+                ui.checkbox(&mut app.draft2d.local_spiral,"Spiral • rough / finish");
+                ui.horizontal_wrapped(|ui|{
+                    for (label,kind) in [("Local rough","rough3d"),("Local finish","finish3d"),("Walls","waterline3d")]{
+                        if ui.add_enabled(!ids.is_empty(),egui::Button::new(label)).clicked(){action=Some(kind);}
+                    }
+                });
+                ui.small("3D review only • NC locked. Auto 3D skips drilling. Select holes explicitly.");
+            }
+            if let Some(kind)=action {
+                let params=json!({"kind":kind,"ids":ids,"depth":app.draft2d.local_depth,"only":app.draft2d.local_only,
+                    "stepover":app.draft2d.finish_spacing,"spiral":app.draft2d.local_spiral,"material":app.draft2d.cam_material});
+                if let Some(v)=run(app,"cam.selected",params){
+                    app.draft2d.cam_show=true;
+                    say(app,format!("Added {} local operation(s). Review Tools, Check and Simulate.",v["added"]));
+                }
+            }
+        });
+        egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.strong("Steps for a 3D part");
             let mut done = has_model;
             ui.add_enabled(false, egui::Checkbox::new(&mut done, "1  The part: a 3D model is open"));
@@ -3805,7 +3864,7 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
             if ui
                 .add_enabled(
                     has_model,
-                    egui::Button::new(if has_ops { "4  Auto CAM 3D (make it again)" } else { "4  Auto CAM 3D" }).min_size(egui::vec2(200.0, 26.0)),
+                    egui::Button::new(if has_ops { "4  Auto CAM 3D (replace plan)" } else { "4  Auto CAM 3D" }).min_size(egui::vec2(200.0, 26.0)),
                 )
                 .clicked()
             {
@@ -3887,7 +3946,7 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                     auto_cam(app);
                 }
                 if app.draft2d.cam_machine == Machine::Mill
-                    && ui.button("3D model").on_hover_text("CAM3D: face, rough, spot and drill the holes, then finish the shown 3D model").clicked()
+                    && ui.button("3D model").on_hover_text("CAM3D: face, rough and finish. Use Manual CAM to choose holes.").clicked()
                 {
                     auto_cam3d(app);
                 }
@@ -4015,12 +4074,19 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                         }
                         egui::ComboBox::from_id_salt(("cam_op_tool", i)).selected_text(now).width(200.0).show_ui(ui, |ui| {
                             for t in lib.iter().filter(|t| fits(t.kind)) {
-                                if ui.selectable_label(t.number == op.tool, format!("T{} {}", t.number, t.name)).clicked() {
+                                let label=format!("T{} {}  Ø{}  L{} / F{}",t.number,t.name,trim_num(t.diameter),trim_num(t.stickout),trim_num(t.flute_length));
+                                if ui.selectable_label(t.number == op.tool,label).on_hover_text(format!("Stick-out {} mm • Flute {} mm • Holder Ø{} × {} mm",t.stickout,t.flute_length,t.holder_diameter,t.holder_length)).clicked() {
                                     run(app, "cam.use_tool", json!({"index": i, "tool": t.number}));
                                 }
                             }
                         });
                     });
+                }
+                if let Some(t)=lib.iter().find(|t|t.number==op.tool){
+                    ui.small(format!("Stick-out {} • Flute {} • Holder Ø{} × {} mm",t.stickout,t.flute_length,t.holder_diameter,t.holder_length));
+                    if matches!(op.kind,CamKind::Finish3d|CamKind::Waterline3d){
+                        ui.small(format!("Finish spacing {} mm",trim_num(if op.kind==CamKind::Finish3d{op.diameter*op.stepover}else{op.step_down})));
+                    }
                 }
                 if matches!(op.kind, CamKind::Profile | CamKind::Cut) {
                     ui.horizontal(|ui| {
@@ -4044,6 +4110,17 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                         cam_number(app, ui, i, "feed", "Feed F (mm/min)", op.feed, 1.0..=100_000.0, 10.0);
                         cam_number(app, ui, i, "plunge", "Plunge feed (mm/min)", op.plunge, 0.0..=100_000.0, 10.0);
                         if op.kind != CamKind::Waterline3d {
+                            ui.label("Tool path");
+                            let mut spiral = op.spiral;
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(&mut spiral, false, "Linear");
+                                ui.selectable_value(&mut spiral, true, "Spiral").on_hover_text("Rectangular, outside in");
+                            });
+                            ui.end_row();
+                            if spiral != op.spiral {
+                                run(app, "cam.edit", json!({"index": i, "spiral": spiral}));
+                                app.draft2d.cam_code = None;
+                            }
                             cam_number(app, ui, i, "stepover", "Stepover (× diameter)", op.stepover, 0.01..=1.0, 0.005);
                         }
                         if op.kind == CamKind::Rough3d {
@@ -4165,6 +4242,10 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
 /// Saves the NC program where the user picks: whole, or one program for each tool in turn
 /// (named on from the file picked), to send one at a time and change the tool between.
 fn save_nc(app: &mut SolveApp, split: bool) {
+    if !app.session.model.state().bodies.is_empty() || app.session.doc.draft2d.cam.iter().any(|o|o.enabled && !matches!(o.kind,solidcraft_engine::doc::cam2d::CamKind::Cut|solidcraft_engine::doc::cam2d::CamKind::Turn)){
+        say(app,"STOP: Mill simulation only. NC export locked.");
+        return;
+    }
     let file = format!("{}.nc", app.session.doc.name);
     app.pick_save(&file, &["nc", "tap", "txt"], move |app, path| {
         let Some(path) = path else { return };
@@ -4272,7 +4353,10 @@ fn clamps_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label("   Clamps");
-        if ui.selectable_label(app.draft2d.cam_clamps.is_none(), "Auto").on_hover_text("Try both opposing side pairs with cutter and holder clearance").clicked()
+        if ui
+            .selectable_label(app.draft2d.cam_clamps.is_none(), "Auto")
+            .on_hover_text("Try both opposing side pairs with cutter and holder clearance")
+            .clicked()
             && app.draft2d.cam_clamps.is_some()
         {
             app.draft2d.cam_clamps = None;
@@ -4351,7 +4435,9 @@ fn clamps_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
         });
     }
     if let Some(st) = app.draft2d.sim.as_ref() {
-        if let Some(f) = &st.fixture && f.vise.is_none() {
+        if let Some(f) = &st.fixture
+            && f.vise.is_none()
+        {
             if f.clamps.is_empty() {
                 ui.colored_label(egui::Color32::from_rgb(230, 70, 60), "NO CLAMPS — no setup verified. Review stock, tools and holding before use.");
             } else if app.draft2d.cam_clamps.as_ref().is_some_and(|v| v.len() != f.clamps.len()) {
@@ -4598,7 +4684,7 @@ fn auto_cam3d(app: &mut SolveApp) {
             return;
         }
     }
-    let Some(r) = run(app, "cam.auto3d", json!({"material": material})) else {
+    let Some(r) = run(app, "cam.auto3d", json!({"material": material,"stepover":app.draft2d.finish_spacing,"include_holes":false})) else {
         return;
     };
     app.draft2d.cam_show = true;
@@ -4625,8 +4711,7 @@ fn auto_cam3d(app: &mut SolveApp) {
             say(app, format!("CAM preview failed: {e}"));
             return;
         }
-        if let Some(st) = app.draft2d.sim.as_mut()
-        {
+        if let Some(st) = app.draft2d.sim.as_mut() {
             st.view3d = true;
             st.speed = 100.0;
             st.playing = false;

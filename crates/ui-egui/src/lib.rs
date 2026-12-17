@@ -17,7 +17,7 @@ pub mod bom_panel;
 pub mod browser;
 pub mod browser_canvas;
 pub mod browser_prompts;
-mod cam_sheet;
+pub mod cam_sheet;
 pub mod canvas;
 #[cfg(test)]
 mod colour_tokens_tests;

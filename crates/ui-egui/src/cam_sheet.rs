@@ -203,6 +203,10 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
     let lib = page.tool_library();
     let material = page.material.unwrap_or_default();
     let mach = page.machine_or_default();
+    let stops: Vec<&str> = made["checks"].as_array().into_iter().flatten()
+        .filter(|c| c["severity"]=="stop").filter_map(|c|c["text"].as_str()).collect();
+    let alarms = made["simulation_alarms"].as_u64().unwrap_or(0);
+    let blocked = !stops.is_empty() || alarms>0;
     let total = made["minutes"].as_f64().unwrap_or(0.0);
     let times = op_minutes(code, ops.len(), page);
     let mut p = Page { c: String::new() };
@@ -369,7 +373,7 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
             base - 4.5,
             7.0,
             &if lang == SheetLang::Thai {
-                format!("เหล็กสูง {} มม. ชิ้นงาน {} มม.", n(sh), n(height))
+                format!("สต็อกสูง {} มม. ชิ้นงาน {} มม.", n(sh), n(height))
             } else {
                 format!("stock height {} mm, part {} mm", n(sh), n(height))
             },
@@ -482,7 +486,11 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
     p.text(150.0, y - 1.0, 8.5, &format!("{} {}", if lang == SheetLang::Thai { "รวม" } else { "Total" }, minutes(total)), RED);
     // 4. Setting the machine up.
     y -= 8.0;
-    p.heading(y, lang, "4  AT THE MACHINE", "ขั้นตอนเซ็ตหน้าเครื่อง");
+    if blocked {
+        p.heading(y,lang,"4  STOP - SIMULATION REVIEW ONLY","หยุดตรวจสอบ  •  สำหรับตรวจแบบจำลองเท่านั้น");
+    } else {
+        p.heading(y, lang, "4  AT THE MACHINE", "ขั้นตอนเซ็ตหน้าเครื่อง");
+    }
     y -= 7.0;
     let total_s = minutes(total);
     let notes: Vec<String> = [
@@ -528,14 +536,25 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
         ],
     })
     .collect();
+    let notes = if blocked {
+        let mut lines = vec![format!("STOP  |  {} preflight stops  |  {} recorded simulation alerts  |  NOT FOR MACHINING",stops.len(),alarms)];
+        lines.extend(stops.iter().map(|s|s.to_string()));
+        if let Some(reason)=made["simulation_reason"].as_str() {lines.push(reason.to_string());}
+        lines
+    } else {notes};
     for l in &notes {
         if y < 14.0 {
             break;
         }
-        p.text(14.0, y, 7.6, l, INK);
+        p.text(14.0, y, 7.6, l, if blocked { RED } else { INK });
         y -= 4.6;
     }
+    if blocked {
+        p.fill(0.0,0.0,210.0,11.0,RED);
+        p.text(12.0,4.0,9.0,"DRAFTNEW   /   SIMULATION ONLY      -      STOP      -      DO NOT RUN ON A MACHINE",(1.0,1.0,1.0));
+    } else {
     p.text(12.0, 6.0, 6.5, &lang.t("DraftNew CAM  -  check the program in the simulator before cutting.", "ตรวจโปรแกรมในตัวจำลองก่อนกัดจริงทุกครั้ง"), GREY);
+    }
     let page = crate::drawing_workspace::PdfPage { content: p.c, w: 210.0 * mm as f32, h: 297.0 * mm as f32, images: Vec::new() };
     Ok(crate::drawing_workspace::pdf_document(&[page]))
 }

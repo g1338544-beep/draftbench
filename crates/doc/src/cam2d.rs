@@ -506,6 +506,9 @@ pub struct CamOp {
     pub pitch: f64,
     /// 3D operations: the direction of the parallel passes (degrees from X).
     pub angle: f64,
+    /// Rectangular spiral from the outside in, instead of parallel passes.
+    #[serde(default)]
+    pub spiral: bool,
     /// 3D finishing passes: only where the surface is less steep than this (degrees; 0: all
     /// over). The steeper walls are left to a waterline operation.
     pub steep: f64,
@@ -545,6 +548,7 @@ impl Default for CamOp {
             max_rpm: 2500.0,
             pitch: 0.0,
             angle: 0.0,
+            spiral: false,
             steep: 0.0,
             caps: Vec::new(),
             avoid: Vec::new(),
@@ -1219,6 +1223,13 @@ pub fn gcode_with(
             let c = crate::cam_sim::Cutter::of(tool.filter(|t| (t.diameter - op.diameter).abs() < 1e-6), op.diameter);
             // Shapes picked for a 3D operation are its boundary: it cuts only inside them; those
             // to avoid it keeps out of; those to cover it passes over (capped at their rim).
+            for ids in [&op.ids,&op.caps,&op.avoid] {
+                if ids.is_empty(){continue;}
+                let (loops,open)=outlines(page,ids);
+                if loops.is_empty() || open!=0 || ids.iter().any(|id|page.entity(id).is_none_or(|e|!matches!(e.shape,Shape::Line{..}|Shape::Arc{..}|Shape::Circle{..}|Shape::Polyline{..}))) {
+                    return Err(format!("{}: missing or open local boundary. Re-select closed shapes.",op.name));
+                }
+            }
             let (bound, _) = outlines(page, &op.ids);
             let (avoid, _) = outlines(page, &op.avoid);
             let (caps, _) = outlines(page, &op.caps);
@@ -1524,11 +1535,19 @@ pub fn preflight(page: &Draft2d, ops: &[CamOp]) -> Vec<Finding> {
         }
         let tool = lib.iter().find(|t| t.number == op.tool);
         let Some(t) = tool else {
-            add(Some(i), Severity::Warn, format!("T{} is not in the tool library: its length and holder are not checked", op.tool));
+            add(Some(i), Severity::Stop, format!("T{} is not in the tool library: its length and holder are not checked", op.tool));
             continue;
         };
         if (t.diameter - op.diameter).abs() > 0.01 && op.kind != CamKind::Chamfer {
             add(Some(i), Severity::Stop, format!("T{} in the library is Ø{}, the operation says Ø{}", t.number, trim(t.diameter), trim(op.diameter)));
+        }
+        if op.kind==CamKind::Drill && op.pitch==0. {
+            if t.kind!=crate::cam_tools::ToolType::Drill || op.ids.iter().any(|id|page.entity(id).is_none_or(|e|matches!(e.shape,Shape::Circle{r,..} if (2.*r-t.diameter).abs()>0.00001))) {
+                add(Some(i),Severity::Stop,"Drill does not match hole geometry or tool type".into());
+            }
+        }
+        if (t.kind.drills() || t.kind.mills()) && [t.holder_diameter,t.holder_length,t.stickout,t.flute_length].iter().any(|v|!v.is_finite()||*v<=0.) {
+            add(Some(i),Severity::Stop,"Invalid holder, stick-out or flute length".into());
         }
         // How deep the cutter goes below the top, and how much it takes at once.
         let reach = match op.kind {

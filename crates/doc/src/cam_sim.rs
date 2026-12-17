@@ -44,10 +44,12 @@ pub struct Sim {
     pub minutes: f64,
     /// Lines the reader did not understand (number, text).
     pub unread: Vec<(usize, String)>,
+    /// Never certify a partial program.
+    pub truncated: bool,
 }
 
 /// Most moves read from one program.
-const MAX_SEGS: usize = 400_000;
+const MAX_SEGS: usize = if cfg!(target_arch = "wasm32") { 600_000 } else { 2_000_000 };
 
 /// The words of a line: letter and number, comments left out.
 fn words(line: &str) -> Vec<(char, f64)> {
@@ -108,6 +110,7 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn go(&mut self, to: [f64; 3], rapid: bool, feed: f64, line: usize) {
         if self.sim.segs.len() >= MAX_SEGS || !to.iter().all(|v| v.is_finite()) {
+            self.sim.truncated = true;
             return;
         }
         let len = dist(self.pos, to);
@@ -164,25 +167,35 @@ fn arc_centre(a: Vec2, b: Vec2, r: f64, cw: bool) -> Option<Vec2> {
 
 /// Reads a program the 2D page made (Fanuc style) back as moves.
 pub fn read(code: &str, kind: SimKind, machine: &CamMachine) -> Sim {
-    let lines: Vec<String> = code.lines().take(200_000).map(str::to_string).collect();
-    let parsed: Vec<Vec<(char, f64)>> = lines.iter().map(|l| words(l)).collect();
-    let home_z = 50.0;
-    let mut b = Builder { sim: Sim { lines: lines.clone(), ..Sim::default() }, machine, pos: [0.0, 0.0, home_z], tool: 0, rpm: 0.0, t: 0.0 };
-    match kind {
-        SimKind::Lathe => read_lathe(&mut b, &parsed),
-        _ => read_mill(&mut b, &parsed, kind == SimKind::Beam),
+    let limit = if kind == SimKind::Lathe { 200_000 } else { MAX_SEGS };
+    let mut input = code.lines();
+    let lines: Vec<String> = input.by_ref().take(limit).map(str::to_string).collect();
+    let truncated = input.next().is_some();
+    let mut b = Builder { sim: Sim { lines, truncated, ..Sim::default() }, machine, pos: [0.0, 0.0, 50.0], tool: 0, rpm: 0.0, t: 0.0 };
+    if !truncated {
+        match kind {
+            SimKind::Lathe => {
+                let parsed: Vec<_> = b.sim.lines.iter().map(|l| words(l)).collect();
+                read_lathe(&mut b, &parsed);
+            }
+            _ => read_mill(&mut b, kind == SimKind::Beam),
+        }
     }
     b.sim.minutes = b.t;
     b.sim
 }
 
-fn read_mill(b: &mut Builder, parsed: &[Vec<(char, f64)>], beam_machine: bool) {
+fn read_mill(b: &mut Builder, beam_machine: bool) {
     let mut motion = 0;
     let mut feed = 100.0;
     let mut cycle: Option<(f64, f64, f64, f64, bool)> = None; // z, r, q, f, tapping
     let mut beam = false;
     let mut incremental = false;
-    for (n, w) in parsed.iter().enumerate() {
+    for n in 0..b.sim.lines.len() {
+        if b.sim.truncated {
+            break;
+        }
+        let w = &words(&b.sim.lines[n]);
         if w.is_empty() {
             continue;
         }
@@ -611,31 +624,39 @@ impl Stock {
         let mut alarm: Option<(String, Vec2)> = None;
         for j in j0..j1 {
             for i in i0..i1 {
+                let k = j * self.nx + i;
+                let Some(cur) = self.h.get(k).copied() else { continue };
+                // Every cutter lift is non-negative. A previously cleared cell cannot change.
+                if a[2].min(b[2]) as f32 >= cur - 0.01 || f64::from(cur) <= self.bottom + 0.005 {
+                    continue;
+                }
                 let p = self.centre(i, j);
                 let t = if l2 > 1e-18 { ((p - pa).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
                 let q = pa + ab * t;
-                if c.lift(p.dist(q)).is_none() {
-                    continue;
-                }
-                // The lowest the cutter's bottom gets over this cell while it passes: the tip's
-                // height plus its shape's lift at the cell, along the stretch of the move the
-                // cell is under the cutter (a plunge goes all the way down where it is).
-                let dt = if l2 > 1e-18 { r / l2.sqrt() } else { 1.0 };
-                let (ta, tb) = ((t - dt).max(0.0), (t + dt).min(1.0));
-                let mut zmin = f64::INFINITY;
-                for k in 0..=8 {
-                    let u = ta + (tb - ta) * f64::from(k) / 8.0;
-                    let at = pa + ab * u;
-                    if let Some(lift) = c.lift(p.dist(at)) {
-                        zmin = zmin.min(a[2] + (b[2] - a[2]) * u + lift);
+                let Some(nearest) = c.lift(p.dist(q)) else { continue };
+                // At constant Z the nearest XY point is the exact minimum for all supported cutters.
+                let zmin = if a[2] == b[2] {
+                    a[2] + nearest
+                } else {
+                    // The lowest the cutter's bottom gets over this cell while it passes: the tip's
+                    // height plus its shape's lift at the cell, along the stretch of the move the
+                    // cell is under the cutter (a plunge goes all the way down where it is).
+                    let dt = if l2 > 1e-18 { r / l2.sqrt() } else { 1.0 };
+                    let (ta, tb) = ((t - dt).max(0.0), (t + dt).min(1.0));
+                    let mut zmin = f64::INFINITY;
+                    for k in 0..=8 {
+                        let u = ta + (tb - ta) * f64::from(k) / 8.0;
+                        let at = pa + ab * u;
+                        if let Some(lift) = c.lift(p.dist(at)) {
+                            zmin = zmin.min(a[2] + (b[2] - a[2]) * u + lift);
+                        }
                     }
-                }
+                    zmin
+                };
                 if !zmin.is_finite() {
                     continue;
                 }
                 let z = zmin as f32;
-                let k = j * self.nx + i;
-                let Some(cur) = self.h.get(k).copied() else { continue };
                 // A cell cut right through is air: nothing to hit there.
                 if z < cur - 0.01 && f64::from(cur) > self.bottom + 0.005 {
                     if s.rapid {
@@ -853,6 +874,35 @@ impl Fixture {
         self.bottom - PARALLEL_H - if self.vise.is_some() { VISE_BASE } else { 0.0 }
     }
 
+    /// Conservative vertical projection. XY and Z extrema need not occur
+    /// simultaneously. This bound is never a certificate of machine clearance.
+    pub fn projection_limits(&self, segs:&[Seg], tool:&dyn Fn(u32)->(f64,f64,f64))
+        -> std::collections::BTreeMap<u32,(f64,f64,usize,&'static str)> {
+        let mut limits=std::collections::BTreeMap::new();
+        let mut areas=self.boxes();
+        areas.insert(0,([self.x0,self.y0,self.bottom],[self.x1,self.y1,self.top],"raw stock"));
+        let mut cache=std::collections::BTreeMap::new();
+        for s in segs {
+            let (_,stick,r)=*cache.entry(s.tool).or_insert_with(||tool(s.tool));
+            let row=limits.entry(s.tool).or_insert((stick,0_f64,s.line,"table"));
+            if !r.is_finite() || r<=0. || !stick.is_finite() || stick<=0. || !s.a.iter().chain(s.b.iter()).all(|v|v.is_finite()) {
+                *row=(stick,f64::INFINITY,s.line,"unknown assembly");continue;
+            }
+            let z=s.a[2].min(s.b[2]);
+            let (a,b)=(Vec2::new(s.a[0],s.a[1]),Vec2::new(s.b[0],s.b[1]));
+            let table=self.table_top()+3.-z;
+            if table>row.1 {*row=(stick,table,s.line,"table");}
+            for (lo,hi,label) in &areas {
+                let required=hi[2]+3.-z;
+                if required>row.1 && seg_rect(a,b,Vec2::new(lo[0],lo[1]),Vec2::new(hi[0],hi[1]))<=r+3.+1e-6 {
+                    *row=(stick,required,s.line,*label);
+                }
+            }
+        }
+        for row in limits.values_mut(){row.1=(row.1*100.).ceil()/100.;}
+        limits
+    }
+
     /// The parts of the setup as boxes (low and high corners) with what they are.
     pub fn boxes(&self) -> Vec<([f64; 3], [f64; 3], &'static str)> {
         let mut out = Vec::new();
@@ -903,7 +953,7 @@ impl Fixture {
     /// Parallels under the stock, clear of what is cut through it.
     fn parallels_for(segs: &[Seg], radius: &dyn Fn(u32) -> f64, lo: Vec2, hi: Vec2, bottom: f64) -> Vec<f64> {
         let mut out = Vec::new();
-        let through: Vec<&Seg> = segs.iter().filter(|s| !s.rapid && s.a[2].min(s.b[2]) < bottom + 1e-6).take(200_000).collect();
+        let through: Vec<&Seg> = segs.iter().filter(|s| !s.rapid && s.a[2].min(s.b[2]) < bottom + 1e-6).collect();
         let h = hi.y - lo.y;
         for (from, to) in [(lo.y + 10.0, lo.y + h / 2.0), (lo.y + h / 2.0, hi.y - 10.0)] {
             let mut best: Option<(f64, f64)> = None;
@@ -1047,12 +1097,14 @@ impl Fixture {
             // Square straps: the union of their overlapping pieces is a rectangle.
             let mut bounds: Vec<([f64; 3], [f64; 3])> = Vec::new();
             for &(lo, hi, name) in boxes {
-                if name == "clamp" && let Some((a, b)) = bounds.first_mut() {
-                        for k in 0..2 {
-                            a[k] = a[k].min(lo[k]);
-                            b[k] = b[k].max(hi[k]);
-                        }
-                        continue;
+                if name == "clamp"
+                    && let Some((a, b)) = bounds.first_mut()
+                {
+                    for k in 0..2 {
+                        a[k] = a[k].min(lo[k]);
+                        b[k] = b[k].max(hi[k]);
+                    }
+                    continue;
                 }
                 bounds.push((lo, hi));
             }
@@ -1065,9 +1117,7 @@ impl Fixture {
                     }
                     let reach = if z + stick <= hi[2] { r.max(holder) } else { r };
                     let pad = reach + best;
-                    if a.x.max(b.x) < lo[0] - pad || a.x.min(b.x) > hi[0] + pad
-                        || a.y.max(b.y) < lo[1] - pad || a.y.min(b.y) > hi[1] + pad
-                    {
+                    if a.x.max(b.x) < lo[0] - pad || a.x.min(b.x) > hi[0] + pad || a.y.max(b.y) < lo[1] - pad || a.y.min(b.y) > hi[1] + pad {
                         continue;
                     }
                     let gap = seg_rect(a, b, Vec2::new(lo[0], lo[1]), Vec2::new(hi[0], hi[1])) - reach;
@@ -1154,23 +1204,31 @@ impl Fixture {
             let (a, b) = (Vec2::new(s.a[0], s.a[1]), Vec2::new(s.b[0], s.b[1]));
             let zmin = s.a[2].min(s.b[2]);
             let low = if s.a[2] <= s.b[2] { a } else { b };
-            if zmin > (self.top + 28.0).max(40.0) {
+            if ![r,stick,hr].iter().all(|x| x.is_finite() && *x > 0.0) {
+                push(s,"Unknown tool or holder geometry".into(),low);
+                continue;
+            }
+            if zmin > self.top.max(tt)+3. && boxes.iter().all(|(_,hi,_)| zmin > hi[2]+3.) {
                 continue;
             }
             for (blo, bhi, what) in &boxes {
                 let d = seg_rect(a, b, Vec2::new(blo[0], blo[1]), Vec2::new(bhi[0], bhi[1]));
-                if zmin < bhi[2] && d < r - 1e-6 {
+                if zmin <= bhi[2] && d <= r + 1e-6 {
                     push(s, format!("tool hits the {what}"), low);
-                } else if zmin + stick < bhi[2] && d < hr - 1e-6 {
+                }
+                if zmin + stick <= bhi[2] && d <= hr + 1e-6 {
                     push(s, format!("holder hits the {what}"), low);
+                } else if zmin+stick < bhi[2]+3. && d <= hr+3.+1e-6 {
+                    push(s,format!("T{} holder clearance under 3 mm: {what}",s.tool),low);
                 }
             }
-            if zmin < tt {
+            if zmin <= tt {
                 push(s, "tool cuts into the table".into(), low);
             }
-            let over = |p: Vec2| p.x > stock.0.x && p.x < stock.1.x && p.y > stock.0.y && p.y < stock.1.y;
-            if zmin + stick < -0.01 && (over(a) || over(b)) {
-                push(s, "holder below the top of the stock: the tool is too short".into(), low);
+            // Conservative swept cylinder against the raw blank. A cleared pocket can
+            // produce a warning here. This is not proof of physical contact.
+            if zmin + stick < self.top + 3. && seg_rect(a,b,stock.0,stock.1) <= hr + 3. + 1e-6 {
+                push(s, format!("holder below 3 mm stock allowance T{}",s.tool), low);
             }
         }
         out
@@ -1180,6 +1238,35 @@ impl Fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guard_crossing_tangent_and_raised_stock() {
+        let lo=Vec2::new(0.,0.);
+        let hi=Vec2::new(10.,10.);
+        let f=Fixture::bare(lo,hi,-20.,3.);
+        let code="T01 M06\nG00 X-20. Y-5. Z10.\nG01 Z-7. F100\nG01 X30. F200\n";
+        let sim=read(code,SimKind::Mill,&machine());
+        let segs=&sim.segs[sim.segs.len()-1..];
+        assert!(f.check(segs,&|_|(1.,10.,5.),(lo,hi)).iter().any(|x|x.2.contains("stock allowance")));
+        assert!(f.check(segs,&|_|(1.,13.,5.),(lo,hi)).is_empty());
+        assert!(f.check(segs,&|_|(1.,10.,1.),(lo,hi)).is_empty());
+        let limits=f.projection_limits(segs,&|_|(1.,10.,5.));
+        assert_eq!(limits[&1].1,13.);
+        assert_eq!(limits[&1].3,"raw stock");
+        let mut moves=vec![segs[0];250];
+        moves[249].tool=2; moves[249].b[2]=-9.001; moves[249].rapid=true;
+        assert_eq!(f.projection_limits(&moves,&|_|(1.,10.,5.))[&2].1,15.01);
+        assert!(!f.check(segs,&|_|(1.,f64::NAN,5.),(lo,hi)).is_empty());
+    }
+
+    #[test]
+    fn mill_reads_past_old_line_limit() {
+        let code = "G01 X1 F100\nG01 X2 F100\n".repeat(100_000) + "G01 X83 F100\nM30\n%";
+        let sim = read(&code, SimKind::Mill, &machine());
+        assert!(!sim.truncated);
+        assert_eq!(sim.segs.last().unwrap().b[0], 83.0);
+        assert_eq!(sim.lines.last().unwrap(), "%");
+    }
 
     #[test]
     fn no_auto_clamps_when_only_the_holder_hits_on_the_last_move() {

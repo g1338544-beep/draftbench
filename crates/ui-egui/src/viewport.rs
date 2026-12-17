@@ -87,6 +87,7 @@ pub struct ViewportState {
     pub(crate) palette_rect: Option<Rect>,
     pub(crate) dialog_rect: Option<Rect>,
     pub gpu: Option<GpuTarget>,
+    cpu_model: Option<(u64, egui::TextureHandle)>,
     slot: SceneSlot,
     key: u64,
     sketch_slot: SceneSlot,
@@ -2976,7 +2977,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::frame_watch::step(app, "display refinement");
     let key = scene_key(app);
     let t0 = crate::now_ms();
-    // Drawn on the GPU; without one (the headless harness, tests) the model is not drawn.
+    // Prefer the hardware viewport. Keep a CPU snapshot for software-only sessions.
     if app.viewport.gpu.is_some() {
         if key != app.viewport.key {
             let sc = build_scene(app);
@@ -3040,6 +3041,26 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         });
         painter.add(egui_wgpu::Callback::new_paint_callback(rect, cb));
         crate::pick_buffer::paint(app, ui.ctx(), &painter, &proj);
+    } else if !app.session.world_state().bodies.is_empty() && !crate::open_meshing::active(app) && rect.is_positive() {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hash);
+        format!("{:?}", app.cam).hash(&mut hash);
+        let scale = (1024.0 / rect.width().max(rect.height())).min(1.0);
+        let (w,h) = ((rect.width()*scale).round().max(1.0) as usize,(rect.height()*scale).round().max(1.0) as usize);
+        (w,h).hash(&mut hash);
+        let signature = hash.finish();
+        if app.viewport.cpu_model.as_ref().is_none_or(|(last,_)| *last != signature) {
+            let scene = solidcraft_engine::view::scene_with_guides(&app.session, &app.cam, app.session.section, solidcraft_engine::view::Guides {grid:app.ui.show_grid, axes:true});
+            let frame = solidcraft_engine::render::render(&scene,&app.cam,w,h);
+            let image = egui::ColorImage::from_rgba_unmultiplied([w,h], &frame.rgba);
+            let texture = ui.ctx().load_texture("software-model",image,egui::TextureOptions::LINEAR);
+            app.viewport.cpu_model = Some((signature,texture));
+        }
+        if let Some((_,tex)) = &app.viewport.cpu_model {
+            painter.image(tex.id(),rect,Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)),Color32::WHITE);
+        }
+    } else {
+        app.viewport.cpu_model = None;
     }
     analysis_legend(app, &painter, rect);
     crate::frame_rate::paint(app, ui.ctx(), &painter, rect);

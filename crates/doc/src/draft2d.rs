@@ -908,7 +908,8 @@ impl Draft2d {
             return Err(format!("a page holds at most {MAX_ENTITIES} entities"));
         }
         if self.layers.is_empty() {
-            *self = Draft2d { entities: std::mem::take(&mut self.entities), next: self.next, cam: std::mem::take(&mut self.cam), ..Draft2d::new() };
+            // Initialising drafting layers must preserve CAM tools, machine and stock.
+            self.layers = Draft2d::new().layers;
         }
         if self.layer(&self.current).is_none() {
             self.current = self.layers.first().map(|l| l.name.clone()).unwrap_or_else(|| "0".into());

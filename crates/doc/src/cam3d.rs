@@ -218,6 +218,53 @@ fn simplify(pts: Vec<[f64; 3]>, tol: f64) -> Vec<[f64; 3]> {
     out
 }
 
+/// Visit the perimeter, then shrink one edge after each turn. Evenly spaced
+/// divisions leave no narrow sliver at the centre, including for thin stock.
+fn spiral_xy(lo: Vec2, hi: Vec2, step: f64, along: f64) -> Result<Vec<Vec2>, String> {
+    let nx = ((hi.x - lo.x) / step).ceil().max(1.0);
+    let ny = ((hi.y - lo.y) / step).ceil().max(1.0);
+    if !((nx + 1.0) * (ny + 1.0) <= MAX_POINTS as f64) {
+        return Err("spiral too dense: increase stepover".into());
+    }
+    let (dx, dy) = ((hi.x - lo.x) / nx, (hi.y - lo.y) / ny);
+    let (mut l, mut r, mut b, mut t) = (0, nx as i32, 0, ny as i32);
+    let mut points = vec![lo];
+    let mut prev = lo;
+    let mut line = |x: i32, y: i32| -> Result<(), String> {
+        let end = lo + Vec2::new(f64::from(x) * dx, f64::from(y) * dy);
+        let delta = end - prev;
+        let n = (delta.dot(delta).sqrt() / along).ceil() as usize;
+        if points.len().saturating_add(n) > MAX_POINTS {
+            return Err("spiral too long: increase stepover".into());
+        }
+        for k in 1..=n {
+            points.push(prev + delta * (k as f64 / n as f64));
+        }
+        prev = end;
+        Ok(())
+    };
+    while l <= r && b <= t {
+        line(r, b)?;
+        b += 1;
+        if b > t {
+            break;
+        }
+        line(r, t)?;
+        r -= 1;
+        if l > r {
+            break;
+        }
+        line(l, t)?;
+        t -= 1;
+        if b > t {
+            break;
+        }
+        line(l, b)?;
+        l += 1;
+    }
+    Ok(points)
+}
+
 /// Most points a 3D operation may make.
 const MAX_POINTS: usize = 3_000_000;
 
@@ -364,18 +411,30 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
         return Err(format!("too many points ({} passes of {}): use a bigger stepover", n_pass, n_pt));
     }
     // The tip height along each pass, worked out once.
-    let rows: Vec<Vec<[f64; 3]>> = (0..n_pass)
-        .map(|k| {
-            let t = t0 + (k as f64 * step).min(t1 - t0);
-            (0..n_pt)
-                .map(|m| {
-                    let s = s0 + (m as f64 * along).min(s1 - s0);
-                    let p = u * s + v * t;
+    let rows: Vec<Vec<[f64; 3]>> = if op.spiral {
+        let path = spiral_xy(Vec2::new(s0, t0), Vec2::new(s1, t1), step, along)?;
+        vec![
+            path.into_iter()
+                .map(|q| {
+                    let p = u * q.x + v * q.y;
                     [p.x, p.y, map.tip(p.x, p.y, c) + op.stock]
                 })
-                .collect()
-        })
-        .collect();
+                .collect(),
+        ]
+    } else {
+        (0..n_pass)
+            .map(|k| {
+                let t = t0 + (k as f64 * step).min(t1 - t0);
+                (0..n_pt)
+                    .map(|m| {
+                        let s = s0 + (m as f64 * along).min(s1 - s0);
+                        let p = u * s + v * t;
+                        [p.x, p.y, map.tip(p.x, p.y, c) + op.stock]
+                    })
+                    .collect()
+            })
+            .collect()
+    };
     let levels: Vec<f64> = if op.kind == CamKind::Rough3d {
         let bottom = map.floor + op.stock;
         let n = ((-bottom) / op.step_down.max(0.05)).ceil().clamp(1.0, 1000.0) as usize;
@@ -394,6 +453,20 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
                 let row = &rows[k];
                 (0..row.len())
                     .map(|i| {
+                        if op.spiral {
+                            let [x, y, _] = row[i];
+                            if !inside(x, y) {
+                                return false;
+                            }
+                            if !steep {
+                                return true;
+                            }
+                            // A single path has no adjacent row. Sample the local gradient in XY.
+                            let h = map.cell;
+                            let dx = (map.tip(x + h, y, c) - map.tip(x - h, y, c)) / (2.0 * h);
+                            let dy = (map.tip(x, y + h, c) - map.tip(x, y - h, c)) / (2.0 * h);
+                            return dx.hypot(dy) <= lim;
+                        }
                         let z = |kk: usize, ii: usize| rows.get(kk).and_then(|r| r.get(ii)).map_or(row[i][2], |p| p[2]);
                         let (i0, i1) = (i.saturating_sub(1), (i + 1).min(row.len() - 1));
                         let (k0, k1) = (k.saturating_sub(1), (k + 1).min(rows.len() - 1));
@@ -473,7 +546,7 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
                         let (x, y) = (start[0] + hx * rh + rh * a.cos(), start[1] + hy * rh + rh * a.sin());
                         map.tip(x, y, c) + op.stock <= start[2] + 1e-6
                     });
-                    if op.kind == CamKind::Rough3d && clear && helix_from > start[2] + 0.6 && helix_from < op.retract {
+                    if op.kind == CamKind::Rough3d && !(op.spiral && limited) && clear && helix_from > start[2] + 0.6 && helix_from < op.retract {
                         // Down fast to just over the material, then round and down, 1 mm a turn,
                         // on a circle a quarter of the tool across through the start (riding over
                         // the model wherever the circle meets it).
@@ -529,6 +602,9 @@ pub fn moves_limited(op: &CamOp, map: &SurfaceMap, c: &Cutter, lim: &Limits) -> 
             }
         }
         m.push(Move::Rapid { x: None, y: None, z: Some(op.safe_z) });
+    }
+    if op.spiral {
+        return Ok((m, vec![format!("Rectangular spiral, max {step:.3} mm spacing, {} level(s)", levels.len())]));
     }
     let notes = vec![format!("{} passes {} mm apart, {} level(s)", rows.len(), (step * 1000.0).round() / 1000.0, levels.len())];
     Ok((m, notes))
@@ -747,6 +823,32 @@ fn waterline(op: &CamOp, map: &SurfaceMap, c: &Cutter, inside: &dyn Fn(f64, f64)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spiral_covers_every_grid_point_once_and_follows_surface() {
+        for x in 1..10 {
+            for y in 1..10 {
+                let path = spiral_xy(Vec2::ZERO, Vec2::new(f64::from(x), f64::from(y)), 1.0, 1.0).unwrap();
+                let seen: std::collections::HashSet<_> = path.iter().map(|p| (p.x.round() as i32, p.y.round() as i32)).collect();
+                assert_eq!(path.len(), ((x + 1) * (y + 1)) as usize);
+                assert_eq!(path.len(), seen.len());
+                assert!(path.windows(2).all(|p| ((p[0] - p[1]).dot(p[0] - p[1]) - 1.0).abs() < 1e-8));
+            }
+        }
+        let map = SurfaceMap::from_triangles(&dome(), 0.25).unwrap();
+        let ball = Cutter { r: 3.0, corner: 3.0, half_angle: 0.0 };
+        let op = CamOp { spiral: true, diameter: 6.0, stepover: 0.2, stock: 0.0, ..CamOp::new(CamKind::Finish3d) };
+        let (path, notes) = moves(&op, &map, &ball).unwrap();
+        assert!(notes[0].contains("spiral"));
+        let mut samples = 0;
+        for mv in path {
+            if let Move::Feed { x: Some(x), y: Some(y), z: Some(z), .. } = mv {
+                assert!(z >= map.tip(x, y, &ball) - 1e-6);
+                samples += 1;
+            }
+        }
+        assert!(samples > 100);
+    }
 
     /// A dome: a sphere's cap of radius 50, 20 high, as triangles.
     fn dome() -> Vec<[[f64; 3]; 3]> {

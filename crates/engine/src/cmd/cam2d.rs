@@ -11,6 +11,7 @@ use crate::params::{bad, bool_, num, str_};
 use crate::{EngineError, Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("cam.selected","CAM selection",selected).icon("compute").doc_only().params("kind: drill|finish3d|rough3d|waterline3d, ids, depth (drill), stepover (mm), only (disable previous operations), material, spiral"),
     CommandSpec::new("cam.tools", "CAM Tool Library", tools).icon("list").noundo().doc_only().params(
         "No parameters → tools (the library: number, name, kind, grade, diameter, corner_radius, flutes, flute_length, stickout, tip_angle, pitch, holder, holder_diameter, holder_length, vc, fz), machine {name, spindle, max_rpm, max_feed, rapid, travel, tool_change}, material, kinds, spindles",
     ),
@@ -43,7 +44,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "material?: aluminium|steel|stainless|plastic|wood (default the page's), rough_tool?, finish_tool? (library numbers; default the biggest flat end mill up to 12 and the smallest ball end mill of 6 mm or more), stepover? (finishing, mm; default 0.5), waterline? (bool, default true: waterline loops round the steep walls before the parallel finish), rest? (bool, default true: a smaller flat end mill roughs where the roughing tool could not reach): replaces the operations with 3-axis roughing and finishing of the shown 3D model → ops, summary",
     ),
     CommandSpec::new("cam.edit", "Change CAM Operation", edit).icon("edit").doc_only().params(
-        "index, and any of: name, ids, side: outside|inside|on, tool (number), diameter (mm; the kerf for a cut), depth, step_down, stepover (share of the diameter), stock, rpm, feed, plunge, safe_z, retract, peck, pierce (seconds), bar (lathe bar diameter, 0: worked out), max_rpm (lathe G50), pitch, angle, steep (3D finish: only where flatter than this many degrees, 0: all over), caps: [ids] (3D: closed shapes covered over at their rim for this operation), avoid: [ids] (3D: closed shapes the tool keeps out of), rest (3D: rest machining after a bigger flat end mill of this diameter, 0: off; ids is the boundary cut inside), coolant, enabled → ops",
+        "index, and any of: name, ids, side: outside|inside|on, tool (number), diameter (mm; the kerf for a cut), depth, step_down, stepover (share of the diameter), stock, rpm, feed, plunge, safe_z, retract, peck, pierce (seconds), bar (lathe bar diameter, 0: worked out), max_rpm (lathe G50), pitch, angle, spiral (bool, 3D rough/finish), steep (3D finish: only where flatter than this many degrees, 0: all over), caps: [ids] (3D: closed shapes covered over at their rim for this operation), avoid: [ids] (3D: closed shapes the tool keeps out of), rest (3D: rest machining after a bigger flat end mill of this diameter, 0: off; ids is the boundary cut inside), coolant, enabled → ops",
     ),
     CommandSpec::new("cam.remove", "Remove CAM Operation", remove).icon("delete").doc_only().params("index → ops"),
     CommandSpec::new("cam.gcode", "CAM Program", program).icon("cam_gcode").noundo().doc_only().params(
@@ -116,6 +117,9 @@ fn settings(cmd: &str, op: &mut CamOp, p: &Value) -> Result<()> {
             *f = v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad(cmd, format!("`{k}` must be a number")))?;
         }
     }
+    if let Some(v) = p.get("spiral") {
+        op.spiral = v.as_bool().ok_or_else(|| bad(cmd, "spiral must be a boolean"))?;
+    }
     if let Some(b) = bool_(p, "coolant") {
         op.coolant = b;
     }
@@ -123,6 +127,105 @@ fn settings(cmd: &str, op: &mut CamOp, p: &Value) -> Result<()> {
         op.enabled = b;
     }
     op.check().map_err(|e| bad(cmd, e))
+}
+
+/// Build the requested operations atomically. A failed selection never falls back to the whole model.
+fn selected(s:&mut Session,p:&Value)->Result<Value>{
+    use solidcraft_doc::draft2d::Shape;
+    let cmd="cam.selected";
+    let mut d=page(s);
+    let material=if let Some(v)=p.get("material"){serde_json::from_value(v.clone()).map_err(|_|bad(cmd,"invalid material"))?}else{d.material.unwrap_or_default()};
+    // Build local helper geometry on the draft copy, committing it with the operation.
+    let ids:Vec<String>=if let Some(shapes)=p.get("shapes"){
+        let list=shapes.as_array().filter(|a|!a.is_empty()&&a.len()<=10000).ok_or_else(||bad(cmd,"Invalid pick list"))?;
+        let mut ids=Vec::new();
+        for v in list {
+            let shape=super::draft2d::shape_of(cmd,v)?;
+            ids.push(d.add(shape).map_err(|e|bad(cmd,e))?);
+        }
+        ids
+    }else{serde_json::from_value(p["ids"].clone()).map_err(|_|bad(cmd,"Select circles or a closed boundary"))?};
+    let mut unique=std::collections::HashSet::new();
+    if ids.is_empty() || ids.len()>10000 || ids.iter().any(|id|!unique.insert(id)||d.entity(id).is_none_or(|e|!d.shown(e)||["DIM","CENTER","HIDDEN","TEXT"].contains(&e.layer.as_str()))) {
+        return Err(bad(cmd,"Select visible geometry without duplicates"));
+    }
+    let kind=match str_(p,"kind"){
+        Some("spot")=>CamKind::Spot,Some("drill")=>CamKind::Drill,Some("rough3d")=>CamKind::Rough3d,Some("finish3d")=>CamKind::Finish3d,Some("waterline3d")=>CamKind::Waterline3d,_=>return Err(bad(cmd,"Unknown local operation"))
+    };
+    let lib=d.tool_library();
+    let mut groups=std::collections::BTreeMap::<u32,Vec<String>>::new();
+    let mut exclusions=Vec::new();
+    let mut depth=0.;
+    if matches!(kind,CamKind::Drill|CamKind::Spot) {
+        depth=num(p,"depth").filter(|x|x.is_finite()&&*x>0.).ok_or_else(||bad(cmd,"Enter drill depth from part top in mm"))?;
+        let mut centres=Vec::new();
+        for id in ids {
+            let Some(Shape::Circle{c,r})=d.entity(&id).map(|e|&e.shape) else{return Err(bad(cmd,"Drill only accepts full circles"));};
+            if centres.iter().any(|pt|c.dist(*pt)<1e-5){return Err(bad(cmd,"Same centre selected twice. Select a single diameter per hole."));}
+            centres.push(*c);
+            let t=lib.iter().filter(|t|if kind==CamKind::Spot{t.kind==ToolType::SpotDrill}else{t.kind==ToolType::Drill && (t.diameter-2.0*r).abs()<1e-5})
+                .max_by_key(|t| (t.flute_length>=depth && t.stickout>=depth+3.) as u8)
+                .ok_or_else(||bad(cmd,format!("Add a matching drill to Tools first: diameter {:.4} mm",2.*r)))?;
+            groups.entry(t.number).or_default().push(id);
+        }
+    }else{
+        let (loops,open)=cam2d::outlines(&d,&ids);
+        if loops.is_empty() || open!=0 || ids.iter().any(|id|d.entity(id).is_none_or(|e|!matches!(e.shape,Shape::Line{..}|Shape::Arc{..}|Shape::Circle{..}|Shape::Polyline{..}))) {
+            return Err(bad(cmd,"Local milling needs a closed boundary"));
+        }
+        if s.model.state().bodies.is_empty(){return Err(bad(cmd,"Open a 3D part first"));}
+        let rough=kind==CamKind::Rough3d;
+        let target=if rough{12.}else{6.};
+        let number=p.get("mill_number").map(|v|v.as_u64().and_then(|x|u32::try_from(x).ok()).ok_or_else(||bad(cmd,"Invalid tool number"))).transpose()?;
+        let tool=lib.iter().filter(|t|number.is_none_or(|n|n==t.number)).filter(|t|t.kind==if rough{ToolType::FlatMill}else{ToolType::BallMill})
+           .min_by(|a,b|(a.diameter-target).abs().total_cmp(&(b.diameter-target).abs())).ok_or_else(||bad(cmd,"No matching mill in Tools"))?;
+        let mut ids=ids;
+        if bool_(p,"face_region").unwrap_or(false){
+            if loops.len()!=ids.len(){return Err(bad(cmd,"Invalid projected face"));}
+            exclusions=ids.split_off(1);
+        }
+        groups.insert(tool.number,ids);
+    }
+    if d.cam.len()+groups.len()>cam2d::MAX_OPS{return Err(bad(cmd,"Too many operations"));}
+    let start=d.cam.len();
+    if bool_(p,"only").unwrap_or(false){for op in &mut d.cam{op.enabled=false;}}
+    for (number,ids) in groups {
+        let t=lib.iter().find(|t|t.number==number).ok_or_else(||bad(cmd,"Tool missing"))?;
+        let sp=cam_tools::speeds(t,material,&d.machine_or_default());
+        let mut op=CamOp{ids,avoid:exclusions.clone(),tool:number,diameter:t.diameter,rpm:sp.rpm,feed:sp.feed,plunge:sp.plunge,..CamOp::new(kind)};
+        op.name=format!("Local {} D{}",op.name,num_s(t.diameter));
+        if matches!(kind,CamKind::Drill|CamKind::Spot){
+            op.depth=depth;
+            if kind==CamKind::Drill && p.get("peck").is_some(){
+                op.peck=num(p,"peck").filter(|q|q.is_finite() && *q>=0.05 && *q<=depth && (depth+op.retract)/q<=2000.).ok_or_else(||bad(cmd,"Check Q: 0.05 mm to hole depth, max 2000 pecks"))?;
+                op.name=format!("Peck D{} Q{}",num_s(t.diameter),num_s(op.peck));
+            }
+        }
+        else if kind==CamKind::Rough3d {op.step_down=sp.step_down;op.stock=0.3;op.spiral=bool_(p,"spiral").unwrap_or(false);}
+        else{
+            let step=num(p,"stepover").unwrap_or(0.3);
+            if !step.is_finite()||step<=0.01||step>=t.diameter{return Err(bad(cmd,"Check finish spacing"));}
+            op.stepover=step/t.diameter;op.step_down=step;
+            if let Some(v)=p.get("inside_r"){
+                let r=v.as_f64().filter(|v|v.is_finite()&&*v>0.).ok_or_else(||bad(cmd,"Check inside radius"))?;
+                if t.kind==ToolType::BallMill && t.diameter/2.>r{
+                    op.name=format!("REST LEFT R{} / T{} R{}",num_s(r),number,num_s(t.diameter/2.));
+                }
+            }
+            op.spiral=kind==CamKind::Finish3d && bool_(p,"spiral").unwrap_or(false);
+        }
+        if matches!(kind,CamKind::Rough3d|CamKind::Finish3d){
+            op.angle=num(p,"angle").unwrap_or(0.);
+            if !op.angle.is_finite() || op.angle.abs()>180.{return Err(bad(cmd,"Check pass angle"));}
+            let method=if op.spiral{"Spiral".to_string()}else{format!("{} deg",num_s(op.angle))};
+            op.name=format!("{} {}",op.name,method);
+        }
+        op.check().map_err(|e|bad(cmd,e))?;
+        d.cam.push(op);
+    }
+    d.material=Some(material);
+    let r=json!({"ops":ops_json(&d),"start":start,"added":d.cam.len()-start});
+    commit(s,d);Ok(r)
 }
 
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
@@ -253,7 +356,9 @@ fn auto(s: &mut Session, p: &Value) -> Result<Value> {
             op.feed = sp.feed;
             op.plunge = sp.plunge;
             if want.mills() && op.stage() == cam2d::Stage::Rough {
+                if !matches!(op.kind,CamKind::Waterline3d|CamKind::Finish3d){
                 op.step_down = sp.step_down.min(op.depth.max(0.1));
+            }
             }
         }
     }
@@ -389,6 +494,14 @@ fn use_tool(s: &mut Session, p: &Value) -> Result<Value> {
     let tool = lib.iter().find(|t| t.number == n).cloned().ok_or_else(|| bad(cmd, format!("no tool T{n} in the library")))?;
     let mach = d.machine_or_default();
     let material = d.material.unwrap_or_default();
+    if let Some(old)=d.cam.get(i) && old.kind==CamKind::Drill && tool.kind==ToolType::Drill {
+        for id in &old.ids {
+            if let Some(solidcraft_doc::draft2d::Shape::Circle{r,..})=d.entity(id).map(|e|&e.shape)
+                && (2.*r-tool.diameter).abs()>0.00001 {
+                return Err(bad(cmd, "Drill diameter differs from the selected circle. Change the hole selection or select a matching tool."));
+            }
+        }
+    }
     let Some(op) = d.cam.get_mut(i) else { return Err(bad(cmd, "no operation")) };
     let fits = match op.kind {
         CamKind::Profile | CamKind::Pocket | CamKind::Rough3d | CamKind::Finish3d | CamKind::Waterline3d => tool.kind.mills(),
@@ -401,8 +514,13 @@ fn use_tool(s: &mut Session, p: &Value) -> Result<Value> {
     if !fits {
         return Err(bad(cmd, format!("a {} does not do this operation", tool.kind.label().to_lowercase())));
     }
+    let spacing=op.stepover*op.diameter;
     op.tool = tool.number;
     op.diameter = tool.diameter;
+    if matches!(op.kind,CamKind::Waterline3d|CamKind::Finish3d) {
+        if spacing>=tool.diameter{return Err(bad(cmd,"Reduce pass spacing before choosing this smaller tool"));}
+        op.stepover=spacing/tool.diameter;
+    }
     op.pitch = if tool.kind == ToolType::Tap { tool.pitch } else { 0.0 };
     if op.kind == CamKind::Drill && tool.kind == ToolType::Tap {
         op.peck = 0.0;
@@ -413,9 +531,12 @@ fn use_tool(s: &mut Session, p: &Value) -> Result<Value> {
         op.feed = sp.feed;
         op.plunge = sp.plunge;
         if tool.kind.mills() {
-            op.step_down = sp.step_down.min(op.depth.max(0.1));
+            if !matches!(op.kind,CamKind::Waterline3d|CamKind::Finish3d){
+                op.step_down = sp.step_down.min(op.depth.max(0.1));
+            }
         }
     }
+    op.check().map_err(|e|bad(cmd,e))?;
     let ops = ops_json(&d);
     commit(s, d);
     Ok(json!({"ops": ops}))
@@ -432,10 +553,11 @@ fn auto3d(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let mut lib = d.tool_library();
     let mach = d.machine_or_default();
+    let reachable=|t:&CamTool|t.stickout>=-map.floor+3. && t.flute_length>=-map.floor;
     let pick = |lib: &Vec<CamTool>, key: &str, kind: ToolType, best: &dyn Fn(&CamTool, &CamTool) -> std::cmp::Ordering| -> Option<CamTool> {
         match num(p, key) {
             Some(n) => lib.iter().find(|t| t.number == n.round() as u32).cloned(),
-            None => lib.iter().filter(|t| t.kind == kind).max_by(|a, b| best(a, b)).cloned(),
+            None => lib.iter().filter(|t| t.kind == kind).max_by(|a, b| reachable(a).cmp(&reachable(b)).then_with(||best(a,b))).cloned(),
         }
     };
     let rough_t = pick(&lib, "rough_tool", ToolType::FlatMill, &|a, b| {
@@ -504,15 +626,12 @@ fn auto3d(s: &mut Session, p: &Value) -> Result<Value> {
     // The cutters must reach the bottom of the model with their holders clear of the top.
     let reach = |lib: &mut Vec<CamTool>, summary: &mut Vec<String>, number: u32| {
         let need = (deep + 8.0).ceil();
-        if let Some(x) = lib.iter_mut().find(|x| x.number == number)
+        // Never change the user's physical tool library to make a reach check pass.
+        if let Some(x) = lib.iter().find(|x| x.number == number)
             && x.stickout < need
         {
-            x.stickout = need.min(x.diameter * 12.0).max(x.stickout);
-            if x.flute_length < deep + 1.0 {
-                x.flute_length = x.flute_length.max((deep + 1.0).min(x.stickout - 2.0));
-            }
             summary.push(format!(
-                "T{}: stick-out set to {} mm to reach {} mm down: set the tool out that far",
+                "T{}: verify holder clearance. Library stick-out {} mm, model depth {} mm",
                 x.number,
                 num_s(x.stickout),
                 num_s(deep)
@@ -685,7 +804,7 @@ fn auto3d(s: &mut Session, p: &Value) -> Result<Value> {
     // drilled through the model, before the finishing passes.
     let mut holes: Vec<(f64, Vec<String>)> = Vec::new();
     for e in &d.entities {
-        if let solidcraft_doc::draft2d::Shape::Circle { r, .. } = e.shape
+        if bool_(p,"include_holes").unwrap_or(false) && d.shown(e) && let solidcraft_doc::draft2d::Shape::Circle { r, .. } = e.shape
             && !["DIM", "TEXT", "CENTER", "HIDDEN"].contains(&e.layer.as_str())
             && let Some(size) = cam2d::drill_size(2.0 * r)
         {
@@ -772,8 +891,14 @@ fn sort(s: &mut Session, _p: &Value) -> Result<Value> {
     Ok(json!({"ops": ops}))
 }
 
-fn check(s: &mut Session, _p: &Value) -> Result<Value> {
+fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let d = page(s);
+    if !s.model.state().bodies.is_empty() || d.cam.iter().any(|o| o.enabled && o.kind.is_3d()) {
+        let g = program(s, p)?;
+        let findings = &g["checks"];
+        let ok = !findings.as_array().into_iter().flatten().any(|f| f["severity"] == "stop");
+        return Ok(json!({"findings": findings, "ok": ok}));
+    }
     let f = cam2d::preflight(&d, &d.cam);
     let ok = !f.iter().any(|x| x.severity == cam2d::Severity::Stop);
     Ok(json!({"findings": f, "ok": ok}))
@@ -793,6 +918,25 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     let mut d = page(s);
     let i = index(cmd, &d, p)?;
     let mut op = d.cam.get(i).cloned().ok_or_else(|| bad(cmd, "no operation"))?;
+    if let Some(raw)=p.get("assembly"){
+        let mut tool:CamTool=serde_json::from_value(raw.clone()).map_err(|_|bad(cmd,"Invalid tool assembly"))?;
+        tool.check().map_err(|e|bad(cmd,e))?;
+        let mut lib=d.tool_library();
+        let old=lib.iter().find(|t|t.number==tool.number).ok_or_else(||bad(cmd,"Unknown tool"))?;
+        if old.kind!=tool.kind || tool.stickout<=0. || tool.flute_length<=0. || tool.holder_diameter<=0. || tool.holder_length<=0. ||
+           (op.kind==CamKind::Drill && ((tool.diameter-op.diameter).abs()>1e-6 || tool.kind!=ToolType::Drill)){
+            return Err(bad(cmd,"Check tool geometry and drill diameter"));
+        }
+        if old!=&tool{
+            if lib.len()>=500{return Err(bad(cmd,"Tool library full"));}
+            tool.number=(1..=999).find(|n|!lib.iter().any(|t|t.number==*n)&&!d.cam.iter().any(|o|o.tool==*n)).ok_or_else(||bad(cmd,"No free tool number"))?;
+            tool.name=tool.default_name();
+            lib.push(tool.clone());
+            d.tools=lib;
+        }
+        op.tool=tool.number;
+        op.diameter=tool.diameter;
+    }
     settings(cmd, &mut op, p)?;
     if let Some(o) = d.cam.get_mut(i) {
         *o = op;
@@ -881,16 +1025,29 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
     let (g, notes, map) = make(s, p, "cam.gcode")?;
     let d = page(s);
     let (mut cut, mut rapid, mut minutes) = cam2d::stats(&d, &d.cam);
+    let mut depths = std::collections::BTreeMap::<u32, f64>::new();
+    let mut worst=std::collections::BTreeMap::new();
     // 3D passes and facing over the model are counted from the program itself.
     if d.cam.iter().any(|o| o.enabled && (o.kind.is_3d() || (o.kind == CamKind::Face && o.ids.is_empty()))) {
         use solidcraft_doc::cam_sim::{SimKind, read};
         let sim = read(&g, SimKind::Mill, &d.machine_or_default());
+        if sim.truncated {
+            return Err(bad("cam.gcode", "Incomplete CAM program: split operations before simulating"));
+        }
+        let origin = zero(s, p)[2];
+        for q in &sim.segs {
+            let depth = -q.a[2].min(q.b[2]) - origin;
+            let previous = depths.entry(q.tool).or_default();
+            if depth>*previous{worst.insert(q.tool,q.line+1);}
+            *previous = previous.max(depth);
+        }
         let len = |q: &solidcraft_doc::cam_sim::Seg| ((q.b[0] - q.a[0]).powi(2) + (q.b[1] - q.a[1]).powi(2) + (q.b[2] - q.a[2]).powi(2)).sqrt();
         cut = (sim.segs.iter().filter(|q| !q.rapid).map(len).sum::<f64>()).round();
         rapid = (sim.segs.iter().filter(|q| q.rapid).map(len).sum::<f64>()).round();
         minutes = (sim.minutes * 100.0).round() / 100.0;
     }
     let mut checks = cam2d::preflight(&d, &d.cam);
+    let tools = d.tool_library();
     // The stock and how the part is set up on the machine.
     let mill = d.cam.iter().any(|o| o.enabled && !matches!(o.kind, CamKind::Cut | CamKind::Turn));
     let (stock, setup) = match (mill, cam2d::part_box(&d, &d.cam, map.as_ref())) {
@@ -917,6 +1074,24 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
         }
         _ => (Value::Null, Vec::new()),
     };
+    let raw_top = stock["top"].as_f64().unwrap_or(0.0);
+    for (number, depth) in depths {
+        if !d.cam.iter().any(|o| o.enabled && o.tool == number) {continue;}
+        let reach=(depth+raw_top).max(0.0);
+        let mut stop=|text|checks.push(cam2d::Finding{op:None,severity:cam2d::Severity::Stop,text});
+        let Some(t)=tools.iter().find(|t|t.number==number) else {stop(format!("T{number}: missing assembly"));continue;};
+        if ![t.stickout,t.flute_length,t.holder_diameter,t.diameter].iter().all(|x|x.is_finite() && *x>0.) {
+            stop(format!("T{number}: invalid tool or holder dimensions"));continue;
+        }
+        let projection=((reach+3.0)*100.).ceil()/100.;
+        if projection>t.stickout || reach>=t.flute_length {
+            let line=worst.get(&number).copied().unwrap_or(0);
+            stop(format!("ALARM T{number} L{line}: out {:.2} / stock bound {projection:.2} mm (+3 incl.) | depth {reach:.2} / flute {:.2}. Recheck.",t.stickout,t.flute_length));
+        }
+    }
+    if !s.model.state().bodies.is_empty() || d.cam.iter().any(|o|o.enabled && (o.kind.is_3d() || (o.kind==CamKind::Face && o.ids.is_empty()))) {
+        checks.push(cam2d::Finding{op:None,severity:cam2d::Severity::Stop,text:"NC locked: complete spindle, arbor and fixture clearance unverified.".into()});
+    }
     // Where G54 is in the drawing's coordinates (the program is written from there).
     let zero = zero(s, p);
     Ok(
@@ -997,6 +1172,15 @@ fn slug(name: &str) -> String {
 fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "cam.export";
     let path = str_(p, "path").filter(|x| !x.is_empty()).ok_or_else(|| bad(cmd, "`path` must name the file to write"))?;
+    // The simulator lacks a verified full machine/assembly envelope. Never post
+    // 3D work from this review build, even if someone edits the library lengths.
+    let d = page(s);
+    if !s.model.state().bodies.is_empty() || d.cam.iter().any(|o| o.enabled && !matches!(o.kind,CamKind::Cut|CamKind::Turn)) {
+        return Err(bad(cmd,"STOP: Mill simulation only. Shaft, holder, spindle and fixture clearance not certified. NC export locked."));
+    }
+    if cam2d::preflight(&d,&d.cam).iter().any(|x|x.severity == cam2d::Severity::Stop) {
+        return Err(bad(cmd,"STOP: unresolved CAM preflight. NC export locked."));
+    }
     // Controls want CR LF line ends.
     let write = |path: &str, g: &str| {
         solidcraft_io::vfs::write(path, g.replace('\n', "\r\n").as_bytes()).map_err(|e| EngineError::Other(format!("{path}: {e}")))
@@ -1244,7 +1428,7 @@ mod tests {
     }
 
     #[test]
-    fn the_program_is_sent_whole_or_one_tool_at_a_time() {
+    fn unverified_mill_export_is_locked_whole_and_split() {
         let mut s = Session::default();
         run(
             &mut s,
@@ -1255,21 +1439,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cam-split-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let whole = dir.join("part.nc");
-        let r = run(&mut s, "cam.export", json!({"path": whole.to_str().unwrap()}));
-        assert!(r["lines"].as_u64().unwrap() > 10);
-        let r = run(&mut s, "cam.export", json!({"path": whole.to_str().unwrap(), "split": true}));
-        let files = r["files"].as_array().unwrap();
-        let tools: Vec<u64> = files.iter().map(|f| f["tool"].as_u64().unwrap()).collect();
-        assert!(files.len() >= 3, "{r}");
-        for (k, f) in files.iter().enumerate() {
-            let text = std::fs::read_to_string(f["path"].as_str().unwrap()).unwrap();
-            // Each runs on its own: its number, its one tool, a start and an end.
-            assert!(text.contains(&format!("O{}", 1001 + k)), "{text}");
-            assert!(text.contains(&format!("T{:02} M06", tools[k])) && text.contains("M30"), "{text}");
-            assert!(!tools.iter().any(|t| *t != tools[k] && text.contains(&format!("T{t:02} M06"))), "{text}");
-            assert!(f["path"].as_str().unwrap().contains(&format!("part-{:02}-T{}", k + 1, tools[k])));
+        for split in [false,true] {
+            assert!(s.execute("cam.export",&json!({"path":whole.to_str().unwrap(),"split":split})).is_err());
+            assert!(!whole.exists());
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        let _=std::fs::remove_dir(&dir);
     }
 
     #[test]
