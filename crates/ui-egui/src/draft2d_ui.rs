@@ -3807,7 +3807,7 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
                         if ui.add_enabled(!ids.is_empty(),egui::Button::new(label)).clicked(){action=Some(kind);}
                     }
                 });
-                ui.small("3D review only • NC locked. Auto 3D skips drilling. Select holes explicitly.");
+                ui.small("Verify clearance before machining. Auto 3D skips drilling. Select holes explicitly.");
             }
             if let Some(kind)=action {
                 let params=json!({"kind":kind,"ids":ids,"depth":app.draft2d.local_depth,"only":app.draft2d.local_only,
@@ -4242,14 +4242,12 @@ fn cam_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
 /// Saves the NC program where the user picks: whole, or one program for each tool in turn
 /// (named on from the file picked), to send one at a time and change the tool between.
 fn save_nc(app: &mut SolveApp, split: bool) {
-    if !app.session.model.state().bodies.is_empty() || app.session.doc.draft2d.cam.iter().any(|o|o.enabled && !matches!(o.kind,solidcraft_engine::doc::cam2d::CamKind::Cut|solidcraft_engine::doc::cam2d::CamKind::Turn)){
-        say(app,"STOP: Mill simulation only. NC export locked.");
-        return;
-    }
     let file = format!("{}.nc", app.session.doc.name);
     app.pick_save(&file, &["nc", "tap", "txt"], move |app, path| {
         let Some(path) = path else { return };
-        if let Some(r) = run(app, "cam.export", json!({"path": path, "split": split})) {
+        let hold = crate::draft2d_sim::selected_hold(app);
+        if let Some(r) = run(app, "cam.export", json!({"path": path, "split": split, "hold":hold})) {
+            take_checks(app,&r["checks"]);
             match r["files"].as_array() {
                 Some(files) => {
                     say(app, format!("NC  {} programs, one for each tool in turn:", files.len()));
@@ -4270,6 +4268,12 @@ fn save_nc(app: &mut SolveApp, split: bool) {
                     app.set_status(format!("Saved {} NC programs, one for each tool", files.len()), false);
                 }
                 None => app.set_status(format!("Saved the NC program ({} lines) to {path}", r["lines"]), false),
+            }
+            let stops = app.draft2d.cam_checks.iter().filter(|c|c.1).count();
+            if stops>0 {
+                app.set_status(format!("NC saved. STOP: {stops} unresolved checks. Do not run on machine. See CAM panel."),true);
+            } else if !app.draft2d.cam_checks.is_empty() {
+                app.set_status("NC saved. Review warnings in the CAM panel before machining.".to_string(),false);
             }
         }
     });
@@ -4457,8 +4461,12 @@ fn clamps_ui(app: &mut SolveApp, ui: &mut egui::Ui) {
 
 /// The setup sheet for the machine (a PDF), saved where the user picks.
 fn setup_sheet(app: &mut SolveApp) {
-    let hold = if app.draft2d.cam_hold == crate::draft2d_sim::Hold::Clamps { "clamps" } else { "vise" };
-    let Some(g) = run(app, "cam.gcode", json!({"hold": hold})) else { return };
+    let hold = crate::draft2d_sim::selected_hold(app);
+    let Some(mut g) = run(app, "cam.gcode", json!({"hold": hold})) else { return };
+    if let Err(e) = crate::draft2d_sim::attach_clearance(app, &mut g) {
+        say(app, format!("SHEET  {e}"));
+        return;
+    }
     let name = app.session.doc.name.clone();
     match crate::cam_sheet::pdf(&app.session.doc.draft2d, &g, &name, &chrono_free_date(), app.draft2d.cam_sheet_lang) {
         Err(e) => say(app, format!("SHEET  {e}")),
@@ -4714,7 +4722,7 @@ pub fn ribbon(app: &mut SolveApp, id: &str) {
         }
         "cam_check" => {
             if let Some(c) =
-                run(app, "cam.gcode", json!({"hold": if app.draft2d.cam_hold == crate::draft2d_sim::Hold::Clamps { "clamps" } else { "vise" }}))
+                run(app, "cam.gcode", json!({"hold": crate::draft2d_sim::selected_hold(app)}))
             {
                 app.draft2d.cam_code = c["gcode"].as_str().map(str::to_string);
                 take_checks(app, &c["checks"]);

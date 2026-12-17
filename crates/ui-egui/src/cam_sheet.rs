@@ -1,4 +1,4 @@
-//! The setup sheet: one A4 page for the machine operator, made from the CAM operations. The
+//! The setup sheet: A4 pages for the machine operator, made from the CAM operations. The
 //! stock to saw and how it is held (a top view with G54's X0 Y0, a side view in the vise with Z0
 //! and the grip), the tools with how far each stands out of its holder, the operations in order
 //! with their speeds, feeds and times, and the notes for setting the machine up.
@@ -146,7 +146,7 @@ fn n(v: f64) -> String {
 
 fn minutes(m: f64) -> String {
     let s = (m * 60.0).round() as i64;
-    format!("{}:{:02}", s / 60, s % 60)
+    if s>=3600 { format!("{}h {:02}m {:02}s",s/3600,s/60%60,s%60) } else {format!("{}m {:02}s",s/60,s%60)}
 }
 
 /// An operation's name in Thai (the names Auto CAM gives; others as they are).
@@ -212,6 +212,18 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
     let mut p = Page { c: String::new() };
     let mm = 72.0 / 25.4;
     let _ = writeln!(p.c, "{mm:.5} 0 0 {mm:.5} 0 0 cm 1 J 1 j");
+    let mut pages = Vec::new();
+    let mut flush = |p: &mut Page| {
+        if blocked {
+            p.fill(0.0,0.0,210.0,11.0,RED);
+            p.text(12.0,4.0,9.0,"DRAFTNEW   /   SETUP SHEET      -      STOP      -      DO NOT RUN ON A MACHINE",(1.0,1.0,1.0));
+        } else {
+            p.text(12.0,6.0,6.5,&lang.t("Check the program in the simulator before cutting.", "ตรวจโปรแกรมในตัวจำลองก่อนกัดจริงทุกครั้ง"),GREY);
+        }
+        pages.push(crate::drawing_workspace::PdfPage { content: std::mem::take(&mut p.c), w: 210.0 * mm as f32, h: 297.0 * mm as f32, images: Vec::new() });
+        let _ = writeln!(p.c, "{mm:.5} 0 0 {mm:.5} 0 0 cm 1 J 1 j");
+        p.text(12.,284.,10.,&format!("DraftNew CAM  /  {name}  /  {}",pages.len()+1),BLUE);
+    };
     // The heading.
     p.fill(0.0, 279.0, 210.0, 18.0, (0.08, 0.17, 0.33));
     match lang {
@@ -244,6 +256,8 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
     y -= 9.0;
     p.heading(y, lang, "1  STOCK AND HOLDING", "Stock และการจับงาน");
     y -= 7.0;
+    let vise = made["fixture_vise"].as_bool().unwrap_or_else(|| made["setup"].as_array().into_iter().flatten()
+        .filter_map(Value::as_str).any(|l| l.contains("vise")));
     let mut setup: Vec<String> =
         made["setup"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|l| !l.starts_with('!')).map(str::to_string).collect();
     if lang == SheetLang::Thai {
@@ -258,7 +272,7 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
             st["part"]["height"].as_f64().unwrap_or(0.0),
         );
         let under = (-ph - st["bottom"].as_f64().unwrap_or(0.0)).max(0.0);
-        let vise = made["setup"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|l| l.contains("vise"));
+
         setup = vec![
             format!(
                 "Stock: {} × {} × {} มม. {} (ชิ้นงาน {} × {} × {})",
@@ -271,11 +285,13 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
                 n(ph)
             ),
             if vise {
-                format!("Setup 1: จับ Vise ที่เนื้อใต้ชิ้นงาน {} มม.  G54: X0 Y0 และ Z0 ตามรูป", n(under))
+                format!("Setup 1: จับ Vise เนื้อเผื่อใต้ชิ้นงาน {} มม.  G54: X0 Y0 และ Z0 ตามรูป", n(under))
             } else {
                 "Setup 1: วางบน Parallel ยึดด้วย Clamp  G54: X0 Y0 และ Z0 ตามรูป".to_string()
             },
-            format!("Setup 2: พลิกงาน Face เนื้อใต้ {} มม. ออก (หรือเลื่อยออกแล้ว Face)", n(under)),
+            if ops.iter().all(|o|o.kind==solidcraft_engine::doc::cam2d::CamKind::Face) {
+                "ปาดหน้าเท่านั้น ยังไม่มีขั้นตอนกัดด้านล่างในโปรแกรมนี้".into()
+            } else {format!("Setup 2: พลิกงาน Face เนื้อใต้ {} มม. ออก (หรือเลื่อยออกแล้ว Face)", n(under))},
         ];
     }
     for l in &setup {
@@ -316,10 +332,10 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
         p.rect(b.0, b.1, (phi.0 - plo.0) * k, (phi.1 - plo.1) * k, 0.5, BLUE, Some((0.82, 0.9, 0.98)));
         p.text(a.0, a.1 - 4.0, 7.0, &format!("{} × {} mm", n(w), n(d)), INK);
         let o = at((zero[0], zero[1]));
-        p.arrow(o, (o.0 + 12.0, o.1), RED);
-        p.arrow(o, (o.0, o.1 + 12.0), GREEN);
-        p.text(o.0 + 13.0, o.1 - 1.0, 7.0, "X+", RED);
-        p.text(o.0 - 1.5, o.1 + 13.5, 7.0, "Y+", GREEN);
+        p.arrow(o, (o.0 + 6.5, o.1), RED);
+        p.arrow(o, (o.0, o.1 + 8.0), GREEN);
+        p.text(o.0 + 7.0, o.1 - 1.0, 7.0, "X+", RED);
+        p.text(o.0 - 1.5, o.1 + 9.5, 7.0, "Y+", GREEN);
         let _ = writeln!(
             p.c,
             "0.82 0.22 0.2 rg {:.3} {:.3} m {:.3} {:.3} l {:.3} {:.3} l {:.3} {:.3} l f",
@@ -332,21 +348,24 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
             o.0,
             o.1 - 1.6
         );
-        p.text(o.0 + 2.0, o.1 + 2.0, 7.0, "G54 X0 Y0", RED);
+        p.text(if o.0>x0+vw-19. {o.0-17.} else {o.0+2.}, o.1 + 2.0, 7.0, "G54 X0 Y0", RED);
         // From the front, in the vise.
         let x1 = x0 + vw + 10.0;
         p.rect(x1, y0, vw, vh, 0.3, (0.75, 0.8, 0.86), None);
-        p.text(x1 + 2.0, box_top - 4.0, 7.5, &lang.t("FRONT VIEW IN THE VISE", "ด้านหน้า (ปากกา)"), GREY);
+        p.text(x1 + 2.0, box_top - 4.0, 7.5, &if vise {lang.t("FRONT VIEW IN THE VISE", "ด้านหน้า (ปากกา)")} else {lang.t("FRONT VIEW / CLAMPS NOT SHOWN", "ด้านหน้า (ไม่แสดงตำแหน่งแคลมป์)")}, GREY);
         let sh = top - bottom;
-        let k2 = ((vw - 40.0) / w).min((vh - 22.0) / (sh + 14.0));
+        let k2 = ((vw - 40.0) / w).min((vh - 32.0) / sh.max(0.001));
         let cx = x1 + vw / 2.0;
         let base = y0 + 8.0;
         let zb = |z: f64| base + 10.0 + (z - bottom) * k2;
         // The vise: its base and jaws, gripping the stock's lower part.
-        let jaw_top = zb((-height - 3.0).max(bottom + 5.0).min(-height));
+        let jaw_z = made["jaw_top"].as_f64().unwrap_or_else(||(-height - 3.0).max(bottom + 5.0).min(-height));
+        let jaw_top = zb(jaw_z);
         p.rect(cx - w * k2 / 2.0 - 12.0, base, w * k2 + 24.0, 10.0, 0.4, INK, Some((0.36, 0.45, 0.62)));
+        if vise {
         p.rect(cx - w * k2 / 2.0 - 12.0, base + 10.0, 12.0, jaw_top - base - 10.0, 0.4, INK, Some((0.36, 0.45, 0.62)));
         p.rect(cx + w * k2 / 2.0, base + 10.0, 12.0, jaw_top - base - 10.0, 0.4, INK, Some((0.36, 0.45, 0.62)));
+        }
         p.rect(cx - w * k2 / 2.0, zb(bottom), w * k2, sh * k2, 0.5, INK, Some((0.88, 0.9, 0.93)));
         p.rect(cx - (phi.0 - plo.0) * k2 / 2.0, zb(-height), (phi.0 - plo.0) * k2, height * k2, 0.5, BLUE, Some((0.82, 0.9, 0.98)));
         // Z0 where it is set (the part's top unless chosen otherwise).
@@ -360,14 +379,16 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
             &if lang == SheetLang::Thai { format!("ปาดหน้า {} มม.", n(top)) } else { format!("face {} mm", n(top)) },
             GREY,
         );
-        let held = (-height - 3.0).max(bottom + 5.0).min(-height) - bottom;
+        if vise {
+        let held = jaw_z - bottom;
         p.text(
-            cx + w * k2 / 2.0 + 14.0,
-            (zb(bottom) + jaw_top) / 2.0,
+            x1 + 3.0,
+            zb(top) + 5.0,
             6.5,
             &if lang == SheetLang::Thai { format!("จับลึก {} มม.", n(held)) } else { format!("grip {} mm", n(held)) },
             INK,
         );
+        }
         p.text(
             cx - w * k2 / 2.0,
             base - 4.5,
@@ -386,8 +407,8 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
     // 2. The tools.
     p.heading(y, lang, "2  TOOLS", "ตาราง Tool (ระยะยื่น Stick-out)");
     y -= 7.0;
-    let cols = [14.0, 24.0, 80.0, 96.0, 110.0, 132.0, 154.0];
-    let heads = ["T", "Tool", "Dia", "Flutes", "Stick-out", "Flute len", "Holder"];
+    let cols = [14., 24., 66., 82., 94., 111., 129., 145., 163.];
+    let heads = ["T", "Tool", "Dia", "Flutes", "Actual", "Min*", "Extra", "Flute len", "Holder"];
     for (x, h) in cols.iter().zip(heads) {
         p.text(*x, y, 7.6, h, GREY);
     }
@@ -401,23 +422,39 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
         }
     }
     for t in &used {
+        if y < 31. {
+            flush(&mut p);
+            y = 274.;
+            for (x,h) in cols.iter().zip(heads) {p.text(*x,y,7.6,h,GREY);}
+            y -= 6.;
+        }
         let tool: CamTool = lib.iter().find(|x| x.number == *t).cloned().unwrap_or_else(|| CamTool { number: *t, ..CamTool::default() });
         let name: String = if tool.name.is_empty() { tool.default_name() } else { tool.name.clone() };
-        let name: String = name.chars().take(34).collect();
+        let name: String = name.chars().take(23).collect();
+        let limit = made["holder_limits"].get(t.to_string()).and_then(|a| a[1].as_f64());
+        let extra = limit.map(|v| ((v*100.).round()-(tool.stickout*100.).floor()).max(0.)/100.);
         let row = [
             format!("T{}", tool.number),
             name,
             format!("Ø{}", n(tool.diameter)),
             format!("{}", tool.flutes),
-            format!("{} mm", n(tool.stickout)),
+            format!("{:.2}", tool.stickout),
+            limit.map_or_else(|| "-".into(), |v| format!("{v:.2}")),
+            extra.map_or_else(|| "-".into(), |v| format!("{v:.2}")),
             format!("{} mm", n(tool.flute_length)),
-            tool.holder.chars().take(24).collect(),
+            tool.holder.chars().take(19).collect(),
         ];
         for (k, (x, v)) in cols.iter().zip(row.iter()).enumerate() {
-            p.text(*x, y, 7.6, v, if k == 4 { RED } else { INK });
+            p.text(*x, y, 7.6, v, if (4..=6).contains(&k) && extra.is_none_or(|e| e>0.) { RED } else { INK });
         }
         y -= 4.8;
     }
+    if made["holder_limits"].is_object() {
+        p.text(14.,y,7.4,&lang.t("* Estimated stick-out (mm) includes 3 mm clearance. Extra = shortfall. Verify the actual assembly.",
+            "* ระยะยื่นขั้นต่ำโดยประมาณ (มม.) รวมระยะเผื่อ 3 มม. Extra คือระยะที่ขาด ต้องตรวจชุดจับจริงอีกครั้ง"),GREY);
+        y -= 5.;
+    }
+    if y < 45. { flush(&mut p); y=274.; }
     // 3. The operations.
     y -= 3.0;
     p.heading(y, lang, "3  OPERATIONS", "ลำดับขั้นตอนการกัด");
@@ -443,20 +480,11 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
             prog += 1;
             last_tool = Some(o.tool);
         }
-        if y < 34.0 {
-            p.text(
-                14.0,
-                y,
-                7.0,
-                &if lang == SheetLang::Thai {
-                    format!("… และอีก {} ขั้นตอน", ops.len() - i)
-                } else {
-                    format!("… and {} more", ops.len() - i)
-                },
-                GREY,
-            );
-            y -= 4.6;
-            break;
+        if y < 28. {
+            flush(&mut p);
+            y = 274.;
+            for (x,h) in cols.iter().zip(heads) {p.text(*x,y,7.6,h,GREY);}
+            y -= 6.;
         }
         let th = lang == SheetLang::Thai;
         let depth = match o.kind {
@@ -484,31 +512,32 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
     }
     p.line((12.0, y + 2.4), (198.0, y + 2.4), 0.3, GREY);
     p.text(150.0, y - 1.0, 8.5, &format!("{} {}", if lang == SheetLang::Thai { "รวม" } else { "Total" }, minutes(total)), RED);
+    if y < 50. { flush(&mut p); y=274.; }
     // 4. Setting the machine up.
     y -= 8.0;
     if blocked {
-        p.heading(y,lang,"4  STOP - SIMULATION REVIEW ONLY","หยุดตรวจสอบ  •  สำหรับตรวจแบบจำลองเท่านั้น");
+        p.heading(y,lang,"4  SETUP AND CLEARANCE CHECKS","ขั้นตอนเซ็ตงานและตรวจระยะหลบ");
     } else {
         p.heading(y, lang, "4  AT THE MACHINE", "ขั้นตอนเซ็ตหน้าเครื่อง");
     }
     y -= 7.0;
     let total_s = minutes(total);
     let notes: Vec<String> = [
-        ("1. Saw the stock to size; deburr it.", "1. ตัดเหล็กตามขนาด ลบคม".to_string()),
-        ("2. Clamp it in the vise on parallels, the grip as shown; tap it down.", "2. จับปากกา (Vise) บน Parallel จับลึกตามรูป เคาะให้แนบ".to_string()),
+        ("1. Saw the stock to size; deburr it.", "1. ตัดวัสดุตามขนาด ลบคม".to_string()),
+        if vise { ("2. Clamp it in the vise on parallels, the grip as shown; tap it down.", "2. จับปากกา (Vise) บน Parallel จับลึกตามรูป เคาะให้แนบ".to_string()) } else { ("2. Check the clamp locations, support and cutter clearance.", "2. ตรวจตำแหน่งแคลมป์ จุดรองรับ และระยะหลบเครื่องมือ".to_string()) },
         (
-            "3. Set each tool out of its holder as the table says; measure its length into H (H = T).",
-            "3. จับ Tool ยื่นจาก Holder ตามตาราง (Stick-out) วัด Tool length ใส่ H (H = เบอร์ T)".to_string(),
+            "3. Check stick-out, flute length and holder clearance. Verify H against the tool number.",
+            "3. ตรวจระยะยื่น ความยาวคมตัด ระยะหลบหัวจับ และค่า H ให้ตรงกับเบอร์มีด".to_string(),
         ),
         if zero[2].abs() < 1e-6 {
             (
                 "4. G54: X0 Y0 as the top view shows (edge finder); Z0 on the part's top: touch the stock top, Z0 = that less the face allowance.",
-                "4. ตั้ง G54: X0 Y0 ตามรูป Top view (Edge finder)  Z0 = ผิวบนชิ้นงาน (แตะผิวเหล็กแล้วลบระยะ Face)".to_string(),
+                "4. ตั้ง G54: X0 Y0 ตามรูป Top view (Edge finder)  Z0 = ผิวบนชิ้นงาน (แตะผิวสต็อกแล้วลบระยะ Face)".to_string(),
             )
         } else if (zero[2] - top).abs() < 1e-6 {
             (
                 "4. G54: X0 Y0 as the top view shows (edge finder); Z0 on the stock's top as sawn: touch it off.",
-                "4. ตั้ง G54: X0 Y0 ตามรูป Top view (Edge finder)  Z0 = ผิวบนเหล็กดิบ (แตะผิวเหล็กได้เลย)".to_string(),
+                "4. ตั้ง G54: X0 Y0 ตามรูป Top view (Edge finder)  Z0 = ผิวบนสต็อก (แตะผิวสต็อกได้เลย)".to_string(),
             )
         } else {
             (
@@ -536,25 +565,27 @@ pub fn pdf(page: &Draft2d, made: &Value, name: &str, date: &str, lang: SheetLang
         ],
     })
     .collect();
-    let notes = if blocked {
-        let mut lines = vec![format!("STOP  |  {} preflight stops  |  {} recorded simulation alerts  |  NOT FOR MACHINING",stops.len(),alarms)];
-        lines.extend(stops.iter().map(|s|s.to_string()));
-        if let Some(reason)=made["simulation_reason"].as_str() {lines.push(reason.to_string());}
-        lines
-    } else {notes};
-    for l in &notes {
-        if y < 14.0 {
-            break;
-        }
-        p.text(14.0, y, 7.6, l, if blocked { RED } else { INK });
+    let count = if blocked { if lang==SheetLang::Both {8} else {4} } else {notes.len()};
+    for l in notes.iter().take(count) {
+        if y < 16. { flush(&mut p); y=274.; }
+        p.text(14.,y,7.6,l,INK);
         y -= 4.6;
     }
     if blocked {
-        p.fill(0.0,0.0,210.0,11.0,RED);
-        p.text(12.0,4.0,9.0,"DRAFTNEW   /   SIMULATION ONLY      -      STOP      -      DO NOT RUN ON A MACHINE",(1.0,1.0,1.0));
-    } else {
-    p.text(12.0, 6.0, 6.5, &lang.t("DraftNew CAM  -  check the program in the simulator before cutting.", "ตรวจโปรแกรมในตัวจำลองก่อนกัดจริงทุกครั้ง"), GREY);
+        if y < 33. { flush(&mut p); y=274.; }
+        y -= 2.;
+        p.text(14.,y,8.,&format!("STOP  |  {} preflight stops  |  {} recorded fixture / holder alerts (up to 200 motion alerts)",stops.len(),alarms),RED);
+        for line in made["simulation_reason"].as_str().into_iter().chain(stops) {
+            let mut rest = line;
+            while !rest.is_empty() {
+                if y < 20. { flush(&mut p); y=274.; }
+                let end = rest.char_indices().nth(105).map_or(rest.len(), |(i,_)| i);
+                y -= 4.6;
+                p.text(14.,y,7.4,&rest[..end],RED);
+                rest = &rest[end..];
+            }
+        }
     }
-    let page = crate::drawing_workspace::PdfPage { content: p.c, w: 210.0 * mm as f32, h: 297.0 * mm as f32, images: Vec::new() };
-    Ok(crate::drawing_workspace::pdf_document(&[page]))
+    flush(&mut p);
+    Ok(crate::drawing_workspace::pdf_document(&pages))
 }
