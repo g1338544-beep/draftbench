@@ -569,27 +569,6 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 action = Some(a);
             }
             ui.add_space(t.space_16);
-            let thai = crate::i18n::language() == "th";
-            section(ui, "Waterjet  ·  WJM-3520-HD");
-            ui.horizontal_wrapped(|ui| {
-                for (id, title) in [
-                    (WATERJET_FULL, if thai { "สร้างทั้งเครื่อง" } else { "Full assembly" }),
-                    (WATERJET_BASE, if thai { "เฉพาะฐานและขา" } else { "Base and feet" }),
-                ] {
-                    let busy = app.home.wanted == Some(id);
-                    let text = if busy { app.tr("home.opening") } else { title };
-                    if ui.add_enabled(!busy, egui::Button::new(text).min_size(vec2(128.0, BUTTON_HEIGHT))).clicked() {
-                        action = Some(Box::new(move |app| open_sample(app, id)));
-                    }
-                }
-            });
-            let note = if thai {
-                "แบบอ้างอิง · ปรับตำแหน่งสะพานและหัวตัดในพารามิเตอร์ bridgeX และ headY (มม.)"
-            } else {
-                "Layout study · Adjust bridgeX and headY in Parameters (mm)."
-            };
-            ui.label(RichText::new(note).color(t.text_dim));
-            ui.add_space(t.space_16);
             section(ui, app.tr("home.recent"));
             if recent.is_empty() {
                 ui.label(RichText::new(crate::i18n::tr_label("Designs you open or save appear here.")).color(t.text_dim));
@@ -650,7 +629,33 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 });
             }
             ui.add_space(t.space_24);
-            section(ui, app.tr("home.samples"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(app.tr("home.samples")).size(t.font_subtitle).semibold().color(t.text));
+                let busy = matches!(app.home.wanted, Some(WATERJET_FULL | WATERJET_BASE));
+                let label = if busy { app.tr("home.opening") } else { "Waterjet" };
+                let entry = ui.add_enabled(!busy, egui::Button::new(label));
+                egui::Popup::menu(&entry).show(|ui| {
+                    let thai = crate::i18n::language() == "th";
+                    ui.label(RichText::new("WJM-3520-HD").semibold());
+                    for (id, title) in [
+                        (WATERJET_FULL, if thai { "สร้างทั้งเครื่อง" } else { "Full assembly" }),
+                        (WATERJET_BASE, if thai { "เฉพาะฐานและขา" } else { "Base and feet" }),
+                    ] {
+                        if ui.add(egui::Button::new(title).min_size(vec2(160.0, BUTTON_HEIGHT))).clicked() {
+                            action = Some(Box::new(move |app| open_sample(app, id)));
+                            ui.close();
+                        }
+                    }
+                    ui.set_max_width(236.0);
+                    let note = if thai {
+                        "ปรับตำแหน่งสะพานและหัวตัดในพารามิเตอร์ bridgeX และ headY (มม.)"
+                    } else {
+                        "Adjust bridgeX and headY in Parameters (mm)."
+                    };
+                    ui.label(RichText::new(note).color(t.text_dim));
+                });
+            });
+            ui.add_space(t.space_8);
             grid(ui, samples.len(), |ui, i| {
                 let Some(s) = samples.get(i) else { return };
                 let key = format!("sample:{i}");
