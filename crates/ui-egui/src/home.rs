@@ -2,6 +2,12 @@
 //! picture of the design rendered from it. Shown on launch without a file and from the house
 //! button or the first document tab; selecting a design returns to its view.
 
+mod waterjet;
+
+// Outside the shipped thumbnail table: these two designs are generated on demand.
+const WATERJET_FULL: usize = usize::MAX - 1;
+const WATERJET_BASE: usize = usize::MAX;
+
 use crate::fonts::RichTextExt as _;
 use crate::ui_kit::{Container, Surface};
 use std::collections::HashMap;
@@ -254,6 +260,16 @@ fn make(key: &str) -> Made {
     }
     let mut s = Session::default();
     let built = match sample {
+        Some(i @ (WATERJET_BASE | WATERJET_FULL)) => match waterjet::build(i == WATERJET_FULL) {
+            Ok(design) => {
+                s = design;
+                true
+            }
+            Err(e) => {
+                log::error!("Waterjet build failed: {e}");
+                false
+            }
+        },
         Some(i) => solidcraft_engine::sample::samples().get(i).is_some_and(|smp| {
             let ok = s.run_script(&(smp.script)()).is_ok();
             s.doc_mut().name = smp.name.to_string();
@@ -407,7 +423,12 @@ fn poll(app: &mut SolveApp, ctx: &egui::Context) {
         // A picture sent ahead of the build has no session either; only a build with nothing failed.
         if session.is_none() && img.is_none() && key.starts_with("sample:") && app.home.wanted.is_some_and(|w| key == format!("sample:{w}")) {
             app.home.wanted = None;
-            app.set_status(format!("the sample could not be built ({key})"), true);
+            let name = if key == format!("sample:{WATERJET_FULL}") || key == format!("sample:{WATERJET_BASE}") {
+                "WJM-3520-HD"
+            } else {
+                &key
+            };
+            app.set_status(format!("the sample could not be built ({name})"), true);
         }
         // A failed sample build does not discard its shipped preview.
         if img.is_some() || !app.home.thumbs.contains_key(&key) {
@@ -438,6 +459,8 @@ fn want(h: &mut HomeState, key: &str) {
 
 /// Open a built-in sample (a copy of the design made for its picture).
 pub fn open_sample(app: &mut SolveApp, i: usize) {
+    // A pending build must not take focus after the user opens another cached sample.
+    app.home.wanted = None;
     match app.home.samples.get(&i) {
         Some(s) => {
             let mut copy = s.scratch();
@@ -445,7 +468,7 @@ pub fn open_sample(app: &mut SolveApp, i: usize) {
             crate::documents::adopt(app, copy);
             app.home.open = false;
         }
-        None if i < solidcraft_engine::sample::samples().len() => {
+        None if matches!(i, WATERJET_FULL | WATERJET_BASE) || i < solidcraft_engine::sample::samples().len() => {
             app.home.open = true;
             app.home.wanted = Some(i);
         }
@@ -545,6 +568,27 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             if let Some(a) = tiles(app, ui, &recent) {
                 action = Some(a);
             }
+            ui.add_space(t.space_16);
+            let thai = crate::i18n::language() == "th";
+            section(ui, "Waterjet  ·  WJM-3520-HD");
+            ui.horizontal_wrapped(|ui| {
+                for (id, title) in [
+                    (WATERJET_FULL, if thai { "สร้างทั้งเครื่อง" } else { "Full assembly" }),
+                    (WATERJET_BASE, if thai { "เฉพาะฐานและขา" } else { "Base and feet" }),
+                ] {
+                    let busy = app.home.wanted == Some(id);
+                    let text = if busy { app.tr("home.opening") } else { title };
+                    if ui.add_enabled(!busy, egui::Button::new(text).min_size(vec2(128.0, BUTTON_HEIGHT))).clicked() {
+                        action = Some(Box::new(move |app| open_sample(app, id)));
+                    }
+                }
+            });
+            let note = if thai {
+                "แบบอ้างอิง · ปรับตำแหน่งสะพานและหัวตัดในพารามิเตอร์ bridgeX และ headY (มม.)"
+            } else {
+                "Layout study · Adjust bridgeX and headY in Parameters (mm)."
+            };
+            ui.label(RichText::new(note).color(t.text_dim));
             ui.add_space(t.space_16);
             section(ui, app.tr("home.recent"));
             if recent.is_empty() {
