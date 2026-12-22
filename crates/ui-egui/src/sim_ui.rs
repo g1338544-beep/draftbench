@@ -42,6 +42,8 @@ pub struct SimUi {
     /// The step shown now, and what the design showed before.
     shown: Option<f64>,
     saved: Option<(BTreeMap<u64, Mat>, solidcraft_engine::Visibility)>,
+    /// Where the panel was drawn this frame.
+    panel: Option<Rect>,
     report: Option<Value>,
     picked: Option<usize>,
     /// The program being edited.
@@ -65,6 +67,7 @@ impl Default for SimUi {
             for_doc: None,
             shown: None,
             saved: None,
+            panel: None,
             report: None,
             picked: None,
             program: Vec::new(),
@@ -628,8 +631,23 @@ pub(crate) fn reserved(app: &SolveApp, height: f32) -> f32 {
     if app.sim.folded { 46.0 } else { HEIGHT.min(height * 0.55) }
 }
 
+/// Where the panel lies over the view, while it is shown.
+pub(crate) fn panel(app: &SolveApp) -> Option<Rect> {
+    app.sim.panel.filter(|_| app.ui.tab == TAB && !app.home.open)
+}
+
+/// The part of the view `rect` left above the panel, where models are fitted and the view's own
+/// buttons stand.
+pub(crate) fn above_panel(app: &SolveApp, mut rect: Rect) -> Rect {
+    if let Some(panel) = panel(app) {
+        rect.max.y = panel.top().clamp(rect.top(), rect.bottom());
+    }
+    rect
+}
+
 /// Draws the panel (and the open form). Once a frame.
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    app.sim.panel = None;
     show_form(app, ctx);
     if app.ui.tab != TAB || app.home.open {
         if app.sim.saved.is_some() {
@@ -656,6 +674,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // The workspace leaves this much free below it (`reserved`, of its height with the panel).
     let height = if app.sim.folded { 46.0 } else { HEIGHT.min(viewport.height() * 0.55 / 0.45) };
     let rect = Rect::from_min_size(pos2(viewport.left() + 4.0, viewport.bottom() + 4.0), vec2(viewport.width() - 8.0, height - 10.0));
+    app.sim.panel = Some(rect);
     let t = Tokens::get();
     let host = Container::new(ctx, Surface::Panel);
     host.area(egui::Id::new("sc_sim_panel")).order(egui::Order::Middle).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
@@ -738,7 +757,12 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, size: egui::Vec2) {
 
 fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
+    // A narrow window gets the short names, so every button stays in reach.
+    let narrow = ui.available_width() < 1040.0;
     ui.horizontal(|ui| {
+        if narrow {
+            ui.spacing_mut().item_spacing.x = 4.0;
+        }
         let fold = ui_kit::compact_button(ui, if app.sim.folded { "▲" } else { "▼" }, tr_label("Fold the panel"), true, false);
         if fold.clicked() {
             app.sim.folded = !app.sim.folded;
@@ -751,7 +775,7 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
         let was = studies.iter().position(|(id, _)| *id == m.id).unwrap_or(0);
         let mut at = was;
         let labels: Vec<&str> = studies.iter().map(|x| x.1.as_str()).collect();
-        ui.allocate_ui(vec2(170.0, t.control_height), |ui| ui_kit::dropdown(ui, "sim_study", &mut at, &labels));
+        ui.allocate_ui(vec2(if narrow { 110.0 } else { 170.0 }, t.control_height), |ui| ui_kit::dropdown(ui, "sim_study", &mut at, &labels));
         if at != was
             && let Some((id, _)) = studies.get(at)
         {
@@ -795,16 +819,23 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
         {
             record(app);
         }
-        let check = ui_kit::button(ui, tr_label("Check & cycle time"), ui_kit::Button::Small);
+        let check = ui_kit::button(ui, tr_label(if narrow { "Check" } else { "Check & cycle time" }), ui_kit::Button::Small)
+            .on_hover_text(tr_label("Check & cycle time"));
         crate::scenario::publish_target("sim:check", check.rect);
         if check.clicked() {
             make_report(app);
         }
-        if ui_kit::button(ui, tr_label("Save video (GIF)"), ui_kit::Button::Small).clicked() {
+        if ui_kit::button(ui, if narrow { "GIF" } else { tr_label("Save video (GIF)") }, ui_kit::Button::Small)
+            .on_hover_text(tr_label("Save video (GIF)"))
+            .clicked()
+        {
             rest(app);
             save_video(app, &m);
         }
-        if ui_kit::button(ui, tr_label("Steps report (PDF)"), ui_kit::Button::Small).clicked() {
+        if ui_kit::button(ui, if narrow { "PDF" } else { tr_label("Steps report (PDF)") }, ui_kit::Button::Small)
+            .on_hover_text(tr_label("Steps report (PDF)"))
+            .clicked()
+        {
             rest(app);
             let bytes = pdf(app, &m);
             let name = crate::report_pdf::file_name(&m.name, "steps");

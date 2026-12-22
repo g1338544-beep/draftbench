@@ -85,3 +85,21 @@ fn step_names_read_in_the_ui_language() {
     assert_eq!(say("Hold Part 1"), "Hold Part 1");
     assert_eq!(say("My own step"), "My own step");
 }
+
+/// The panel along the bottom hides nothing: models are fitted, and the view's buttons stand,
+/// above it in both layouts.
+#[test]
+fn models_and_view_buttons_stay_above_the_panel() {
+    for mode in [crate::shell::LayoutMode::Docked, crate::shell::LayoutMode::Floating] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.ui.layout = mode;
+        h.app.run("sim.example", json!({"kind": "press"})).unwrap();
+        h.app.ui.tab = TAB.into();
+        h.frames(4);
+        let top = panel(&h.app).unwrap().top();
+        let layout = h.app.viewport.layout.as_ref().unwrap();
+        assert!(layout.drawable.is_positive() && layout.drawable.bottom() <= top, "{mode:?}: {:?} under {top}", layout.drawable);
+        assert!(layout.navigation.bottom() <= top, "{mode:?}: {:?} under {top}", layout.navigation);
+    }
+}

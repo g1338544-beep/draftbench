@@ -4490,7 +4490,8 @@ pub(crate) fn refresh_layout(app: &mut SolveApp, scale: f32) {
             }
         }
         app.viewport.layout = Some(if app.ui.layout == crate::shell::LayoutMode::Docked {
-            crate::viewport_layout::Layout::new(rect, &docks, scale, app.preferences.navigator_style)
+            let above = crate::sim_ui::above_panel(app, rect);
+            crate::viewport_layout::Layout::with_content(rect, above, &docks, scale, app.preferences.navigator_style)
         } else {
             crate::viewport_layout::Layout::with_content(rect, content, &docks, scale, app.preferences.navigator_style)
         });
