@@ -847,6 +847,7 @@ impl Session {
         match r {
             Ok((v, live_edit)) => {
                 let v = if changed { self.with_created(spec.id, params, &before, v) } else { v };
+                let v = if changed && outermost && spec.undoable { self.auto_folder(spec, params, &before, v) } else { v };
                 if changed {
                     let render_only = self.render_only_change(&before);
                     let previous_doc = before.doc.clone();
@@ -875,6 +876,46 @@ impl Session {
                 Err(e)
             }
         }
+    }
+
+    /// A command that builds several features in one go (a fixture's pin, a frame, a
+    /// pick-and-place study…) gets them gathered in a timeline folder of its own, named after
+    /// the command (and what it made), so a long history stays short: the folder opens to show
+    /// them. Not for the timeline's own commands, sketches, edits or files, not when any of the
+    /// new features is already in a folder, and not with `auto_folder: false`. The result gets
+    /// `folder` (the folder's id).
+    fn auto_folder(&mut self, spec: &cmd::CommandSpec, params: &Value, before: &Snapshot, mut v: Value) -> Value {
+        const MIN_FEATURES: usize = 3;
+        const SKIP: [&str; 10] = ["timeline.", "sketch.", "edit.", "file.", "browser.", "select.", "view.", "undo", "redo", "ui."];
+        if params.get("auto_folder").and_then(Value::as_bool) == Some(false) || SKIP.iter().any(|p| spec.id.starts_with(p)) {
+            return v;
+        }
+        let old: std::collections::HashSet<u64> = before.doc.features.iter().map(|f| f.id).collect();
+        let new: Vec<u64> = self.doc.features.iter().map(|f| f.id).filter(|id| !old.contains(id)).collect();
+        if new.len() < MIN_FEATURES || self.doc.timeline_groups.iter().any(|g| g.features.iter().any(|f| new.contains(f))) {
+            return v;
+        }
+        let made = ["name", "pin", "body", "study", "block", "plate"]
+            .iter()
+            .find_map(|k| v.get(*k).and_then(Value::as_str))
+            .filter(|n| !n.is_empty() && n.len() <= 60)
+            .map(|n| format!(" · {n}"))
+            .unwrap_or_default();
+        let name = format!("{}{made}", spec.label);
+        let Some(id) = self.doc.timeline_groups.iter().map(|g| g.id).max().unwrap_or(0).checked_add(1) else { return v };
+        let mut next = (*self.doc).clone();
+        let order: std::collections::HashMap<u64, usize> = next.features.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+        let mut features = new;
+        features.sort_by_key(|f| order.get(f).copied().unwrap_or(usize::MAX));
+        next.timeline_groups.push(solidcraft_doc::TimelineGroup { id, name, parent: None, features });
+        if solidcraft_doc::non_contiguous_timeline_group(&next.features, &next.timeline_groups).is_some() {
+            return v;
+        }
+        *self.doc_mut() = next;
+        if let Some(o) = v.as_object_mut() {
+            o.insert("folder".into(), serde_json::json!(id));
+        }
+        v
     }
 
     /// A sketch command's result gets `created`: the ids of the points, curves, constraints and
