@@ -617,6 +617,9 @@ pub struct Assembly {
     /// Photoelectric sensors a simulation reads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensors: Vec<crate::motion::SimSensor>,
+    /// Conveyors a live simulation runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conveyors: Vec<crate::motion::SimConveyor>,
 }
 
 /// A spring between two parts (owner's machine videos): each end a point fixed on an occurrence
@@ -710,6 +713,7 @@ impl Assembly {
             && self.exploded.is_empty()
             && self.springs.is_empty()
             && self.sensors.is_empty()
+            && self.conveyors.is_empty()
     }
 }
 

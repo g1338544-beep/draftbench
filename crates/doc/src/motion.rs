@@ -49,6 +49,9 @@ pub enum CarryBy {
     Holder { occurrence: u64, grip: crate::Mat },
     /// Moved straight along at an even speed (a conveyor): the whole way in world millimetres.
     Travel(Vec3),
+    /// Taken round at an even speed (a curved conveyor): the whole turn in radians about the
+    /// upright line through `center`.
+    Turn { center: Vec3, angle: f64 },
 }
 
 /// A part taken along by something other than a joint, from one step of a study to another.
@@ -91,6 +94,22 @@ pub struct SimSensor {
     /// Its lamp: an occurrence shown only while the sensor is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp: Option<u64>,
+}
+
+/// A conveyor a live simulation runs: where parts stand on it and which way they go, in its
+/// component's own coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SimConveyor {
+    pub name: String,
+    pub occurrence: u64,
+    /// The start of its top face, on its middle line.
+    pub at: Vec3,
+    pub along: Vec3,
+    pub length: f64,
+    pub width: f64,
+    /// A curve: the middle it goes round and the turn in radians (left is +).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<(Vec3, f64)>,
 }
 
 /// A motion study: a timeline of `steps` steps along which joints follow their keys. A simulation
