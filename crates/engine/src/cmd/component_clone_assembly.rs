@@ -371,6 +371,10 @@ pub(super) fn clone_assembly(
             let mut item = old.clone();
             item.id = next_id(&mut auxiliary_id)?;
             item.name = unique_name(&old.name, &mut study_names)?;
+            // The copy keeps the joints' motion; the parts carried in the original are not in it.
+            item.carries.clear();
+            item.shown.clear();
+            item.program.clear();
             for key in &mut item.keys {
                 key.joint = *joints.get(&key.joint).ok_or_else(|| invalid("missing copied study joint"))?;
             }

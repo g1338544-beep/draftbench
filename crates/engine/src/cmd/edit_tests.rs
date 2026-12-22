@@ -407,6 +407,28 @@ fn inserting_variable_fillet_control_preserves_parameters_at_existing_positions(
     assert_eq!(width["value"], 4.0);
 }
 
+/// Owner: "the history on the left gets long": a command that builds several features at once
+/// gathers them in a folder named after it, in the same undo step; single features stay as they
+/// are, and `auto_folder: false` leaves them loose.
+#[test]
+fn a_command_that_builds_many_features_puts_them_in_a_folder() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 120, "width": 40, "height": 3, "corner": [-60, -20, 20], "body_name": "Part"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 9, "height": 10, "base": [-45, 0, 15], "operation": "cut", "targets": ["Part"]}));
+    run(&mut s, "solid.box", json!({"length": 140, "width": 60, "height": 30, "corner": [-70, -30, -13], "body_name": "Block 1"}));
+    assert!(s.doc.timeline_groups.is_empty(), "one feature a command: no folders");
+    let before = s.doc.features.len();
+    let r = run(&mut s, "cf.pin", json!({"at": [-45, 4.5, 23], "block": "Block 1"}));
+    let folder = r["folder"].as_u64().unwrap_or_else(|| panic!("a folder: {r}"));
+    let g = s.doc.timeline_groups.iter().find(|g| g.id == folder).unwrap();
+    assert_eq!(g.name, "CF Locating Pin · Pin B");
+    assert_eq!(g.features.len(), s.doc.features.len() - before, "every new feature in it");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(s.doc.timeline_groups.is_empty() && s.doc.features.len() == before, "one undo step");
+    let r = run(&mut s, "cf.pin", json!({"at": [-45, 4.5, 23], "block": "Block 1", "auto_folder": false}));
+    assert!(r.get("folder").is_none() && s.doc.timeline_groups.is_empty());
+}
+
 #[test]
 fn timeline_folders_are_command_backed_saved_undoable_and_follow_feature_ids() {
     let mut s = Session::default();

@@ -1,0 +1,670 @@
+//! Simulation of a whole job (owner: "simulate every step"): a program of steps, one after
+//! another (joints moving, a conveyor carrying parts up to a sensor, a gripper picking and
+//! releasing, a press turning a blank into a part), compiled into a Motion Study with its named
+//! steps. The study then plays, traces, exports and checks for collisions as any other does.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use solidcraft_doc::motion::{Carry, CarryBy, MotionStudy, Shown, SimSensor, StudyKey, StudyMark};
+use solidcraft_doc::{IDENTITY, Mat, joints, mat_inverse, mat_mul};
+use solidcraft_geom::{Mesh, Vec3};
+
+use super::{analysis, bad, drive_with_contact, joint_id, keyed, next_id, str_, study_index, value, values_at, vec3};
+use crate::cmd::CommandSpec;
+use crate::cmd::joints::occurrence_id;
+use crate::{Result, Session};
+
+/// Steps a second a program is compiled at.
+const RATE: f64 = 20.0;
+/// Most steps of a program, and the longest one may take.
+const MAX_ACTIONS: usize = 500;
+const MAX_SECONDS: f64 = 3600.0;
+/// How far a conveyor looks for its sensor.
+const MAX_CONVEY: f64 = 20_000.0;
+/// Parts this deep in each other (mm) are touching, not colliding.
+const TOUCH: f64 = 0.5;
+/// Most collision work of one report (see `ContactGeometry::hits`).
+const BUDGET: usize = 2_000_000_000;
+
+pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("sim.program", "Simulation Program", program).at("SOLID", "SIM").icon("play").params(
+        "steps: a list, one after another, each with an optional `name`: {move: joint, to: deg|mm, time?: s, index?} | {convey: part|[parts], \
+         along: [x,y,z], distance: mm | until: sensor (stops where the first part reaches its beam), speed?: mm/s (default 200) or time?: s} | \
+         {pick: part|[parts], by: occurrence (the part moves with it from here on)} | {release: part|[parts]} | \
+         {swap: [from, to]} (one part becomes another where it stands: a blank becomes the formed part) | {show: part} | {hide: part} | \
+         {wait: s} | {together: [steps]} (start at the same time); name?; study?: id|name (replace that one); rate?: steps per second \
+         (default 20). → study, steps, seconds, marks: [{name, from, to}] (seconds)",
+    ),
+    CommandSpec::new("sim.sensor", "Sensor", sensor).at("SOLID", "SIM").icon("inspect").params(
+        "at: [x,y,z] (where the beam leaves the sensor); direction: [x,y,z]; range?: mm (default 200); name?. Makes a photoelectric \
+         sensor with a lamp that lights while a part crosses the beam, and a thin red beam. → sensor, name",
+    ),
+    CommandSpec::new("sim.sensors", "List Sensors", sensors).icon("list").noundo().doc_only().params("→ sensors"),
+    CommandSpec::new("sim.report", "Cycle Report", report).at("SOLID", "SIM").icon("interference").noundo().params(
+        "study: id|name; collisions?: bool (default true: check the parts for collisions, touching up to 0.5 mm allowed; parts a joint joins are not checked against each other) → name, seconds, \
+         steps: [{name, from, to, seconds}], sensors: [{name, on: [[from, to]]}] (seconds), collisions: [{a, b, from, to, depth_mm, step}], \
+         parts_per_hour",
+    ),
+];
+
+/// Is occurrence `o` shown at `step`? (Yes unless the study says when.)
+pub fn is_shown(m: &MotionStudy, o: u64, step: f64) -> bool {
+    m.shown.iter().find(|x| x.occurrence == o).is_none_or(|x| x.ranges.iter().any(|(a, b)| step >= a - 1e-9 && step < b - 1e-9))
+}
+
+/// Puts the parts study `m` carries where they are at `step` (its joints already driven there),
+/// and shows and hides what it does.
+pub fn place_carried(s: &mut Session, m: &MotionStudy, step: f64) {
+    if !m.carries.is_empty() {
+        let mut parts: Vec<u64> = m.carries.iter().map(|c| c.part).collect();
+        parts.sort_unstable();
+        parts.dedup();
+        // A holder may itself be carried (a pallet on a conveyor): it goes first.
+        let mut done: Vec<u64> = Vec::new();
+        for _ in 0..=parts.len() {
+            let now: Vec<u64> = parts.iter().copied().filter(|p| !done.contains(p)).collect();
+            if now.is_empty() {
+                break;
+            }
+            for p in now {
+                let Some(c) = m.carry_at(p, step) else { continue };
+                let held = step >= c.from && step <= c.to;
+                if held
+                    && let CarryBy::Holder { occurrence, .. } = c.by
+                    && parts.contains(&occurrence)
+                    && !done.contains(&occurrence)
+                {
+                    continue;
+                }
+                let pose = pose_at(s, c, step);
+                if let Some(o) = s.doc_mut().occurrences.iter_mut().find(|o| o.id == p) {
+                    o.transform = pose;
+                }
+                done.push(p);
+            }
+        }
+        s.revision += 1;
+    }
+    if !m.shown.is_empty() {
+        let hidden = &mut s.visibility.hidden_occurrences;
+        for x in &m.shown {
+            hidden.retain(|p| p.as_slice() != [x.occurrence]);
+            if !is_shown(m, x.occurrence, step) {
+                hidden.push(vec![x.occurrence]);
+            }
+        }
+    }
+}
+
+fn pose_at(s: &Session, c: &Carry, step: f64) -> Mat {
+    if step < c.from {
+        return c.start;
+    }
+    if step > c.to {
+        return c.end;
+    }
+    match &c.by {
+        CarryBy::Holder { occurrence, grip } => mat_mul(&joints::occurrence_world(&s.doc, *occurrence), grip),
+        CarryBy::Travel(d) => shifted(&c.start, *d * ((step - c.from) / (c.to - c.from).max(1e-9))),
+    }
+}
+
+/// `m` moved by `d` in the world.
+fn shifted(m: &Mat, d: Vec3) -> Mat {
+    let mut out = *m;
+    out[3][0] += d.x;
+    out[3][1] += d.y;
+    out[3][2] += d.z;
+    out
+}
+
+/// A part's bodies in its own frame.
+fn part_meshes(s: &Session, part: u64) -> Vec<Mesh> {
+    let Some(comp) = s.doc.occurrences.iter().find(|o| o.id == part).map(|o| o.component) else { return Vec::new() };
+    s.model.state().bodies.iter().filter(|b| s.doc.model_body_component(b) == comp).map(|b| (*b.mesh()).clone()).collect()
+}
+
+/// Does the sensor's beam hit the meshes placed at `pose`?
+fn blocked(x: &SimSensor, meshes: &[Mesh], pose: &Mat) -> bool {
+    let (Some(inv), Some(d)) = (mat_inverse(pose), x.direction.normalized()) else { return false };
+    let (o, d) = (solidcraft_doc::apply_point(&inv, x.at), solidcraft_doc::apply_vector(&inv, d));
+    meshes.iter().any(|m| m.raycast(o, d).is_some_and(|(t, _)| t >= 0.0 && t <= x.range))
+}
+
+/// What a program is being compiled into: the design as it stands after each step.
+struct Build {
+    /// A copy whose joints follow the program.
+    at: Session,
+    /// Seconds from the start.
+    keys: Vec<((u64, usize), Vec<(f64, f64)>)>,
+    carries: Vec<Carry>,
+    /// Open holds: part, holder, grip, index into `carries`.
+    held: BTreeMap<u64, (u64, Mat, usize)>,
+    pose: BTreeMap<u64, Mat>,
+    /// When parts are shown: (part, shown at the start, changes).
+    shows: BTreeMap<u64, (bool, Vec<(f64, bool)>)>,
+    marks: Vec<StudyMark>,
+    count: usize,
+}
+
+const CMD: &str = "sim.program";
+
+fn seconds(v: Option<&Value>, what: &str) -> Result<Option<f64>> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|x| x.is_finite() && *x >= 0.0 && *x <= MAX_SECONDS)
+            .map(Some)
+            .ok_or_else(|| bad(CMD, format!("`{what}` must be seconds"))),
+    }
+}
+
+impl Build {
+    fn parts(&self, v: &Value) -> Result<Vec<u64>> {
+        let list: Vec<&Value> = v.as_array().map_or_else(|| vec![v], |a| a.iter().collect());
+        if list.is_empty() || list.len() > 200 {
+            return Err(bad(CMD, "name 1 to 200 parts"));
+        }
+        list.into_iter()
+            .map(|x| {
+                let id = occurrence_id(&self.at, Some(x), CMD)?;
+                match self.at.doc.occurrences.iter().find(|o| o.id == id) {
+                    Some(o) if o.parent == 0 => Ok(id),
+                    Some(o) => Err(bad(CMD, format!("`{}` is inside a sub-assembly: carry the sub-assembly", o.name))),
+                    None => Err(bad(CMD, "a part must be a component placed in the design")),
+                }
+            })
+            .collect()
+    }
+
+    fn name(&self, id: u64) -> String {
+        self.at
+            .doc
+            .occurrences
+            .iter()
+            .find(|o| o.id == id)
+            .map_or_else(|| id.to_string(), |o| o.name.split(':').next().unwrap_or(&o.name).to_string())
+    }
+
+    fn now(&self, part: u64) -> Mat {
+        self.pose.get(&part).copied().unwrap_or_else(|| self.at.doc.occurrences.iter().find(|o| o.id == part).map_or(IDENTITY, |o| o.transform))
+    }
+
+    fn holder_pose(&self, holder: u64) -> Mat {
+        self.pose.get(&holder).copied().unwrap_or_else(|| joints::occurrence_world(&self.at.doc, holder))
+    }
+
+    /// Held parts follow their holders to where these are now.
+    fn follow(&mut self) {
+        for _ in 0..=self.held.len().min(8) {
+            let moves: Vec<(u64, Mat)> = self.held.iter().map(|(p, (h, grip, _))| (*p, mat_mul(&self.holder_pose(*h), grip))).collect();
+            self.pose.extend(moves);
+        }
+    }
+
+    /// One step beginning at `t`; when it ends, and what it does in words.
+    fn step(&mut self, v: &Value, t: f64, depth: usize) -> Result<(f64, String)> {
+        self.count += 1;
+        if self.count > MAX_ACTIONS || depth > 4 {
+            return Err(bad(CMD, format!("a program has at most {MAX_ACTIONS} steps")));
+        }
+        if let Some(list) = v.get("together").and_then(Value::as_array) {
+            let (mut end, mut words) = (t, Vec::new());
+            for x in list {
+                let (e, w) = self.step(x, t, depth + 1)?;
+                end = end.max(e);
+                words.push(w);
+            }
+            return Ok((end, words.join(" + ")));
+        }
+        if let Some(w) = v.get("wait") {
+            let w = seconds(Some(w), "wait")?.unwrap_or(0.0);
+            return Ok((t + w, format!("Wait {w} s")));
+        }
+        if let Some(j) = v.get("move") {
+            return self.drive(j, v, t);
+        }
+        if let Some(p) = v.get("convey") {
+            let parts = self.parts(p)?;
+            return self.convey(&parts, v, t);
+        }
+        if let Some(p) = v.get("pick") {
+            let parts = self.parts(p)?;
+            let by = occurrence_id(&self.at, v.get("by"), CMD)?;
+            if by == 0 || parts.contains(&by) {
+                return Err(bad(CMD, "`by` must be the component that takes the part along"));
+            }
+            for part in &parts {
+                if self.held.contains_key(part) {
+                    self.release(*part, t);
+                }
+                let (start, h) = (self.now(*part), self.holder_pose(by));
+                let grip = mat_mul(&mat_inverse(&h).ok_or_else(|| bad(CMD, "the holder's placement"))?, &start);
+                self.carries.push(Carry { part: *part, from: t, to: t, start, end: start, by: CarryBy::Holder { occurrence: by, grip } });
+                self.pose.insert(*part, start);
+                self.held.insert(*part, (by, grip, self.carries.len() - 1));
+            }
+            return Ok((t, format!("Pick {}", self.name(parts[0]))));
+        }
+        if let Some(p) = v.get("release") {
+            let parts = self.parts(p)?;
+            for part in &parts {
+                if !self.release(*part, t) {
+                    return Err(bad(CMD, format!("`{}` is not held here: pick it first", self.name(*part))));
+                }
+            }
+            return Ok((t, format!("Release {}", self.name(parts[0]))));
+        }
+        if let Some(p) = v.get("swap") {
+            let parts = self.parts(p)?;
+            let [from, to] = parts[..] else { return Err(bad(CMD, "`swap` is [the part before, the part after]")) };
+            self.show(from, t, false);
+            self.show(to, t, true);
+            return Ok((t, format!("{} → {}", self.name(from), self.name(to))));
+        }
+        for (key, on) in [("show", true), ("hide", false)] {
+            if let Some(p) = v.get(key) {
+                let parts = self.parts(p)?;
+                for part in &parts {
+                    self.show(*part, t, on);
+                }
+                return Ok((t, format!("{} {}", if on { "Show" } else { "Hide" }, self.name(parts[0]))));
+            }
+        }
+        Err(bad(CMD, "a step is one of move, convey, pick, release, swap, show, hide, wait or together"))
+    }
+
+    fn show(&mut self, part: u64, t: f64, on: bool) {
+        self.shows.entry(part).or_insert((!on, Vec::new())).1.push((t, on));
+    }
+
+    fn release(&mut self, part: u64, t: f64) -> bool {
+        let Some((_, _, i)) = self.held.remove(&part) else { return false };
+        let end = self.now(part);
+        if let Some(c) = self.carries.get_mut(i) {
+            c.to = t;
+            c.end = end;
+        }
+        true
+    }
+
+    fn drive(&mut self, j: &Value, v: &Value, t: f64) -> Result<(f64, String)> {
+        let joint = joint_id(&self.at, Some(j), CMD)?;
+        let index = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let j = self.at.doc.assembly.joints.iter().find(|x| x.id == joint).cloned().ok_or_else(|| bad(CMD, "joint"))?;
+        if index >= j.kind.dofs().len() {
+            return Err(bad(CMD, format!("`{}` has no moving value {index}", j.name)));
+        }
+        let to = value(&self.at, v.get("to").ok_or_else(|| bad(CMD, "a move needs `to`"))?, j.kind.is_angle(index), CMD)?;
+        let time = seconds(v.get("time"), "time")?.unwrap_or(1.0).max(1.0 / RATE);
+        let mut q = j.values.clone();
+        q.resize(q.len().max(index + 1), 0.0);
+        let from = q[index];
+        let pts = match self.keys.iter_mut().find(|k| k.0 == (joint, index)) {
+            Some(k) => &mut k.1,
+            None => {
+                self.keys.push(((joint, index), vec![(0.0, from)]));
+                &mut self.keys.last_mut().ok_or_else(|| bad(CMD, "keys"))?.1
+            }
+        };
+        if pts.last().is_some_and(|p| t < p.0 - 1e-9) {
+            return Err(bad(CMD, format!("`{}` is moved twice at the same time", j.name)));
+        }
+        let held = pts.last().map_or(from, |p| p.1);
+        pts.push((t, held));
+        pts.push((t + time, to));
+        q[index] = to;
+        let (r, _) = drive_with_contact(&mut self.at, &[(joint, q)], &[(joint, index)].into())?;
+        if r["stopped_by_loop"].is_object() || r["stopped_by_contact"].is_object() {
+            return Err(bad(CMD, format!("`{}` can't reach {}: something stops it on the way", j.name, v["to"])));
+        }
+        self.follow();
+        let shown = if j.kind.is_angle(index) { format!("{:.0}°", to.to_degrees()) } else { format!("{to:.0} mm") };
+        Ok((t + time, format!("{} → {shown}", j.name)))
+    }
+
+    fn convey(&mut self, parts: &[u64], v: &Value, t: f64) -> Result<(f64, String)> {
+        let along = v.get("along").and_then(vec3).and_then(|d| d.normalized()).ok_or_else(|| bad(CMD, "`along` must be a direction [x, y, z]"))?;
+        let positive = |k: &str| match v.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(x) => x
+                .as_f64()
+                .filter(|x| x.is_finite() && *x > 0.0 && *x <= MAX_CONVEY)
+                .map(Some)
+                .ok_or_else(|| bad(CMD, format!("`{k}` must be more than 0"))),
+        };
+        if let Some(p) = parts.iter().find(|p| self.held.contains_key(p)) {
+            return Err(bad(CMD, format!("`{}` is still held: release it first", self.name(*p))));
+        }
+        let mut until = String::new();
+        let distance = match (positive("distance")?, v.get("until")) {
+            (Some(d), _) => d,
+            (None, Some(Value::Null) | None) => return Err(bad(CMD, "a conveyor step needs `distance`, or `until` a sensor")),
+            (None, Some(x)) => {
+                let x = find_sensor(&self.at, x)?;
+                until = format!(" until {}", x.name);
+                let lead = parts.iter().map(|p| (part_meshes(&self.at, *p), self.now(*p))).collect::<Vec<_>>();
+                let hit = |d: f64| lead.iter().any(|(m, pose)| blocked(&x, m, &shifted(pose, along * d)));
+                // Coarse to where the beam is first broken, then to a hundredth.
+                let step = 2.0;
+                let k = (0..(MAX_CONVEY / step) as usize)
+                    .find(|k| hit(*k as f64 * step))
+                    .ok_or_else(|| bad(CMD, format!("the parts never reach `{}` going that way", x.name)))?;
+                let (mut lo, mut hi) = ((k as f64 - 1.0).max(0.0) * step, k as f64 * step);
+                for _ in 0..12 {
+                    let mid = 0.5 * (lo + hi);
+                    if hit(mid) { hi = mid } else { lo = mid }
+                }
+                hi
+            }
+        };
+        let time = match seconds(v.get("time"), "time")? {
+            Some(x) => x,
+            None => distance / positive("speed")?.unwrap_or(200.0),
+        }
+        .max(1.0 / RATE);
+        for p in parts {
+            let start = self.now(*p);
+            let end = shifted(&start, along * distance);
+            self.carries.push(Carry { part: *p, from: t, to: t + time, start, end, by: CarryBy::Travel(along * distance) });
+            self.pose.insert(*p, end);
+        }
+        self.follow();
+        Ok((t + time, format!("Convey {}{until}", self.name(parts[0]))))
+    }
+}
+
+fn find_sensor(s: &Session, v: &Value) -> Result<SimSensor> {
+    let key = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    s.doc.assembly.sensors.iter().find(|x| x.name == key || x.id.to_string() == key).cloned().ok_or_else(|| bad(CMD, format!("no sensor `{key}`")))
+}
+
+fn program(s: &mut Session, p: &Value) -> Result<Value> {
+    let list = p.get("steps").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or_else(|| bad(CMD, "`steps` must list the steps in order"))?;
+    let rate = match p.get("rate") {
+        None | Some(Value::Null) => RATE,
+        Some(v) => v.as_f64().filter(|x| (1.0..=100.0).contains(x)).ok_or_else(|| bad(CMD, "`rate` must be 1…100 steps per second"))?,
+    };
+    let existing = if p.get("study").is_some_and(|v| !v.is_null()) { Some(study_index(s, p, CMD)?) } else { None };
+    let mut at = s.scratch();
+    at.pending_moves.clear();
+    let mut b = Build {
+        at,
+        keys: Vec::new(),
+        carries: Vec::new(),
+        held: BTreeMap::new(),
+        pose: BTreeMap::new(),
+        shows: BTreeMap::new(),
+        marks: Vec::new(),
+        count: 0,
+    };
+    let mut t = 0.0;
+    for (i, v) in list.iter().enumerate() {
+        let (end, words) = b.step(v, t, 0).map_err(|e| match e {
+            crate::EngineError::BadParams { msg, .. } => bad(CMD, format!("step {}: {msg}", i + 1)),
+            e => e,
+        })?;
+        if end > MAX_SECONDS {
+            return Err(bad(CMD, "the program is longer than an hour"));
+        }
+        let name = str_(v, "name").filter(|n| !n.trim().is_empty()).map_or(words, |n| n.chars().take(200).collect());
+        b.marks.push(StudyMark { name, from: t, to: end });
+        t = end;
+    }
+    let total = t.max(1.0 / rate);
+    // Parts still held at the end stay held.
+    for part in b.held.keys().copied().collect::<Vec<_>>() {
+        b.release(part, total);
+    }
+    let steps = (total * rate).ceil().clamp(1.0, 100_000.0);
+    let mut study = MotionStudy {
+        steps: steps as u32,
+        rate,
+        keys: b
+            .keys
+            .iter()
+            .map(|((joint, index), pts)| StudyKey { joint: *joint, index: *index, points: pts.iter().map(|(x, v)| (x * rate, *v)).collect() })
+            .collect(),
+        carries: b.carries.iter().map(|c| Carry { from: c.from * rate, to: c.to * rate, ..c.clone() }).collect(),
+        shown: b
+            .shows
+            .iter()
+            .map(|(o, (first, changes))| {
+                let (mut ranges, mut since) = (Vec::new(), first.then_some(0.0));
+                for (x, on) in changes {
+                    match (since, on) {
+                        (Some(a), false) => {
+                            ranges.push((a, x * rate));
+                            since = None;
+                        }
+                        (None, true) => since = Some(x * rate),
+                        _ => {}
+                    }
+                }
+                ranges.extend(since.map(|a| (a, steps + 1.0)));
+                Shown { occurrence: *o, ranges }
+            })
+            .collect(),
+        marks: b.marks.iter().map(|m| StudyMark { from: m.from * rate, to: m.to * rate, ..m.clone() }).collect(),
+        program: serde_json::to_string(list).unwrap_or_default(),
+        ..Default::default()
+    };
+    // The sensors' lamps light while a part is in their beam.
+    for (x, on) in sensed(s, &study)? {
+        if let Some(lamp) = x.lamp.filter(|l| s.doc.occurrences.iter().any(|o| o.id == *l)) {
+            study.shown.push(Shown { occurrence: lamp, ranges: on });
+        }
+    }
+    let id = next_id(s, CMD)?;
+    let count = s.doc.assembly.studies.len();
+    if existing.is_none() && count >= super::MAX_ITEMS {
+        return Err(bad(CMD, "too many motion studies"));
+    }
+    let given = str_(p, "name").filter(|n| !n.trim().is_empty()).map(str::to_string);
+    let studies = &mut s.doc_mut().assembly.studies;
+    match existing.and_then(|i| studies.get_mut(i)) {
+        Some(old) => {
+            study.id = old.id;
+            study.name = given.unwrap_or_else(|| old.name.clone());
+            *old = study.clone();
+        }
+        None => {
+            study.id = id;
+            study.name = given.unwrap_or_else(|| format!("Simulation{}", count + 1));
+            studies.push(study.clone());
+        }
+    }
+    Ok(json!({"study": study.id, "name": study.name, "steps": study.steps, "seconds": total,
+        "marks": b.marks.iter().map(|m| json!({"name": m.name, "from": m.from, "to": m.to})).collect::<Vec<_>>()}))
+}
+
+/// When each sensor is on as study `m` plays: ranges of steps.
+fn sensed(s: &Session, m: &MotionStudy) -> Result<Vec<(SimSensor, Vec<(f64, f64)>)>> {
+    let sensors = &s.doc.assembly.sensors;
+    if sensors.is_empty() || m.carries.is_empty() {
+        return Ok(sensors.iter().map(|x| (x.clone(), Vec::new())).collect());
+    }
+    let mut parts: Vec<u64> = m.carries.iter().map(|c| c.part).collect();
+    parts.sort_unstable();
+    parts.dedup();
+    let meshes: Vec<(u64, Vec<Mesh>)> = parts.iter().map(|p| (*p, part_meshes(s, *p))).collect();
+    let mut out: Vec<(SimSensor, Vec<(f64, f64)>)> = sensors.iter().map(|x| (x.clone(), Vec::new())).collect();
+    let mut t = s.scratch();
+    t.pending_moves.clear();
+    let given = keyed(m);
+    let n = (m.steps as usize).min(5000);
+    for k in 0..=n {
+        let step = f64::from(m.steps) * k as f64 / n.max(1) as f64;
+        // Joints are only solved while something is held.
+        if m.carries.iter().any(|c| matches!(c.by, CarryBy::Holder { .. }) && step >= c.from && step <= c.to) {
+            let want = values_at(&t, m, step);
+            drive_with_contact(&mut t, &want, &given)?;
+        }
+        place_carried(&mut t, m, step);
+        let next = f64::from(m.steps) * (k + 1) as f64 / n.max(1) as f64;
+        for (x, on) in &mut out {
+            let hit = meshes
+                .iter()
+                .any(|(p, ms)| is_shown(m, *p, step) && t.doc.occurrences.iter().find(|o| o.id == *p).is_some_and(|o| blocked(x, ms, &o.transform)));
+            if hit {
+                match on.last_mut().filter(|r| (r.1 - step).abs() < 1e-6) {
+                    Some(r) => r.1 = next,
+                    None => on.push((step, next)),
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn sensor(s: &mut Session, p: &Value) -> Result<Value> {
+    let depth = s.undo.len();
+    let r = sensor_steps(s, p);
+    s.undo.truncate(depth);
+    r
+}
+
+fn sensor_steps(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "sim.sensor";
+    let at = p.get("at").and_then(vec3).ok_or_else(|| bad(cmd, "`at` must be a point [x, y, z]"))?;
+    let d = p.get("direction").and_then(vec3).and_then(|d| d.normalized()).ok_or_else(|| bad(cmd, "`direction` must be [x, y, z]"))?;
+    let range = match p.get("range") {
+        None | Some(Value::Null) => 200.0,
+        Some(v) => v.as_f64().filter(|x| *x >= 5.0 && *x <= 10_000.0).ok_or_else(|| bad(cmd, "`range` must be 5…10000 mm"))?,
+    };
+    if s.doc.assembly.sensors.len() >= 100 {
+        return Err(bad(cmd, "too many sensors"));
+    }
+    let id = s.doc.assembly.sensors.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+    let name = str_(p, "name").filter(|n| !n.trim().is_empty()).map_or_else(|| format!("S{id}"), str::to_string);
+    if s.doc.assembly.sensors.iter().any(|x| x.name == name) {
+        return Err(bad(cmd, format!("there is a sensor `{name}` already")));
+    }
+    let up = if d.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+    let pt = |v: Vec3| json!([v.x, v.y, v.z]);
+    use crate::cmd::sim_kit::{Part, make};
+    make(
+        s,
+        &format!("{name} Sensor"),
+        &[
+            Part::rod(at - d * 26.0, d, 18.0, 24.0, "#f2b51d"),
+            Part::rod(at - d * 2.0, d, 12.0, 2.0, "#20242a"),
+            Part::rod(at, d, 0.8, range, "#ff2a2a"),
+        ],
+    )?;
+    make(s, &format!("{name} Lamp"), &[Part::rod(at - d * 16.0 + up * 8.0, up, 9.0, 7.0, "#19e35a")])?;
+    let lamp = s.doc.find_component(&format!("{name} Lamp")).and_then(|c| s.doc.occurrence_of(c)).map(|o| o.id);
+    s.doc_mut().assembly.sensors.push(SimSensor { id, name: name.clone(), at, direction: d, range, lamp });
+    Ok(json!({"sensor": id, "name": name, "at": pt(at)}))
+}
+
+fn sensors(s: &mut Session, _p: &Value) -> Result<Value> {
+    Ok(json!({"sensors": s.doc.assembly.sensors}))
+}
+
+fn report(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "sim.report";
+    let m = s.doc.assembly.studies.get(study_index(s, p, cmd)?).cloned().ok_or_else(|| bad(cmd, "study"))?;
+    let rate = if m.rate > 0.0 { m.rate } else { RATE };
+    let secs = |x: f64| (x / rate * 1000.0).round() / 1000.0;
+    let total = secs(f64::from(m.steps));
+    let step_name = |x: f64| m.marks.iter().enumerate().find(|(_, k)| x >= k.from - 1e-9 && x < k.to).map(|(i, k)| format!("{}. {}", i + 1, k.name));
+    let sensors: Vec<Value> = sensed(s, &m)?
+        .iter()
+        .map(|(x, on)| json!({"name": x.name, "on": on.iter().map(|(a, b)| json!([secs(*a), secs(b.min(f64::from(m.steps)))])).collect::<Vec<_>>()}))
+        .collect();
+    let mut out = json!({
+        "study": m.id, "name": m.name, "seconds": total,
+        "parts_per_hour": if total > 0.0 { (3600.0 / total * 10.0).round() / 10.0 } else { 0.0 },
+        "steps": m.marks.iter().map(|k| json!({"name": k.name, "from": secs(k.from), "to": secs(k.to), "seconds": secs(k.to - k.from)})).collect::<Vec<_>>(),
+        "sensors": sensors,
+    });
+    if p.get("collisions").and_then(Value::as_bool).unwrap_or(true) {
+        let hidden: Vec<u64> = s
+            .doc
+            .occurrences
+            .iter()
+            // A sensor is light and a lamp.
+            .filter(|o| s.doc.assembly.sensors.iter().any(|x| [" Sensor:", " Lamp:"].iter().any(|k| o.name.starts_with(&format!("{}{k}", x.name)))))
+            .map(|o| o.id)
+            .collect();
+        // Only pairs that move against each other, and not two parts a joint joins (a rod in its
+        // guide): those slide on each other by design.
+        // Nor a part against what holds it.
+        let held = m.carries.iter().filter_map(|c| match c.by {
+            CarryBy::Holder { occurrence, .. } => Some((c.part, occurrence)),
+            CarryBy::Travel(_) => None,
+        });
+        let joined: Vec<(u64, u64)> = s.doc.assembly.joints.iter().map(|j| (j.a.occurrence, j.b.occurrence)).chain(held).collect();
+        let groups = moving_groups(s, &m)?;
+        let group = |o: u64| groups.iter().find(|g| g.0 == o).map(|g| g.1);
+        let all: Vec<u64> = s.doc.occurrences.iter().map(|o| o.id).filter(|o| !hidden.contains(o)).collect();
+        let mut samples = (m.steps as usize + 1).clamp(2, 100);
+        let r = loop {
+            let mut pairs = super::contact_sweep::ContactGeometry::of_sets(s, &[all.clone()])?;
+            pairs.keep_pairs(|x, y| group(x) != group(y) && !joined.contains(&(x, y)) && !joined.contains(&(y, x)));
+            let r = analysis::interference_of(s, &m, samples, pairs, false, BUDGET)?;
+            // Fewer looks along the way when the machine is too detailed for the check's budget.
+            if r["truncated"] != json!(true) || samples <= 25 {
+                break r;
+            }
+            samples /= 2;
+        };
+        out["samples"] = json!(samples);
+        // Parts that rest on each other or are gripped touch by a hair (and round ones are
+        // checked by their facets): only deeper counts.
+        let hits: Vec<Value> = r["collisions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["depth_mm"].as_f64().unwrap_or(0.0) > TOUCH)
+            .map(|c| {
+                let at = c["first_step"].as_f64().unwrap_or(0.0);
+                json!({"a": c["a"], "b": c["b"], "from": secs(at), "to": secs(c["last_step"].as_f64().unwrap_or(at)),
+                    "depth_mm": c["depth_mm"], "step": step_name(at)})
+            })
+            .collect();
+        out["clear"] = json!(hits.is_empty() && r["truncated"] != json!(true));
+        out["collisions"] = json!(hits);
+        out["truncated"] = r["truncated"].clone();
+    }
+    Ok(out)
+}
+
+/// The occurrences by what they move with over the whole study: (occurrence, group). Two in one
+/// group never move against each other.
+fn moving_groups(s: &Session, m: &MotionStudy) -> Result<Vec<(u64, usize)>> {
+    let mut t = s.scratch();
+    t.pending_moves.clear();
+    let given = keyed(m);
+    let mut tracks: Vec<(u64, Vec<f64>)> = s.doc.occurrences.iter().map(|o| (o.id, Vec::new())).collect();
+    let mut steps: Vec<f64> = m.marks.iter().flat_map(|k| [k.from, 0.5 * (k.from + k.to), k.to]).collect();
+    steps.extend([0.0, f64::from(m.steps)]);
+    steps.sort_by(f64::total_cmp);
+    steps.dedup();
+    let origin: Vec<Mat> = s.doc.occurrences.iter().map(|o| joints::occurrence_world(&s.doc, o.id)).collect();
+    for step in steps {
+        let want = values_at(&t, m, step);
+        drive_with_contact(&mut t, &want, &given)?;
+        place_carried(&mut t, m, step);
+        for ((id, track), from) in tracks.iter_mut().zip(&origin) {
+            let now = joints::occurrence_world(&t.doc, *id);
+            let moved = mat_inverse(from).map_or(now, |inv| mat_mul(&now, &inv));
+            track.extend(moved.iter().flatten());
+        }
+    }
+    let mut kinds: Vec<Vec<f64>> = Vec::new();
+    Ok(tracks
+        .into_iter()
+        .map(|(id, track)| {
+            let same = |k: &Vec<f64>| k.iter().zip(&track).all(|(a, b)| (a - b).abs() < 1e-6);
+            let g = kinds.iter().position(same).unwrap_or_else(|| {
+                kinds.push(track.clone());
+                kinds.len() - 1
+            });
+            (id, g)
+        })
+        .collect())
+}

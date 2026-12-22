@@ -30,13 +30,19 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cf.trimlines", "CF Trimlines", trimlines).at("SOLID", "CF").icon("sketch_3d").params(
         "faces: [[x,y,z]] (points on the part's faces whose edge is checked); body?; gaps?: [length…] (e.g. [0.5, 1, 2, 3, 6]) | \\
          from?, to?, step?: lengths (a range, e.g. 0.5 to 6 by 0.5; default the gaps 0.5, 1, 2, 3, 6). For each gap a 3D sketch \\
-         `Trimline <gap>` of the faces' outer edge moved that far in across the faces. → sketches: [{gap, sketch, curves}]",
+         `Trimline <gap>` of the faces' outer edge moved that far in across the faces; side?: in | out (default in; out: that far out \
+         past the edge, straight on, as a CF block's trimline is read beside the part's edge); drop?: length (default 0: the curve moved \
+         this far out of the faces, onto the block's surface the gap below them); labels?: bool (default false: each line marked in four \
+         places by a blue flag with its gap, pointing at it, on the block); surface_gap?: length (with labels: a blue square with the \
+         blocks' surface gap beside the first line's flags). → sketches: [{gap, sketch, curves}]",
     ),
     CommandSpec::new("cf.block", "CF Block", block).at("SOLID", "CF").icon("box").params(
         "faces: [[x,y,z]] (points on the part's faces the block supports; they should face roughly one way); body?; gap?: length (default 3: \
      how far the block stays off the faces, out along their mean normal, outside the part); depth?: length (default 20: how far the block reaches \
      past the gap surface's farthest point); margin?: length (default 5: the block reaches this far past the faces' outline, across that \
-     direction); flip?: bool (the block on the faces' other side). The block stands square to the faces' mean normal. → body: the block; \
+     direction); flip?: bool (the block on the faces' other side); direction?: [x,y,z] (the block's side instead of the faces' mean normal: \
+     then the faces may wrap round, e.g. the inside of an arch or a channel, which the block fills). The block stands square to that \
+     direction. → body: the block; \
      surface: the gap surface it is trimmed by (hidden); direction",
     ),
 ];
@@ -220,13 +226,24 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
     if !(area > 0.0) {
         return Err(bad(cmd, "the picked faces have no area"));
     }
-    if sum.len() < area * 0.2 {
-        return Err(spread());
-    }
-    let mut up = sum.normalized().ok_or_else(spread)?;
-    if normals.iter().any(|n| n.dot(up) < 0.17) {
-        return Err(spread());
-    }
+    let given = match p.get("direction") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(vec3(v).and_then(|d| d.normalized()).ok_or_else(|| bad(cmd, "`direction` must be a direction [x, y, z]"))?),
+    };
+    let mut up = match given {
+        // Faces wrapping round (an arch's inside): the block's side as given.
+        Some(d) => d,
+        None => {
+            if sum.len() < area * 0.2 {
+                return Err(spread());
+            }
+            let up = sum.normalized().ok_or_else(spread)?;
+            if normals.iter().any(|n| n.dot(up) < 0.17) {
+                return Err(spread());
+            }
+            up
+        }
+    };
     if flip {
         up = up * -1.0;
     }
@@ -251,9 +268,20 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
     if !(lo.is_finite() && hi.is_finite() && hi.x > lo.x && hi.y > lo.y) {
         return Err(bad(cmd, "the offset surface has no extent across the block"));
     }
-    let rim: Vec<[f64; 3]> = (0..sm.edges.len())
-        .filter(|&e| sm.edge_faces.get(e).is_some_and(|f| f.len() == 1) && sm.edge_pickable(e))
-        .filter_map(|e| sm.edges.get(e).filter(|l| l.len() >= 2).map(|l| polyline_mid(l)))
+    // The open edges of the surface's outer boundary only: a hole's rim is not extended (the
+    // block's box is trimmed by the outline; holes of the part stay out of it).
+    let open: Vec<usize> = (0..sm.edges.len()).filter(|&e| sm.edge_faces.get(e).is_some_and(|f| f.len() == 1) && sm.edge_pickable(e)).collect();
+    let outer: Vec<Vec3> = {
+        let mut loops = closed_loops(open.iter().filter_map(|&e| sm.edges.get(e).cloned()).collect());
+        let len = |l: &[Vec3]| l.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
+        loops.sort_by(|a, b| len(b).total_cmp(&len(a)));
+        loops.into_iter().next().unwrap_or_default()
+    };
+    let rim: Vec<[f64; 3]> = open
+        .iter()
+        .filter_map(|&e| sm.edges.get(e).filter(|l| l.len() >= 2))
+        .filter(|l| outer.is_empty() || l.iter().all(|q| outer.iter().any(|o| o.dist(*q) < 1e-6)))
+        .map(|l| polyline_mid(l))
         .map(|q| [q.x, q.y, q.z])
         .collect();
     let inside = sm.positions.get(sm.positions.len() / 2).copied().unwrap_or(Vec3::ZERO);
@@ -262,7 +290,8 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
     // the surface's own way first; where that folds over (a concave edge), straight on, then
     // less.
     if !rim.is_empty() {
-        let reach = margin + 3.0;
+        // Faces wrapping round: their ends run along the block's own direction, out to its far side.
+        let reach = margin + 3.0 + if given.is_some() { depth + 2.0 } else { 0.0 };
         let mut last = None;
         let mut done = false;
         for (mode, dist) in [("natural", reach), ("tangent", reach), ("natural", reach * 0.5 + 1.0), ("tangent", reach * 0.5 + 1.0)] {
@@ -341,7 +370,7 @@ impl Rot {
 fn gap_list(s: &Session, p: &Value, cmd: &str) -> Result<Vec<f64>> {
     let mut gaps: Vec<f64> = if let Some(list) = p.get("gaps").and_then(Value::as_array) {
         list.iter()
-            .map(|v| v.as_f64().filter(|x| x.is_finite() && *x > 0.0 && *x < 1e4).ok_or_else(|| bad(cmd, "each gap must be a length more than 0")))
+            .map(|v| v.as_f64().filter(|x| x.is_finite() && *x >= 0.0 && *x < 1e4).ok_or_else(|| bad(cmd, "each gap must be a length, 0 or more")))
             .collect::<Result<_>>()?
     } else if p.get("from").is_some() || p.get("to").is_some() {
         let (from, to, step) = (num(s, p, "from", 0.5, cmd)?, num(s, p, "to", 6.0, cmd)?, num(s, p, "step", 0.5, cmd)?);
@@ -378,6 +407,17 @@ fn trimline_steps(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`faces` must list 1 to 500 points on the part's faces"));
     }
     let gaps = gap_list(s, p, cmd)?;
+    let outward = match p.get("side").and_then(Value::as_str).unwrap_or("in") {
+        "in" => false,
+        "out" => true,
+        _ => return Err(bad(cmd, "`side` must be in or out")),
+    };
+    let drop_by = num(s, p, "drop", 0.0, cmd)?;
+    let labels = p.get("labels").and_then(Value::as_bool).unwrap_or(false);
+    let surface_gap = match p.get("surface_gap") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(num(s, p, "surface_gap", 3.0, cmd)?),
+    };
     // The faces' triangles and their boundary (edges with the picked faces on one side only).
     let (tris, edges): (Vec<[Vec3; 3]>, Vec<Vec<Vec3>>) = {
         let st = s.world_state();
@@ -457,6 +497,13 @@ fn trimline_steps(s: &mut Session, p: &Value) -> Result<Value> {
             let (Some(s1), Some(s2)) = (normal.cross(t1).normalized(), normal.cross(t2).normalized()) else { continue };
             let Some(mid) = (s1 + s2).normalized() else { continue };
             let side = mid * (1.0 / mid.dot(s1).max(1.0 / 3.0));
+            // Out past the edge: the side whose first small step leaves the faces, straight on.
+            if outward {
+                let probe = |dir: Vec3| nearest(here + dir * (g.min(0.5) * 0.5)).map_or(0.0, |(on, _)| on.dist(here + dir * (g.min(0.5) * 0.5)));
+                let dir = if probe(side) >= probe(side * -1.0) { side } else { side * -1.0 };
+                pts.push(here + dir * g + normal * drop_by);
+                continue;
+            }
             // Into the faces: the side whose step lands on them.
             let mut best: Option<(f64, Vec3)> = None;
             for dir in [side, side * -1.0] {
@@ -477,7 +524,7 @@ fn trimline_steps(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             if let Some((_, q)) = best {
-                pts.push(q);
+                pts.push(q + normal * drop_by);
             }
         }
         // Points that came too close to another side of the outline (near a corner the offset
@@ -492,7 +539,9 @@ fn trimline_steps(s: &mut Session, p: &Value) -> Result<Value> {
                 })
                 .fold(f64::MAX, f64::min)
         };
-        pts.retain(|q| off_edge(*q) >= g * 0.98);
+        let need = (g * g + drop_by * drop_by).sqrt();
+        // (Gap 0: the edge itself, moved onto the block.)
+        pts.retain(|q| off_edge(*q) >= need * 0.98 - 1e-6);
         // A curve's points must differ one from the next.
         pts.dedup_by(|a, b| a.dist(*b) < 1e-6);
         if pts.len() < 4 {
@@ -504,6 +553,55 @@ fn trimline_steps(s: &mut Session, p: &Value) -> Result<Value> {
             pts.push(first);
         }
         let name = format!("Trimline {}", trim_number(g));
+        if labels {
+            let k = out.len() as f64;
+            let mut along = vec![0.0];
+            for w in pts.windows(2) {
+                let last = along.last().copied().unwrap_or(0.0);
+                along.push(last + w[0].dist(w[1]));
+            }
+            let total = along.last().copied().unwrap_or(0.0);
+            for j in 0..4 {
+                let want = (total * (j as f64 / 4.0 + 0.08) + k * 9.0) % total.max(1e-9);
+                let i = along.iter().position(|a| *a >= want).unwrap_or(0).clamp(1, pts.len().saturating_sub(2).max(1));
+                let (Some(q), Some(a), Some(b)) = (pts.get(i).copied(), pts.get(i - 1).copied(), pts.get(i + 1).copied()) else { continue };
+                let Some((on_part, nf)) = nearest(q) else { continue };
+                let Some(t) = ((b - a) - nf * (b - a).dot(nf)).normalized() else { continue };
+                let Some(o) = nf.cross(t).normalized() else { continue };
+                // Out: the side away from the part.
+                let off = |d: Vec3| nearest(q + d * 3.0).map_or(0.0, |(on, _)| on.dist(q + d * 3.0));
+                let o = if off(o) >= off(o * -1.0) { o } else { o * -1.0 };
+                // Read from the part's side: the sketch's normal (o × t) out of the block, toward the part.
+                let toward = if on_part.dist(q) > 0.1 { on_part - q } else { nf * -1.0 };
+                let t = if o.cross(t).dot(toward) < 0.0 { t * -1.0 } else { t };
+                let mut marks = vec![(format!("Gap {} mark {}", trim_number(g), j + 1), trim_number(g), true, 0.0)];
+                if out.is_empty()
+                    && let Some(sg) = surface_gap
+                {
+                    marks.push((format!("Gap {} surface mark {}", trim_number(sg), j + 1), trim_number(sg), false, 6.5 + g));
+                }
+                for (mname, text, flag, x0) in marks {
+                    s.execute(
+                        "sketch.create",
+                        &json!({"plane": {"origin": [q.x, q.y, q.z], "x_dir": [o.x, o.y, o.z], "y_dir": [t.x, t.y, t.z]}, "name": mname}),
+                    )?;
+                    let shape: Vec<[f64; 2]> = if flag {
+                        vec![[0.0, 0.0], [1.6, -2.0], [5.6, -2.0], [5.6, 2.0], [1.6, 2.0], [0.0, 0.0]]
+                    } else {
+                        vec![[x0, -2.0], [x0 + 4.0, -2.0], [x0 + 4.0, 2.0], [x0, 2.0], [x0, -2.0]]
+                    };
+                    s.execute("sketch.line", &json!({"points": shape}))?;
+                    let cx = if flag { 3.6 } else { x0 + 2.0 };
+                    let wide = 0.62 * 2.5 * text.chars().count() as f64;
+                    s.execute("sketch.text", &json!({"text": text, "at": [cx - wide / 2.0, -1.25], "height": 2.5}))?;
+                    let id = s.active_sketch;
+                    s.execute("sketch.finish", &json!({}))?;
+                    if let Some(id) = id {
+                        let _ = s.execute("sketch.color", &json!({"sketch": id, "color": "#3366cc"}));
+                    }
+                }
+            }
+        }
         s.execute("sketch.create", &json!({"plane": "XY", "name": name}))?;
         s.execute("sketch.options", &json!({"sketch_3d": true}))?;
         let r = s.execute("sketch.spline3d", &json!({"points": pts.iter().map(|q| [q.x, q.y, q.z]).collect::<Vec<_>>()}))?;
@@ -606,7 +704,7 @@ fn tri_area(t: &[Vec3; 3]) -> f64 {
 }
 
 /// Polylines joined end to end, the closed loops among them.
-fn closed_loops(mut parts: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
+pub(crate) fn closed_loops(mut parts: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
     parts.retain(|p| p.len() >= 2);
     let tol = 1e-4;
     let mut out = Vec::new();
@@ -732,6 +830,23 @@ mod tests {
         assert!(other.world_state().sketches.iter().any(|ss| ss.name == "Trimline 3" && !ss.sketch.wires.is_empty()));
         let r = s.execute("cf.trimlines", &json!({"faces": [[20, 10, 5]], "from": 0.5, "to": 2, "step": 0.5})).unwrap();
         assert_eq!(r["sketches"].as_array().unwrap().len(), 4);
+    }
+
+    /// Owner: "point at the gaps 0 and 3": each trimline marked by blue flags with its gap,
+    /// and a square with the surface gap, lying outside the part.
+    #[test]
+    fn trimlines_get_gap_flags() {
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length": 40, "width": 20, "height": 5})).unwrap();
+        s.execute("cf.trimlines", &json!({"faces": [[20, 10, 5]], "gaps": [0, 3], "side": "out", "labels": true, "surface_gap": 3})).unwrap();
+        let st = s.world_state();
+        let names: Vec<&str> = st.sketches.iter().map(|k| k.name.as_str()).collect();
+        for k in 1..=4 {
+            for want in [format!("Gap 0 mark {k}"), format!("Gap 3 mark {k}"), format!("Gap 3 surface mark {k}")] {
+                let sk = st.sketches.iter().find(|x| x.name == want).unwrap_or_else(|| panic!("{want} in {names:?}"));
+                assert!(!sk.sketch.wires.is_empty() || !sk.sketch.curves.is_empty(), "{want} drawn");
+            }
+        }
     }
 
     /// Owner: a material price estimate. A 100 × 200 × 20 SS400 plate: 0.4 L at 7.85 kg/L is

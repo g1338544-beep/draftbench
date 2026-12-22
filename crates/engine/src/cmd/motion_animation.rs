@@ -95,6 +95,10 @@ pub(super) fn export_with(s: &Session, p: &Value, renderer: Option<&Renderer>) -
             solidcraft_io::vfs::remove(&stale).map_err(|e| bad(cmd, format!("{stale}: {e}")))?;
         }
     }
+    let study = match p.get("study") {
+        Some(_) => s.doc.assembly.studies.get(super::study_index(s, p, cmd)?).cloned(),
+        None => None,
+    };
     let mut t = s.scratch();
     // From where the parts are placed: moves only shown (an exploded view, the pose an open
     // Motion Study dialog shows) are not where the joints are solved.
@@ -121,6 +125,9 @@ pub(super) fn export_with(s: &Session, p: &Value, renderer: Option<&Renderer>) -
         } else if let Some(plan) = &plan {
             let want = plan(&t, k, n);
             let (r, _) = drive_with_contact(&mut t, &want, &given)?;
+            if let Some(m) = &study {
+                super::sim::place_carried(&mut t, m, f64::from(m.steps) * k as f64 / (n - 1).max(1) as f64);
+            }
             if stop.0.is_null() && (r["stopped_by_loop"].is_object() || r["stopped_by_contact"].is_object()) {
                 stop = (json!(k), r["stopped_by_loop"].clone(), r["stopped_by_contact"].clone());
             }

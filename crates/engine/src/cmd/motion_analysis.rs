@@ -82,6 +82,7 @@ fn play(s: &Session, m: &MotionStudy, n: usize, contact: bool, mut each: impl Fn
     for k in 0..n {
         let want = values_at(&t, m, step_of(m, k, n));
         let (r, _) = drive_with_contact(&mut t, &want, &given)?;
+        super::sim::place_carried(&mut t, m, step_of(m, k, n));
         let go = each(&t, k)?;
         if r["stopped_by_loop"].is_object() || r["stopped_by_contact"].is_object() {
             return Ok(json!({"stopped_at": k, "stopped_by_loop": r["stopped_by_loop"], "stopped_by_contact": r["stopped_by_contact"]}));
@@ -361,26 +362,42 @@ pub(super) fn interference(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "motion.interference";
     let m = s.doc.assembly.studies.get(study_index(s, p, cmd)?).cloned().ok_or_else(|| bad(cmd, "study"))?;
     let n = samples(p, &m, 2, cmd)?;
-    let geometry = checked_pairs(s, p, cmd)?;
+    interference_of(s, &m, n, checked_pairs(s, p, cmd)?, true, MAX_WORK)
+}
+
+/// The collisions of `geometry`'s pairs as study `m` plays in `n` samples; `volumes`: also how
+/// much the parts share where they go deepest; `budget`: the most collision work.
+pub(super) fn interference_of(s: &Session, m: &MotionStudy, n: usize, geometry: ContactGeometry, volumes: bool, budget: usize) -> Result<Value> {
+    let cmd = "motion.interference";
     let mut found: BTreeMap<(u64, u64), Collision> = BTreeMap::new();
     let (mut work, mut checked, mut truncated) = (0usize, 0usize, false);
-    let stop = play(s, &m, n, false, |t, k| {
+    // While nothing moves (a wait, a dwell) the last look still holds.
+    let mut last: Option<(Vec<(String, solidcraft_doc::Mat)>, Vec<(Member, Member, f64)>)> = None;
+    let stop = play(s, m, n, false, |t, k| {
+        let now = super::positions(t);
+        let still = last.as_ref().filter(|(was, _)| super::moved(was, &now).next().is_none()).map(|(_, h)| h.clone());
         // Placing the meshes is work too, also where nothing comes near.
-        work = work.saturating_add(geometry.vertex_count());
-        if work > MAX_WORK {
+        work = work.saturating_add(if still.is_some() { 0 } else { geometry.vertex_count() });
+        if work > budget {
             truncated = true;
             return Ok(false);
         }
-        let hits: Vec<(Member, Member, f64)> = match geometry.hits(t, &mut work, MAX_WORK, true) {
+        let looked = still.map_or_else(|| geometry.hits(t, &mut work, budget, true), Ok);
+        let hits: Vec<(Member, Member, f64)> = match looked {
             Ok(h) => h,
-            Err(_) if work > MAX_WORK => {
+            Err(_) if work > budget => {
                 truncated = true;
                 return Ok(false);
             }
             Err(e) => return Err(e),
         };
         checked = k + 1;
+        last = Some((now, hits.clone()));
         for ((a, an), (b, bn), depth) in hits {
+            // A part not there at this step (a blank already formed) hits nothing.
+            if m.shown.iter().any(|x| (x.occurrence == a || x.occurrence == b) && !super::sim::is_shown(m, x.occurrence, step_of(m, k, n))) {
+                continue;
+            }
             // Each pair once, the older occurrence (the lower id) first.
             let ((a, an), (b, bn)) = if a <= b { ((a, an), (b, bn)) } else { ((b, bn), (a, an)) };
             let c = found.entry((a, b)).or_insert_with(|| Collision {
@@ -406,21 +423,22 @@ pub(super) fn interference(s: &mut Session, p: &Value) -> Result<Value> {
     let mut list: Vec<(&(u64, u64), &Collision)> = found.iter().collect();
     list.sort_by_key(|(_, c)| c.samples.first().copied().unwrap_or(usize::MAX));
     let mut booleans = MAX_BOOLEANS;
+    let volumes = if volumes { MAX_VOLUMES } else { 0 };
     let collisions: Vec<Value> = list
         .iter()
         .enumerate()
         .map(|(i, ((a, b), c))| {
-            let volume = if i < MAX_VOLUMES { shared_volume(s, &c.at_deepest, *a, *b, &mut booleans) } else { None };
-            let first = c.samples.first().map(|k| step_of(&m, *k, n));
-            let last = c.samples.last().map(|k| step_of(&m, *k, n));
-            json!({"a": c.names.0, "b": c.names.1, "first_step": first, "last_step": last, "steps": ranges(&m, &c.samples, n),
-                "depth_mm": c.depth, "deepest_step": step_of(&m, c.deepest, n), "volume_mm3": volume})
+            let volume = if i < volumes { shared_volume(s, &c.at_deepest, *a, *b, &mut booleans) } else { None };
+            let first = c.samples.first().map(|k| step_of(m, *k, n));
+            let last = c.samples.last().map(|k| step_of(m, *k, n));
+            json!({"a": c.names.0, "b": c.names.1, "first_step": first, "last_step": last, "steps": ranges(m, &c.samples, n),
+                "depth_mm": c.depth, "deepest_step": step_of(m, c.deepest, n), "volume_mm3": volume})
         })
         .collect();
     let mut out = json!({"study": m.name, "steps": m.steps, "clear": collisions.is_empty(), "collisions": collisions,
         "pairs": geometry.pair_count(), "samples": checked, "truncated": truncated});
     if truncated {
-        out["checked_to"] = json!(checked.checked_sub(1).map(|k| step_of(&m, k, n)));
+        out["checked_to"] = json!(checked.checked_sub(1).map(|k| step_of(m, k, n)));
     }
     out["stopped_at"] = stop["stopped_at"].clone();
     out["stopped_by_loop"] = stop["stopped_by_loop"].clone();

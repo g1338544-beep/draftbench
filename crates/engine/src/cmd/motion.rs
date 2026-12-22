@@ -20,6 +20,8 @@ mod analysis;
 mod animation;
 #[path = "contact_sweep.rs"]
 mod contact_sweep;
+#[path = "sim.rs"]
+pub mod sim;
 #[path = "motion_sweep.rs"]
 mod sweep;
 
@@ -209,6 +211,14 @@ fn tris(m: &solidcraft_geom::Mesh) -> Vec<[Vec3; 3]> {
 fn deepest(a: &solidcraft_geom::Mesh, b: &solidcraft_geom::Mesh, tol: f64) -> f64 {
     let tb = tris(b);
     let bx = b.bounds();
+    // Each triangle with its box, grown by a hair: most miss an edge by their boxes alone.
+    let boxed: Vec<([Vec3; 3], Aabb3)> = tb
+        .iter()
+        .map(|t| {
+            let e = Vec3::new(1.0, 1.0, 1.0) * (tol * 0.01 + 1e-9);
+            (*t, Aabb3 { min: t[0].min(t[1]).min(t[2]) - e, max: t[0].max(t[1]).max(t[2]) + e })
+        })
+        .collect();
     let mut pts: Vec<Vec3> = a.positions.clone();
     let mut edges: Vec<(Vec3, Vec3)> = Vec::new();
     for [p, q, r] in tris(a) {
@@ -226,13 +236,16 @@ fn deepest(a: &solidcraft_geom::Mesh, b: &solidcraft_geom::Mesh, tol: f64) -> f6
         {
             continue;
         }
-        let d = tb.iter().map(|[a, b, c]| closest(p, *a, *b, *c).dist(p)).fold(f64::MAX, f64::min);
-        if d > tol.max(best) && inside(p, &tb) {
-            best = d;
+        // Inside first: a ray count is cheaper than the nearest point of every triangle.
+        if inside(p, &tb) {
+            let d = tb.iter().map(|[a, b, c]| closest(p, *a, *b, *c).dist(p)).fold(f64::MAX, f64::min);
+            if d > tol.max(best) {
+                best = d;
+            }
         }
     }
     for (p, q) in edges.into_iter().take(200_000) {
-        best = best.max(crossing(p, q, &tb, bx, tol));
+        best = best.max(crossing(p, q, &tb, &boxed, bx, tol));
     }
     best
 }
@@ -242,7 +255,7 @@ fn deepest(a: &solidcraft_geom::Mesh, b: &solidcraft_geom::Mesh, tol: f64) -> f6
 /// lie inside, deeper than `tol`, as elsewhere in the check). Two plates crossing each other's
 /// faces put no vertex, mid-edge or triangle centre of either inside the other — the chord an
 /// edge cuts is how that crossing is seen (#3323).
-fn crossing(p: Vec3, q: Vec3, tb: &[[Vec3; 3]], bx: Aabb3, tol: f64) -> f64 {
+fn crossing(p: Vec3, q: Vec3, tb: &[[Vec3; 3]], boxed: &[([Vec3; 3], Aabb3)], bx: Aabb3, tol: f64) -> f64 {
     if p.x.max(q.x) < bx.min.x - tol
         || p.x.min(q.x) > bx.max.x + tol
         || p.y.max(q.y) < bx.min.y - tol
@@ -260,7 +273,14 @@ fn crossing(p: Vec3, q: Vec3, tb: &[[Vec3; 3]], bx: Aabb3, tol: f64) -> f64 {
     // Where the edge crosses the surface, along the edge. A crossing at a vertex or along an
     // edge shared by two triangles is found twice (or more); merges of neighbours leave the
     // entry and exit of each chord as one pair each.
-    let mut hits: Vec<f64> = tb.iter().filter_map(|t| contact_sweep::segment_hits_triangle(p, q, t)).map(|h| (h - p).dot(d) / len2).collect();
+    let (lo, hi) = (p.min(q), p.max(q));
+    let near = |x: &Aabb3| lo.x <= x.max.x && hi.x >= x.min.x && lo.y <= x.max.y && hi.y >= x.min.y && lo.z <= x.max.z && hi.z >= x.min.z;
+    let mut hits: Vec<f64> = boxed
+        .iter()
+        .filter(|(_, x)| near(x))
+        .filter_map(|(t, _)| contact_sweep::segment_hits_triangle(p, q, t))
+        .map(|h| (h - p).dot(d) / len2)
+        .collect();
     if hits.len() < 2 {
         return 0.0;
     }
@@ -610,6 +630,7 @@ fn study(s: &mut Session, p: &Value) -> Result<Value> {
                 name: str_(p, "name").map(str::to_string).unwrap_or_else(|| format!("Motion Study{}", count + 1)),
                 steps: steps.unwrap_or(100),
                 keys,
+                ..Default::default()
             };
             a.studies.push(m.clone());
             m
@@ -671,6 +692,7 @@ fn play(s: &mut Session, p: &Value) -> Result<Value> {
     let want = values_at(s, &m, step.clamp(0.0, f64::from(m.steps)));
     let before = positions(s);
     let (mut out, sol) = drive_with_contact(s, &want, &keyed(&m))?;
+    sim::place_carried(s, &m, step.clamp(0.0, f64::from(m.steps)));
     let after = positions(s);
     let moved: Vec<&(String, Mat)> = moved(&before, &after).collect();
     out["moved"] = json!(!moved.is_empty());
@@ -703,6 +725,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         let step = f64::from(m.steps) * k as f64 / (samples - 1) as f64;
         let want = values_at(&t, &m, step);
         let (r, _) = drive_with_contact(&mut t, &want, &keyed(&m))?;
+        sim::place_carried(&mut t, &m, step);
         rows.push(json!({
             "step": step,
             "stopped_by_contact": r["stopped_by_contact"],
@@ -800,11 +823,15 @@ fn sample_trace(s: &Session, p: &Value, cmd: &str) -> Result<(Vec<Vec3>, Value)>
     let world = |t: &Session| path_world(t, &path, cmd);
     let (default, given, plan) = motion_plan(s, p, cmd)?;
     let n = sample_count(p, default.min(MAX_TRACE), MAX_TRACE, cmd)?;
+    let study = if p.get("study").is_some() { s.doc.assembly.studies.get(study_index(s, p, cmd)?).cloned() } else { None };
     let mut points = Vec::new();
     let mut stop = (Value::Null, Value::Null, Value::Null);
     for k in 0..n {
         let want = plan(&t, k, n);
         let (r, _) = drive_with_contact(&mut t, &want, &given)?;
+        if let Some(m) = &study {
+            sim::place_carried(&mut t, m, f64::from(m.steps) * k as f64 / (n - 1).max(1) as f64);
+        }
         points.push(solidcraft_doc::apply_point(&world(&t)?, local));
         if r["stopped_by_loop"].is_object() || r["stopped_by_contact"].is_object() {
             stop = (json!(k), r["stopped_by_loop"].clone(), r["stopped_by_contact"].clone());
