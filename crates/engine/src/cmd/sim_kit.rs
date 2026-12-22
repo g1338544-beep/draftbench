@@ -13,9 +13,9 @@ use crate::{Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("sim.conveyor", "Conveyor", conveyor).at("SOLID", "SIM").icon("mold_conveyor").params(
-        "kind?: belt|roller|chain (default belt); at?: [x,y,z] (the start of its top face, on its middle line; default the origin); \
+        "kind?: belt|roller|chain|curve (default belt; curve: rollers round a quarter turn); turn?: left|right (curve, default left); radius?: mm (curve, to its middle line, default 250); at?: [x,y,z] (the start of its top face, on its middle line; default the origin); \
          direction?: X|-X|Y|-Y (default X); length?: mm (default 600); width?: mm (default 120); height?: mm (default 200: the top over the \
-         floor); name?. → component, along, top",
+         floor); name?. → component, along, top; a curve: center, angle, end, out",
     ),
     CommandSpec::new("sim.gantry", "Gantry Gripper", gantry).at("SOLID", "SIM").icon("reach").params(
         "pick: [x,y,z], place: [x,y,z] (the top middle of the part where it is taken and where it is set down, at one height); part_width?: mm (between the fingers, \
@@ -34,13 +34,14 @@ pub static COMMANDS: &[CommandSpec] = &[
          molded cup. → clamp, ejector, slide (joints), part, study",
     ),
     CommandSpec::new("sim.auto", "Auto Steps", auto).at("SOLID", "SIM").icon("compute").params(
-        "gantry?: its name (default the first); parts?: [components] (default every loose one that is not a machine, nearest the pick first); \
+        "robot?: its name (a robot instead of a gantry: it takes each part where it is stopped and sets it down at) place: [x,y,z] (the top middle of the \
+         part there); step?: [x,y,z] (each next part this much further, a row on a pallet; without it the parts leave as on the conveyor); gantry?: its name (default the first); parts?: [components] (default every loose one that is not a machine, nearest the pick first); \
          sensor?: name (default the first: it stops the parts at the pick); out?: mm (how far each part is carried off after it is set \
          down, default the parts' spacing); speed?: mm/s (default 220); name?. Writes the whole pick-and-place job as a simulation: \
          bring, down, close, lift, across, set down, open, back, for every part. → study, seconds",
     ),
     CommandSpec::new("sim.example", "Simulation Example", example).at("SOLID", "SIM").icon("library").params(
-        "kind?: line|press|mold (default line: parts come on a conveyor, a sensor stops them, a gripper moves them to a second conveyor); \
+        "kind?: line|cell|press|mold (cell: a robot loads a machine and sends the parts out round a curved conveyor; default line: parts come on a conveyor, a sensor stops them, a gripper moves them to a second conveyor); \
          count?: 1…6 parts (line, default 3). → study",
     ),
 ];
@@ -68,7 +69,7 @@ impl Part {
         Part { shape: Shape::Rod(base, axis, diameter, length), colour, cut: false }
     }
 
-    fn cut(self) -> Part {
+    pub(super) fn cut(self) -> Part {
         Part { cut: true, ..self }
     }
 }
@@ -104,7 +105,7 @@ pub fn make(s: &mut Session, name: &str, parts: &[Part]) -> Result<()> {
 }
 
 /// A slider between two components.
-fn slider(s: &mut Session, name: &str, a: &str, b: &str, at: Vec3, z: Vec3, stroke: f64) -> Result<()> {
+pub(super) fn slider(s: &mut Session, name: &str, a: &str, b: &str, at: Vec3, z: Vec3, stroke: f64) -> Result<()> {
     s.execute(
         "joint.as_built",
         &json!({"type": "slider", "a": a, "b": b, "at": {"frame": {"origin": [at.x, at.y, at.z], "z": [z.x, z.y, z.z]}}, "name": name, "limits": [[0, stroke]]}),
@@ -112,36 +113,36 @@ fn slider(s: &mut Session, name: &str, a: &str, b: &str, at: Vec3, z: Vec3, stro
     .map(|_| ())
 }
 
-fn ground(s: &mut Session, component: &str) -> Result<()> {
+pub(super) fn ground(s: &mut Session, component: &str) -> Result<()> {
     let id = super::joints::occurrence_id(s, Some(&json!(component)), "occurrence.ground")?;
     s.execute("occurrence.ground", &json!({"occurrence": id, "grounded": true})).map(|_| ())
 }
 
 /// `run` as one undo step.
-fn whole(s: &mut Session, p: &Value, run: fn(&mut Session, &Value) -> Result<Value>) -> Result<Value> {
+pub(super) fn whole(s: &mut Session, p: &Value, run: fn(&mut Session, &Value) -> Result<Value>) -> Result<Value> {
     let depth = s.undo.len();
     let r = run(s, p);
     s.undo.truncate(depth);
     r
 }
 
-fn num(p: &Value, key: &str, default: f64, range: std::ops::RangeInclusive<f64>, cmd: &str) -> Result<f64> {
+pub(super) fn num(p: &Value, key: &str, default: f64, range: std::ops::RangeInclusive<f64>, cmd: &str) -> Result<f64> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v.as_f64().filter(|x| range.contains(x)).ok_or_else(|| bad(cmd, format!("`{key}` must be {} to {}", range.start(), range.end()))),
     }
 }
 
-fn point(p: &Value, key: &str, cmd: &str) -> Result<Vec3> {
+pub(super) fn point(p: &Value, key: &str, cmd: &str) -> Result<Vec3> {
     p.get(key).and_then(vec3).filter(|v| v.len() < 1e6).ok_or_else(|| bad(cmd, format!("`{key}` must be a point [x, y, z]")))
 }
 
-fn at(p: &Value, cmd: &str) -> Result<Vec3> {
+pub(super) fn at(p: &Value, cmd: &str) -> Result<Vec3> {
     if p.get("at").is_none_or(Value::is_null) { Ok(Vec3::ZERO) } else { point(p, "at", cmd) }
 }
 
 /// The name given, or the first free of `base`, `base 2`, …; a name already used is refused.
-fn named(s: &Session, p: &Value, base: &str, probe: &str, cmd: &str) -> Result<String> {
+pub(super) fn named(s: &Session, p: &Value, base: &str, probe: &str, cmd: &str) -> Result<String> {
     let used = |n: &str| s.doc.find_component(&format!("{n}{probe}")).is_some();
     match str_(p, "name").map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) if n.len() > 60 => Err(bad(cmd, "the name is too long")),
@@ -154,17 +155,17 @@ fn named(s: &Session, p: &Value, base: &str, probe: &str, cmd: &str) -> Result<S
     }
 }
 
-const FRAME: &str = "#8d99a8";
-const DARK: &str = "#2a2e35";
-const STEEL: &str = "#c3cad3";
-const BLUE: &str = "#2f6fb5";
-const ORANGE: &str = "#f08a24";
+pub(super) const FRAME: &str = "#8d99a8";
+pub(super) const DARK: &str = "#2a2e35";
+pub(super) const STEEL: &str = "#c3cad3";
+pub(super) const BLUE: &str = "#2f6fb5";
+pub(super) const ORANGE: &str = "#f08a24";
 
 fn conveyor(s: &mut Session, p: &Value) -> Result<Value> {
     whole(s, p, conveyor_steps)
 }
 
-fn conveyor_steps(s: &mut Session, p: &Value) -> Result<Value> {
+pub(super) fn conveyor_steps(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sim.conveyor";
     let o = at(p, cmd)?;
     let (length, width) = (num(p, "length", 600.0, 150.0..=20_000.0, cmd)?, num(p, "width", 120.0, 30.0..=3000.0, cmd)?);
@@ -181,6 +182,9 @@ fn conveyor_steps(s: &mut Session, p: &Value) -> Result<Value> {
     let q = |x: f64, y: f64, h: f64| o + a * x + b * y + z * h;
     let w = width / 2.0;
     let d = 40.0;
+    if kind == "curve" {
+        return super::sim_cell::curve(s, p, o, a, width, height);
+    }
     let mut parts = Vec::new();
     match kind {
         "belt" => {
@@ -208,7 +212,7 @@ fn conveyor_steps(s: &mut Session, p: &Value) -> Result<Value> {
                 parts.push(Part::rod(q(x, -w - 5.0, -d / 2.0), b, 16.0, width + 10.0, STEEL));
             }
         }
-        _ => return Err(bad(cmd, "`kind` is belt, roller or chain")),
+        _ => return Err(bad(cmd, "`kind` is belt, roller, chain or curve")),
     }
     for y in [-1.0, 1.0] {
         parts.push(Part::block(q(0.0, y * (w + 4.0), -d - 8.0), q(length, y * (w + 14.0), -4.0), BLUE));
@@ -225,7 +229,15 @@ fn conveyor_steps(s: &mut Session, p: &Value) -> Result<Value> {
     let name = named(s, p, "Conveyor", "", cmd)?;
     make(s, &name, &parts)?;
     ground(s, &name)?;
+    keep_conveyor(s, &name, o, a, length, width, None);
     Ok(json!({"component": name, "kind": kind, "along": [a.x, a.y, a.z], "top": o.z, "name": name}))
+}
+
+/// Remembers conveyor `name` for a live simulation.
+pub(super) fn keep_conveyor(s: &mut Session, name: &str, at: Vec3, along: Vec3, length: f64, width: f64, turn: Option<(Vec3, f64)>) {
+    let Some(occurrence) = s.doc.find_component(name).and_then(|c| s.doc.occurrence_of(c)).map(|o| o.id) else { return };
+    let conveyor = solidcraft_doc::motion::SimConveyor { name: name.to_string(), occurrence, at, along, length, width, turn };
+    s.doc_mut().assembly.conveyors.push(conveyor);
 }
 
 fn gantry(s: &mut Session, p: &Value) -> Result<Value> {
@@ -556,7 +568,8 @@ fn example_steps(s: &mut Session, p: &Value) -> Result<Value> {
         "line" => {}
         "press" => return press_steps(s, &json!({"at": [0, 0, 120]})),
         "mold" => return mold_steps(s, &json!({"at": [0, 0, 150]})),
-        _ => return Err(bad(cmd, "`kind` is line, press or mold")),
+        "cell" => return super::sim_cell::example(s, p),
+        _ => return Err(bad(cmd, "`kind` is line, cell, press or mold")),
     }
     let n = num(p, "count", 3.0, 1.0..=6.0, cmd)? as usize;
     // Two conveyors side by side, 200 over the floor; the pick is over the middle of the first.
@@ -585,39 +598,12 @@ fn example_steps(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"study": r["study"], "name": "Conveyor line", "seconds": r["seconds"], "conveyors": [a, b], "gantry": g}))
 }
 
-fn auto(s: &mut Session, p: &Value) -> Result<Value> {
-    whole(s, p, auto_steps)
-}
-
-fn auto_steps(s: &mut Session, p: &Value) -> Result<Value> {
-    let cmd = "sim.auto";
+/// The parts a job moves, with their middles: those named, or every loose component.
+pub(super) fn loose_parts(s: &Session, p: &Value, cmd: &str) -> Result<Vec<(String, Vec3)>> {
     let doc = s.doc.clone();
-    let bare = |n: &str| n.strip_suffix(":1").unwrap_or(n).to_string();
-    let ends = |k: &str| doc.assembly.joints.iter().filter_map(|j| j.name.strip_suffix(k).map(str::to_string)).next();
-    let gantry = match str_(p, "gantry").filter(|g| !g.is_empty()) {
-        Some(g) => g.to_string(),
-        None => ends(" Travel").ok_or_else(|| bad(cmd, "make a gantry gripper first"))?,
-    };
-    let joint = |k: &str| {
-        let name = format!("{gantry} {k}");
-        doc.assembly.joints.iter().find(|j| j.name == name).ok_or_else(|| bad(cmd, format!("no gantry gripper `{gantry}`")))
-    };
-    let stroke = |j: &solidcraft_doc::joints::Joint| j.limits.first().copied().flatten().map_or(0.0, |l| l.1);
-    let (travel, lift, grip) = (joint("Travel")?, joint("Lift")?, joint("Grip")?);
-    let hold = format!("{gantry} Ram");
     let state = s.world_state();
-    let middle = |component: u64| {
-        let mut b: Option<solidcraft_geom::Aabb3> = None;
-        for x in state.bodies.iter().filter(|x| doc.model_body_component(x) == component) {
-            let m = x.mesh().bounds();
-            b = Some(b.map_or(m, |b| solidcraft_geom::Aabb3 { min: b.min.min(m.min), max: b.max.max(m.max) }));
-        }
-        b.map(|b| b.center())
-    };
-    let pick = [" Finger L", " Finger R"]
-        .iter()
-        .filter_map(|k| doc.find_component(&format!("{gantry}{k}")).and_then(&middle))
-        .fold(Vec3::ZERO, |a, b| a + b * 0.5);
+    let bare = |n: &str| n.strip_suffix(":1").unwrap_or(n).to_string();
+    let middle = |component: u64| middle_of(&doc, &state, component);
     // Loose components: no joint, not standing on the floor for good, not a sensor's.
     let loose = |o: &&solidcraft_doc::Occurrence| {
         o.parent == 0
@@ -625,7 +611,7 @@ fn auto_steps(s: &mut Session, p: &Value) -> Result<Value> {
             && !doc.assembly.joints.iter().any(|j| j.a.occurrence == o.id || j.b.occurrence == o.id)
             && !doc.assembly.sensors.iter().any(|x| [" Sensor", " Lamp"].iter().any(|k| bare(&o.name) == format!("{}{k}", x.name)))
     };
-    let mut parts: Vec<(String, Vec3)> = match p.get("parts").and_then(Value::as_array).filter(|l| !l.is_empty()) {
+    let parts: Vec<(String, Vec3)> = match p.get("parts").and_then(Value::as_array).filter(|l| !l.is_empty()) {
         Some(list) => {
             let mut out = Vec::new();
             for x in list {
@@ -640,6 +626,47 @@ fn auto_steps(s: &mut Session, p: &Value) -> Result<Value> {
     if parts.is_empty() || parts.len() > 20 {
         return Err(bad(cmd, "there must be 1 to 20 parts standing loose: make each a component on the conveyor"));
     }
+    Ok(parts)
+}
+
+fn middle_of(doc: &solidcraft_doc::Document, state: &solidcraft_doc::ModelState, component: u64) -> Option<Vec3> {
+    let mut b: Option<solidcraft_geom::Aabb3> = None;
+    for x in state.bodies.iter().filter(|x| doc.model_body_component(x) == component) {
+        let m = x.mesh().bounds();
+        b = Some(b.map_or(m, |b| solidcraft_geom::Aabb3 { min: b.min.min(m.min), max: b.max.max(m.max) }));
+    }
+    b.map(|b| b.center())
+}
+
+fn auto(s: &mut Session, p: &Value) -> Result<Value> {
+    whole(s, p, auto_steps)
+}
+
+fn auto_steps(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "sim.auto";
+    let doc = s.doc.clone();
+    let ends = |k: &str| doc.assembly.joints.iter().filter_map(|j| j.name.strip_suffix(k).map(str::to_string)).next();
+    if str_(p, "robot").is_some_and(|r| !r.is_empty()) || ends(" Travel").is_none() && ends(" J6").is_some() {
+        return super::sim_cell::robot_steps(s, p);
+    }
+    let gantry = match str_(p, "gantry").filter(|g| !g.is_empty()) {
+        Some(g) => g.to_string(),
+        None => ends(" Travel").ok_or_else(|| bad(cmd, "make a gantry gripper or a robot first"))?,
+    };
+    let joint = |k: &str| {
+        let name = format!("{gantry} {k}");
+        doc.assembly.joints.iter().find(|j| j.name == name).ok_or_else(|| bad(cmd, format!("no gantry gripper `{gantry}`")))
+    };
+    let stroke = |j: &solidcraft_doc::joints::Joint| j.limits.first().copied().flatten().map_or(0.0, |l| l.1);
+    let (travel, lift, grip) = (joint("Travel")?, joint("Lift")?, joint("Grip")?);
+    let hold = format!("{gantry} Ram");
+    let state = s.world_state();
+    let middle = |component: u64| middle_of(&doc, &state, component);
+    let pick = [" Finger L", " Finger R"]
+        .iter()
+        .filter_map(|k| doc.find_component(&format!("{gantry}{k}")).and_then(&middle))
+        .fold(Vec3::ZERO, |a, b| a + b * 0.5);
+    let mut parts = loose_parts(s, p, cmd)?;
     let flat = |v: Vec3| Vec3::new(v.x, v.y, 0.0);
     parts.sort_by(|a, b| flat(a.1 - pick).len().total_cmp(&flat(b.1 - pick).len()));
     // They come straight along X or Y, toward the pick.
@@ -718,7 +745,7 @@ mod tests {
             }
         }
         let e = Session::default().execute("sim.auto", &json!({})).unwrap_err().to_string();
-        assert!(e.contains("gantry gripper first"), "{e}");
+        assert!(e.contains("a gantry gripper or a robot first"), "{e}");
     }
 
     use super::*;
