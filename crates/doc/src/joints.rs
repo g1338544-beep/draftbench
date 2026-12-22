@@ -614,6 +614,9 @@ pub struct Assembly {
     /// Springs drawn between two parts, stretching and squeezing as they move.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub springs: Vec<Spring>,
+    /// Photoelectric sensors a simulation reads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensors: Vec<crate::motion::SimSensor>,
 }
 
 /// A spring between two parts (owner's machine videos): each end a point fixed on an occurrence
@@ -705,6 +708,8 @@ impl Assembly {
             && !self.contact_all
             && self.studies.is_empty()
             && self.exploded.is_empty()
+            && self.springs.is_empty()
+            && self.sensors.is_empty()
     }
 }
 

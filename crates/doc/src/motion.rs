@@ -42,13 +42,90 @@ impl StudyKey {
     }
 }
 
-/// A motion study: a timeline of `steps` steps along which joints follow their keys.
+/// How a part travels during a [`Carry`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum CarryBy {
+    /// Held by an occurrence (a gripper, a ram, a pallet): the part keeps this pose in its frame.
+    Holder { occurrence: u64, grip: crate::Mat },
+    /// Moved straight along at an even speed (a conveyor): the whole way in world millimetres.
+    Travel(Vec3),
+}
+
+/// A part taken along by something other than a joint, from one step of a study to another.
+/// Before it the part stands at `start`, after it at `end`, until its next carry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Carry {
+    /// The part: an occurrence placed directly in the design.
+    pub part: u64,
+    pub from: f64,
+    pub to: f64,
+    pub start: crate::Mat,
+    pub end: crate::Mat,
+    pub by: CarryBy,
+}
+
+/// An occurrence shown only in these ranges of steps `[from, to)` while a study plays: a blank
+/// that becomes a formed part, a lamp that is lit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    pub occurrence: u64,
+    pub ranges: Vec<(f64, f64)>,
+}
+
+/// A named stretch of a study's timeline: one step of the job.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StudyMark {
+    pub name: String,
+    pub from: f64,
+    pub to: f64,
+}
+
+/// A photoelectric sensor: on while a part a study carries crosses its beam.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SimSensor {
+    pub id: u64,
+    pub name: String,
+    pub at: Vec3,
+    pub direction: Vec3,
+    pub range: f64,
+    /// Its lamp: an occurrence shown only while the sensor is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp: Option<u64>,
+}
+
+/// A motion study: a timeline of `steps` steps along which joints follow their keys. A simulation
+/// (`sim.program`) also carries parts, shows and hides them, and names its steps.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MotionStudy {
     pub id: u64,
     pub name: String,
     pub steps: u32,
     pub keys: Vec<StudyKey>,
+    /// Steps per second (0: not timed).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rate: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carries: Vec<Carry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<Shown>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<StudyMark>,
+    /// The program the study was made from (JSON text), so its steps can be edited.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
+}
+
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+impl MotionStudy {
+    /// The carry that places `part` at `step`: the last one begun, else its first.
+    pub fn carry_at(&self, part: u64, step: f64) -> Option<&Carry> {
+        let mut mine = self.carries.iter().filter(|c| c.part == part);
+        let first = mine.next()?;
+        Some(mine.filter(|c| c.from <= step).last().unwrap_or(first))
+    }
 }
 
 /// An exploded view: occurrences moved apart (shown only; the design keeps its placements).
