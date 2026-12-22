@@ -162,6 +162,8 @@ pub(crate) fn workspace_content(app: &SolveApp, mut content: Rect) -> Rect {
     if let Some(browser) = app.shell.browser {
         content.min.x = (browser.right() + gap).clamp(content.left(), content.right());
     }
+    // The SIM panel lies along the bottom: views fit above it.
+    content.max.y = (content.bottom() - crate::sim_ui::reserved(app, content.height())).max(content.top());
     content
 }
 

@@ -11,6 +11,7 @@ use solidcraft_engine::doc::cam2d::{self, CamKind, Outline};
 use solidcraft_engine::geom::Vec2;
 
 use crate::SolveApp;
+use crate::i18n::tr_label;
 
 type PickLoop=Vec<[f64;3]>;
 fn typed_depth(s:&str)->Option<f64>{
@@ -246,12 +247,12 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
         ui.visuals_mut().widgets.inactive.weak_bg_fill=Color32::from_rgb(46,71,98);
         ui.visuals_mut().selection.bg_fill=Color32::from_rgb(0,119,134);
         for (i,label) in [(1,"Stock"),(2,"Tools"),(3,"Auto CAM 3D"),(0,"Manual"),(4,"Operations")]{
-            if ui.add_sized([if i==3{116.}else{86.},27.],egui::Button::selectable(pane==i,label)).clicked(){
+            if ui.add_sized([if i==3{116.}else{86.},27.],egui::Button::selectable(pane==i,tr_label(label))).clicked(){
                 pane=if pane==i{0}else{i};
                 if pane==2{app.draft2d.cam_lib_open=true;}
             }
         }
-        ui.checkbox(&mut m.stock_view,"Blank");
+        ui.checkbox(&mut m.stock_view,tr_label("Blank"));
         ui.colored_label(if ok{Color32::LIGHT_GREEN}else{Color32::LIGHT_RED},format!("Stock {:.2} × {:.2} × {:.2} mm",size[0],size[1],size[2]));
         ui.label(format!("{} selected",if m.area{m.loops.len()}else{m.holes.iter().filter(|h|h.2).count()}));
     });
@@ -278,16 +279,16 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
     let mut next_edit=m.reselect;
     if pane!=0{
         let title=match pane{1=>"Stock & workholding",2=>"Tool setup",3=>"Auto CAM 3D",_=>"Operation manager"};
-        egui::Window::new(title).id(egui::Id::new(("cam_workbar",pane))).open(&mut show)
+        egui::Window::new(tr_label(title)).id(egui::Id::new(("cam_workbar",pane))).open(&mut show)
         .default_pos(bar.left_bottom()+vec2(8.,12.)).default_width(420.).max_height((ui.ctx().content_rect().height()-bar.bottom()-40.).max(230.)).vscroll(true).show(ui.ctx(),|ui|{
             if let Some(family)=chosen_material.preview_family(){
                 ui.label(format!("{} • {} family preview only",chosen_material.label(),family));
-                ui.small("Verify RPM and feeds. Existing operations keep their settings.");
+                ui.small(tr_label("Verify RPM and feeds. Existing operations keep their settings."));
             }
             if pane==1{
                 ui.strong(format!("Part   {:.2} × {:.2} × {:.2} mm",part.hi.x-part.lo.x,part.hi.y-part.lo.y,part.height));
                 ui.horizontal(|ui|{
-                    ui.label("Material");
+                    ui.label(tr_label("Material"));
                     egui::ComboBox::from_id_salt("stock_material").width(224.).height(330.).selected_text(chosen_material.label()).show_ui(ui,|ui|{
                         for mat in cam2d::Material::ALL{
                             if matches!(mat,cam2d::Material::Epoxy|cam2d::Material::Wood|cam2d::Material::Plastic){ui.separator();}
@@ -296,17 +297,17 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
                     });
                 });
                 ui.horizontal(|ui|{
-                    ui.selectable_value(&mut app.draft2d.cam_hold,Hold::Auto,"Auto grip");
-                    ui.selectable_value(&mut app.draft2d.cam_hold,Hold::Vise,"Vise");
-                    ui.selectable_value(&mut app.draft2d.cam_hold,Hold::Clamps,"Clamps");
+                    ui.selectable_value(&mut app.draft2d.cam_hold,Hold::Auto,tr_label("Auto grip"));
+                    ui.selectable_value(&mut app.draft2d.cam_hold,Hold::Vise,tr_label("Vise"));
+                    ui.selectable_value(&mut app.draft2d.cam_hold,Hold::Clamps,tr_label("Clamps"));
                 });
                 ui.separator();
                 ui.horizontal(|ui|{
-                    ui.selectable_value(&mut stock.fixed,false,"Part + allowance");
-                    if ui.selectable_value(&mut stock.fixed,true,"Fixed size").clicked() && !raw.fixed{stock.size=size;}
+                    ui.selectable_value(&mut stock.fixed,false,tr_label("Part + allowance"));
+                    if ui.selectable_value(&mut stock.fixed,true,tr_label("Fixed size")).clicked() && !raw.fixed{stock.size=size;}
                 });
                 let field=|ui:&mut egui::Ui,label:&str,x:&mut f64,lo:f64,hi:f64|{
-                    ui.horizontal(|ui|{ui.add_sized([150.,22.],egui::Label::new(label));ui.add(egui::DragValue::new(x).speed(0.1).range(lo..=hi).suffix(" mm"));});
+                    ui.horizontal(|ui|{ui.add_sized([150.,22.],egui::Label::new(tr_label(label)));ui.add(egui::DragValue::new(x).speed(0.1).range(lo..=hi).suffix(" mm"));});
                 };
                 if stock.fixed{
                     for (v,label) in stock.size.iter_mut().zip(["Length X","Width Y","Height Z"]){field(ui,label,v,1.,5000.);}
@@ -323,21 +324,21 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
                 }
                 let extra=[(size[0]-part.hi.x+part.lo.x)/2.,(size[1]-part.hi.y+part.lo.y)/2.,-b.bottom-part.height];
                 ui.label(format!("Actual per side X {:.2}    Y {:.2}    Below {:.2} mm",extra[0],extra[1],extra[2]));
-                if !ok{ui.colored_label(Color32::RED,"Stock too small. Check all axes and top allowance.");}
-                ui.small("Check actual blank, saw variation, facing and jaw engagement. No automatic grip approval.");
+                if !ok{ui.colored_label(Color32::RED,tr_label("Stock too small. Check all axes and top allowance."));}
+                ui.small(tr_label("Check actual blank, saw variation, facing and jaw engagement. No automatic grip approval."));
             }
             if pane==2 || pane==3{
                 for (label,slot,kind) in [("Rough",&mut set_rough,ToolType::FlatMill),("Finish",&mut set_ball,ToolType::BallMill),("Drill",&mut set_drill,ToolType::Drill)]{
                     ui.horizontal(|ui|{
-                        ui.add_sized([65.,22.],egui::Label::new(label));
-                        let now=slot.and_then(|n|tool_list.iter().find(|t|t.number==n)).map_or("Auto match".to_string(),|t|format!("T{}   Ø{}   L{}",t.number,t.diameter,t.stickout));
+                        ui.add_sized([65.,22.],egui::Label::new(tr_label(label)));
+                        let now=slot.and_then(|n|tool_list.iter().find(|t|t.number==n)).map_or(tr_label("Auto match").to_string(),|t|format!("T{}   Ø{}   L{}",t.number,t.diameter,t.stickout));
                         egui::ComboBox::from_id_salt(label).selected_text(now).width(192.).show_ui(ui,|ui|{
-                            ui.selectable_value(slot,None,"Auto match");
+                            ui.selectable_value(slot,None,tr_label("Auto match"));
                             for t in tool_list.iter().filter(|t|t.kind==kind){
                                 if ui.selectable_value(slot,Some(t.number),format!("T{}   Ø{}   L{}",t.number,t.diameter,t.stickout)).clicked(){pick_tool=Some(t.number);}
                             }
                         });
-                        if let Some(n)=*slot && ui.button("Inspect").clicked(){pick_tool=Some(n);show_tool=Some(2);}
+                        if let Some(n)=*slot && ui.button(tr_label("Inspect")).clicked(){pick_tool=Some(n);show_tool=Some(2);}
                     });
                 }
                 if let Some(n)=pick_tool{app.draft2d.cam_tool_sel=Some(n);app.draft2d.cam_lib_open=true;}
@@ -353,30 +354,30 @@ fn workbar(app:&mut SolveApp,ui:&mut egui::Ui,bar:Rect){
                     crate::draft2d_ui::library_ui(app,ui);
                 }else{
                     ui.separator();
-                    ui.label("Auto plans milling. Select holes in Manual for drilling.");
-                    ui.checkbox(&mut compare_angles,"Compare X / Y / 45 / 135 deg (estimate)");
-                    ui.checkbox(&mut walls,"Waterline walls");
+                    ui.label(tr_label("Auto plans milling. Select holes in Manual for drilling."));
+                    ui.checkbox(&mut compare_angles,tr_label("Compare X / Y / 45 / 135 deg (estimate)"));
+                    ui.checkbox(&mut walls,tr_label("Waterline walls"));
                     let allow_rest=!cfg!(target_arch="wasm32") || (part.hi.x-part.lo.x)*(part.hi.y-part.lo.y)<5000.;
                     if !allow_rest{rest=false;}
                     ui.add_enabled(allow_rest,egui::Checkbox::new(&mut rest,"Rest machining (extra calculation)"));
-                    if !allow_rest{ui.small("Large web model: use desktop for rest machining.");}
+                    if !allow_rest{ui.small(tr_label("Large web model: use desktop for rest machining."));}
                     ui.add(egui::DragValue::new(&mut app.draft2d.finish_spacing).range(0.02..=5.).speed(0.01).prefix("Finish spacing  ").suffix(" mm"));
-                    if !ok {ui.colored_label(Color32::RED,"Stock too small");}
+                    if !ok {ui.colored_label(Color32::RED,tr_label("Stock too small"));}
                     let exists=!app.session.doc.draft2d.cam.is_empty();
-                    if ui.add_enabled(ok,egui::Button::new(if exists{"Append Auto plan"}else{"Generate Auto plan"})).clicked(){auto=Some(exists);}
-                    if exists && ui.add_enabled(ok,egui::Button::new("Replace existing plan")).clicked(){auto=Some(false);}
-                    ui.small("Plan first. Review operations, then Check & simulate 3D.");
+                    if ui.add_enabled(ok,egui::Button::new(tr_label(if exists{"Append Auto plan"}else{"Generate Auto plan"}))).clicked(){auto=Some(exists);}
+                    if exists && ui.add_enabled(ok,egui::Button::new(tr_label("Replace existing plan"))).clicked(){auto=Some(false);}
+                    ui.small(tr_label("Plan first. Review operations, then Check & simulate 3D."));
                 }
             }
             if pane==4{
-                ui.label("Reselect replaces boundaries only. Tools and feeds stay unchanged.");
+                ui.label(tr_label("Reselect replaces boundaries only. Tools and feeds stay unchanged."));
                 for (i,op) in app.session.doc.draft2d.cam.iter().enumerate(){
                     ui.horizontal_wrapped(|ui|{
                         let mut en=op.enabled;
                         if ui.checkbox(&mut en,format!("{}   T{}  {}",i+1,op.tool,op.name)).changed(){toggle=Some((i,en));}
-                        if op.kind.is_3d() && ui.small_button("Reselect").clicked(){next_edit=Some(i);modify=Some((op.kind,op.tool,op.spiral,op.angle));}
-                        if i>0 && ui.small_button("Up").clicked(){up=Some(i);}
-                        if ui.small_button("Remove").clicked(){remove=Some(i);}
+                        if op.kind.is_3d() && ui.small_button(tr_label("Reselect")).clicked(){next_edit=Some(i);modify=Some((op.kind,op.tool,op.spiral,op.angle));}
+                        if i>0 && ui.small_button(tr_label("Up")).clicked(){up=Some(i);}
+                        if ui.small_button(tr_label("Remove")).clicked(){remove=Some(i);}
                     });
                 }
                 ui.label(format!("Selected regions: {region_count}"));
@@ -438,20 +439,20 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
         ui.spacing_mut().item_spacing.y=5.;
         egui::ScrollArea::vertical().max_height((panel.height()-30.).max(100.)).show(ui,|ui|{
         ui.set_min_width((panel.width()-46.).max(100.));
-        ui.heading("CAM   /   3D");
+        ui.heading(tr_label("CAM   /   3D"));
         if let Some(i)=m.reselect{
-            ui.horizontal(|ui|{ui.label(format!("Reselect OP {}",i+1));if ui.small_button("Cancel").clicked(){m.reselect=None;m.loops.clear();}});
+            ui.horizontal(|ui|{ui.label(format!("Reselect OP {}",i+1));if ui.small_button(tr_label("Cancel")).clicked(){m.reselect=None;m.loops.clear();}});
         }
         ui.horizontal(|ui|{
-            if ui.selectable_value(&mut m.area,false,"Drill holes").clicked(){st.picked.clear();}
-            ui.selectable_value(&mut m.area,true,"Local mill");
+            if ui.selectable_value(&mut m.area,false,tr_label("Drill holes")).clicked(){st.picked.clear();}
+            ui.selectable_value(&mut m.area,true,tr_label("Local mill"));
         });
         if m.area{
             let old=m.mode;
             ui.horizontal(|ui|{
-                ui.selectable_value(&mut m.mode,0,"Box");
-                ui.selectable_value(&mut m.mode,1,"Face");
-                ui.selectable_value(&mut m.mode,2,"Edge loop");
+                ui.selectable_value(&mut m.mode,0,tr_label("Box"));
+                ui.selectable_value(&mut m.mode,1,tr_label("Face"));
+                ui.selectable_value(&mut m.mode,2,tr_label("Edge loop"));
             });
             if old!=m.mode {st.picked.clear();if old==0 || m.mode==0{m.loops.clear();}m.message.clear();}
         }else{m.loops.clear();}
@@ -463,36 +464,36 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
             else{ui.label(format!("{} regions   /   {} exclusions",m.loops.len(),m.loops.iter().map(|r|r.len()-1).sum::<usize>()));}
             let names=["Linear X","Linear Y","Diagonal 45°","Diagonal 135°","Spiral in","Waterline Z","Rough X","Rough Y","Rough spiral"];
             ui.horizontal(|ui|{
-                egui::ComboBox::from_id_salt("mill_style").width(130.).selected_text(names[m.strategy]).show_ui(ui,|ui|{
-                    for (i,name) in names.iter().enumerate(){ui.selectable_value(&mut m.strategy,i,*name);}
+                egui::ComboBox::from_id_salt("mill_style").width(130.).selected_text(tr_label(names[m.strategy])).show_ui(ui,|ui|{
+                    for (i,name) in names.iter().enumerate(){ui.selectable_value(&mut m.strategy,i,tr_label(name));}
                 });
-                if m.strategy<6{ui.label(if m.strategy==5{"Z step"}else{"Step"});ui.add(egui::DragValue::new(&mut m.spacing).range(0.02..=5.).speed(0.01).suffix(" mm"));}else{ui.label("Auto flat mill");}});
+                if m.strategy<6{ui.label(tr_label(if m.strategy==5{"Z step"}else{"Step"}));ui.add(egui::DragValue::new(&mut m.spacing).range(0.02..=5.).speed(0.01).suffix(" mm"));}else{ui.label(tr_label("Auto flat mill"));}});
         }else{
             ui.label(format!("Click rings on top   •   {} of {} selected",count,m.holes.len()));
             ui.horizontal(|ui|{
-                ui.label("Depth from top");
+                ui.label(tr_label("Depth from top"));
                 ui.add(egui::TextEdit::singleline(&mut m.input).hint_text("e.g. 4.25").desired_width(90.).char_limit(16));
-                ui.label("mm");
+                ui.label(tr_label("mm"));
             });
             ui.horizontal(|ui|{for x in [2.,4.,6.,8.]{if ui.selectable_label(typed_depth(&m.input)==Some(x),format!("{x} mm")).clicked(){m.input=x.to_string();}}});
             m.depth=typed_depth(&m.input).unwrap_or(0.);
-            if m.depth==0. && !m.input.is_empty(){ui.colored_label(Color32::LIGHT_RED,"Enter a depth above 0 up to 1000 mm");}
+            if m.depth==0. && !m.input.is_empty(){ui.colored_label(Color32::LIGHT_RED,tr_label("Enter a depth above 0 up to 1000 mm"));}
         }
         if !m.area{ui.horizontal(|ui|{
             ui.selectable_value(&mut m.cycle,0,"G81");
             ui.selectable_value(&mut m.cycle,1,"G83");
-            ui.selectable_value(&mut m.cycle,2,"Spot");
+            ui.selectable_value(&mut m.cycle,2,tr_label("Spot"));
             if m.cycle==1{ui.label("Q");ui.add(egui::DragValue::new(&mut m.q).range(0.05..=100.).speed(0.05).suffix(" mm"));}
         });}
         if m.area && m.strategy<6{
             ui.horizontal(|ui|{
-                egui::ComboBox::from_id_salt("finish_mill").width(118.).selected_text(m.mill.map_or("Auto ball".into(),|n|format!("T{n} Ball"))).show_ui(ui,|ui|{
-                    ui.selectable_value(&mut m.mill,None,"Auto ball");
+                egui::ComboBox::from_id_salt("finish_mill").width(118.).selected_text(m.mill.map_or(tr_label("Auto ball").into(),|n|format!("T{n} Ball"))).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut m.mill,None,tr_label("Auto ball"));
                     for t in st.tools.iter().filter(|t|t.kind==solidcraft_engine::doc::cam_tools::ToolType::BallMill){
                         ui.selectable_value(&mut m.mill,Some(t.number),format!("T{} Ball R{}",t.number,t.diameter/2.));
                     }
                 });
-                ui.label("Inside R");
+                ui.label(tr_label("Inside R"));
                 ui.add(egui::TextEdit::singleline(&mut m.inside).desired_width(46.).hint_text("mm"));
             });
             if let Some(t)=st.tools.iter().filter(|t|t.kind==solidcraft_engine::doc::cam_tools::ToolType::BallMill&&m.mill.is_none_or(|n|n==t.number)).min_by(|a,b|(a.diameter-6.).abs().total_cmp(&(b.diameter-6.).abs())){
@@ -500,23 +501,23 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
                 if typed_depth(&m.inside).is_some_and(|x|x<r){ui.colored_label(Color32::GOLD,format!("Ball R{r}: stock will remain in corner"));}
             }
         }
-        if ui.add_enabled(if m.area{if m.mode==0{st.picked.len()==2}else{!m.loops.is_empty()}}else{count>0&&m.depth>0.},egui::Button::new(if m.reselect.is_some(){"Apply area"}else if m.area{"Add local milling"}else if m.cycle==2{"Add spot drilling"}else{"Add selected drilling"}).min_size(vec2(200.,30.))).clicked(){action=1;}
-        if !m.loops.is_empty() && ui.small_button("Undo last region").clicked(){m.loops.pop();}
-        if ui.small_button("Clear selection").clicked(){st.picked.clear();m.loops.clear();for h in &mut m.holes{h.2=false;}}
-        ui.separator();ui.colored_label(Color32::LIGHT_BLUE,"Operations   /   append");
+        if ui.add_enabled(if m.area{if m.mode==0{st.picked.len()==2}else{!m.loops.is_empty()}}else{count>0&&m.depth>0.},egui::Button::new(tr_label(if m.reselect.is_some(){"Apply area"}else if m.area{"Add local milling"}else if m.cycle==2{"Add spot drilling"}else{"Add selected drilling"})).min_size(vec2(200.,30.))).clicked(){action=1;}
+        if !m.loops.is_empty() && ui.small_button(tr_label("Undo last region")).clicked(){m.loops.pop();}
+        if ui.small_button(tr_label("Clear selection")).clicked(){st.picked.clear();m.loops.clear();for h in &mut m.holes{h.2=false;}}
+        ui.separator();ui.colored_label(Color32::LIGHT_BLUE,tr_label("Operations   /   append"));
         let top=app.session.doc.draft2d.stock_or_default().top;
-        if ui.button(format!("Face only   /   Top {top:.2} mm")).on_hover_text("Face entire stock to Z0. Disable other operations without deleting them.").clicked(){action=4;}
-        ui.small("Click a row for its path + tool");
+        if ui.button(format!("Face only   /   Top {top:.2} mm")).on_hover_text(tr_label("Face entire stock to Z0. Disable other operations without deleting them.")).clicked(){action=4;}
+        ui.small(tr_label("Click a row for its path + tool"));
         for (i,op) in ops.iter().enumerate().filter(|(_,o)|o.enabled){
             if ui.small_button(format!("{}   T{}   {}",i+1,op.tool,op.name)).clicked(){single=Some(i);action=5;}
         }
-        if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new("Preview enabled paths")).clicked(){action=5;}
-        if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new("Check & simulate 3D").min_size(vec2(200.,32.))).clicked(){action=2;}
-        ui.colored_label(Color32::from_rgb(255,191,98),"Verify setup before machining");
+        if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new(tr_label("Preview enabled paths"))).clicked(){action=5;}
+        if ui.add_enabled(ops.iter().any(|o|o.enabled),egui::Button::new(tr_label("Check & simulate 3D")).min_size(vec2(200.,32.))).clicked(){action=2;}
+        ui.colored_label(Color32::from_rgb(255,191,98),tr_label("Verify setup before machining"));
         ui.horizontal(|ui|{
-                ui.checkbox(&mut m.paths,"Paths");
-                ui.checkbox(&mut m.rapids,"Rapids");
-                ui.checkbox(&mut m.tool,"Tool");
+                ui.checkbox(&mut m.paths,tr_label("Paths"));
+                ui.checkbox(&mut m.rapids,tr_label("Rapids"));
+                ui.checkbox(&mut m.tool,tr_label("Tool"));
             });
         if let Some(v)=&mut m.path{
             ui.horizontal(|ui|{
@@ -526,7 +527,7 @@ fn pick_controls(app:&mut SolveApp,ui:&mut egui::Ui,panel:Rect){
             ui.label(format!("T{t}   {}   Z {:.2} mm",if rapid{"Rapid"}else{"Feed"},b[2]));
         }
         ui.label(&m.message);
-        if ui.button("Close").clicked(){action=3;}
+        if ui.button(tr_label("Close")).clicked(){action=3;}
         });
     });
     if action==3{app.draft2d.sim=None;return;}
@@ -620,6 +621,9 @@ pub struct SimState {
     /// Draw the machine's spindle head over the holder (off to see the part from above).
     pub head: bool,
     pub show_cutter:bool, pub hd:bool,
+    /// The machine (table, column, head) and the vise or clamps: off to see only the tool and the work.
+    pub show_machine: bool,
+    pub show_holding: bool,
     /// 3D view: turned round Z and tilted (degrees).
     pub yaw: f64,
     pub pitch: f64,
@@ -951,7 +955,7 @@ fn build_sim(app: &SolveApp, code: &str, r: &Value, ops: Vec<cam2d::CamOp>, load
         speed: 20.0,
         material: true,
         view3d: false,
-        head: true,show_cutter:true,hd:false,
+        head: true,show_cutter:true,hd:false,show_machine:true,show_holding:true,
         yaw: -35.0,
         zoom: 1.0,
         preview: false,
@@ -1463,11 +1467,11 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
             inspect=Some(seg.tool);
             close=true;
         }
-        if ui.button("|< Start").on_hover_text("Back to the start").clicked() {
+        if ui.button(tr_label("|< Start")).on_hover_text(tr_label("Back to the start")).clicked() {
             st.time = 0.0; st.risk_reached=false;
             st.playing = false;
         }
-        if ui.button("< Line").on_hover_text("Back one line").clicked() {
+        if ui.button(tr_label("< Line")).on_hover_text(tr_label("Back one line")).clicked() {
             let i = st.sim.at(st.time).map_or(0, |(_, i)| i);
             let line = st.sim.segs.get(i).map_or(0, |s| s.line);
             if let Some(n) = st.sim.segs.iter().rev().find(|s| s.line < line) {
@@ -1475,14 +1479,14 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
             }
             st.playing = false;
         }
-        if ui.button(if st.playing { "|| Hold" } else { "> Run" }).on_hover_text("Simulation only").clicked() {
+        if ui.button(tr_label(if st.playing { "|| Hold" } else { "> Run" })).on_hover_text(tr_label("Simulation only")).clicked() {
             if st.time >= st.sim.minutes {
                 st.time = 0.0;
             }
             st.playing = !st.playing;
             st.preview = false;
         }
-        if ui.button("Line >").on_hover_text("Single block: the next line").clicked() {
+        if ui.button(tr_label("Line >")).on_hover_text(tr_label("Single block: the next line")).clicked() {
             let line = st.sim.at(st.time).and_then(|(_, i)| st.sim.segs.get(i)).map_or(0, |s| s.line);
             if let Some(n) = st.sim.segs.iter().find(|s| s.line > line) {
                 st.time = n.t0 + 1e-9;
@@ -1503,39 +1507,42 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
             st.playing = false;
         }
         ui.label(format!("{} / {}", time_text(st.time), time_text(total)));
-        ui.checkbox(&mut st.preview, "Paths").on_hover_text("Every tool path in its tool's colour, to check before it runs");
-        ui.checkbox(&mut st.lines, "Lines").on_hover_text("The tool path lines while it plays: off to see the part clear");
+        ui.checkbox(&mut st.preview, tr_label("Paths")).on_hover_text(tr_label("Every tool path in its tool's colour, to check before it runs"));
+        ui.checkbox(&mut st.lines, tr_label("Lines")).on_hover_text(tr_label("The tool path lines while it plays: off to see the part clear"));
         egui::ComboBox::from_id_salt("sim_colouring")
             .width(78.0)
-            .selected_text(match st.colouring {
+            .selected_text(tr_label(match st.colouring {
                 Colouring::Plain => "Metal",
                 Colouring::ByTool => "By tool",
                 Colouring::ByLayer => "By layer",
                 Colouring::Compare => "Compare",
-            })
+            }))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut st.colouring, Colouring::Plain, "Metal").on_hover_text("Cut faces bright, darker the deeper");
-                ui.selectable_value(&mut st.colouring, Colouring::ByTool, "By tool").on_hover_text("Each face in the colour of the tool that cut it");
-                ui.selectable_value(&mut st.colouring, Colouring::ByLayer, "By layer")
-                    .on_hover_text("Each layer of depth (a roughing step down) in its own colour");
+                ui.selectable_value(&mut st.colouring, Colouring::Plain, tr_label("Metal")).on_hover_text(tr_label("Cut faces bright, darker the deeper"));
+                ui.selectable_value(&mut st.colouring, Colouring::ByTool, tr_label("By tool")).on_hover_text(tr_label("Each face in the colour of the tool that cut it"));
+                ui.selectable_value(&mut st.colouring, Colouring::ByLayer, tr_label("By layer"))
+                    .on_hover_text(tr_label("Each layer of depth (a roughing step down) in its own colour"));
                 if st.part.is_some() {
-                    ui.selectable_value(&mut st.colouring, Colouring::Compare, "Compare")
-                        .on_hover_text("Against the part: green on size, blue material left, red cut into the part");
+                    ui.selectable_value(&mut st.colouring, Colouring::Compare, tr_label("Compare"))
+                        .on_hover_text(tr_label("Against the part: green on size, blue material left, red cut into the part"));
                 }
             });
         if st.colouring==Colouring::ByLayer {
             if st.layer_step<=0. {st.layer_step=2.;}
-            ui.add(egui::DragValue::new(&mut st.layer_step).range(0.01..=100.).speed(0.05).suffix(" mm")).on_hover_text("Depth per colour band. Display only.");
+            ui.add(egui::DragValue::new(&mut st.layer_step).range(0.01..=100.).speed(0.05).suffix(" mm")).on_hover_text(tr_label("Depth per colour band. Display only."));
         }
-        ui.checkbox(&mut st.material, "Stock");
+        ui.checkbox(&mut st.material, tr_label("Stock"));
         ui.checkbox(&mut st.view3d, "3D");
         if st.view3d {
-            ui.checkbox(&mut st.hd,"HD").on_hover_text("Full resolution during playback. Uses more CPU.");
-            ui.checkbox(&mut st.orbit,"Orbit");
-            ui.checkbox(&mut st.show_cutter,"Tool");
-            ui.checkbox(&mut st.head, "Head").on_hover_text("The machine's spindle head: off to see the part from above");
+            ui.checkbox(&mut st.hd,tr_label("HD")).on_hover_text(tr_label("Full resolution during playback. Uses more CPU."));
+            ui.checkbox(&mut st.orbit,tr_label("Orbit"));
+            ui.checkbox(&mut st.show_cutter,tr_label("Tool"));
+            ui.checkbox(&mut st.head, tr_label("Head")).on_hover_text(tr_label("The machine's spindle head: off to see the part from above"));
+            ui.checkbox(&mut st.show_machine, tr_label("Show the machine"))
+                .on_hover_text(tr_label("The table and the column: off to see only the tool and the work"));
+            ui.checkbox(&mut st.show_holding, tr_label("Vise / clamps")).on_hover_text(tr_label("The vise, clamps and parallels: off to see the work clear"));
         }
-        if ui.button(if st.kind==SimKind::Mill && st.view3d && !st.setup_only{"CAM 3D"}else{"Close"}).on_hover_text("End the simulation").clicked() {
+        if ui.button(if st.kind==SimKind::Mill && st.view3d && !st.setup_only{"CAM 3D"}else{tr_label("Close")}).on_hover_text(tr_label("End the simulation")).clicked() {
             close = true;
         }
     });
@@ -1780,9 +1787,9 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
             v.extreme_bg_color = Color32::from_gray(40);
 
             child.horizontal(|ui|{
-                ui.heading("Operation setup");
+                ui.heading(tr_label("Operation setup"));
                 ui.colored_label(Color32::LIGHT_BLUE,format!("OP {:02}    {}",index+1,op.name));
-                if ui.button("Close").clicked(){close_edit=true;}
+                if ui.button(tr_label("Close")).clicked(){close_edit=true;}
             });
             child.separator();
             let is3d=op.kind.is_3d();
@@ -1790,14 +1797,14 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
               ui.allocate_ui_with_layout(vec2(148.,296.),egui::Layout::top_down(egui::Align::Min),|ui|{
                 ui.visuals_mut().selection.bg_fill=Color32::from_rgb(0,116,129);
                 for (i,n) in ["Geometry","Tool","Levels","Technology","Data","Coolant","Holder"].iter().enumerate(){
-                    if ui.add_sized([142.,21.],egui::Button::selectable(draft.tab==i,*n)).clicked(){draft.tab=i;}
+                    if ui.add_sized([142.,21.],egui::Button::selectable(draft.tab==i,tr_label(n))).clicked(){draft.tab=i;}
                 }
                 if let Some(t)=&draft.assembly{assembly_picture(ui,t);}
               });
               ui.separator();
               ui.vertical(|ui|{
                 ui.set_width(350.);
-                ui.horizontal(|ui|{ui.strong("Tool");
+                ui.horizontal(|ui|{ui.strong(tr_label("Tool"));
                 let now = lib.iter().find(|t| t.number == draft.tool).map_or(format!("T{}", draft.tool), |t| format!("T{} {}", t.number, t.name));
                 egui::ComboBox::from_id_salt("sim_edit_tool").width(140.0).selected_text(now).show_ui(ui, |ui| {
                     for t in lib.iter().filter(|t|match op.kind{
@@ -1815,12 +1822,12 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                     draft.assembly=lib.iter().find(|t|t.number==draft.tool).cloned();
                 }
                 ui.separator();
-                let Some(t)=draft.assembly.as_mut()else{ui.label("Select a tool from the library");return;};
+                let Some(t)=draft.assembly.as_mut()else{ui.label(tr_label("Select a tool from the library"));return;};
                 let mut field=|ui:&mut egui::Ui,label:&str,x:&mut f64,min:f64,max:f64|{
-                    ui.horizontal(|ui|{ui.add_sized([148.,21.],egui::Label::new(label));ui.add(egui::DragValue::new(x).range(min..=max).speed(0.05));});
+                    ui.horizontal(|ui|{ui.add_sized([148.,21.],egui::Label::new(tr_label(label)));ui.add(egui::DragValue::new(x).range(min..=max).speed(0.05));});
                 };
                 match draft.tab{
-                    0=>{ui.label(format!("Boundary count   {}     Exclusions   {}",op.ids.len(),op.avoid.len()));ui.label("Select the area below for 3D operations.");}
+                    0=>{ui.label(format!("Boundary count   {}     Exclusions   {}",op.ids.len(),op.avoid.len()));ui.label(tr_label("Select the area below for 3D operations."));}
                     1=>{
                         use solidcraft_engine::doc::cam_tools::ToolType;
                         ui.label(format!("T{}     {}     /     mm",t.number,t.kind.label()));
@@ -1835,7 +1842,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                         ui.label(format!("{} flutes    /    {}",t.flutes,t.holder));
                         if t.number==op.tool && is3d && let Some((out,cut))=length_hint {
                             ui.small(format!("Current path (mm)   Outside ≥ {out:.2}   Cutting ≥ {cut:.2}"));
-                            if ui.button("Fit lengths for simulation").on_hover_text("Estimate only. Apply and make again to recheck. Verify real tool dimensions separately.").clicked() {
+                            if ui.button(tr_label("Fit lengths for simulation")).on_hover_text(tr_label("Estimate only. Apply and make again to recheck. Verify real tool dimensions separately.")).clicked() {
                                 t.flute_length=t.flute_length.max(cut);
                                 t.stickout=t.stickout.max(out).max(t.flute_length);
                             }
@@ -1848,7 +1855,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                     }
                     3=>{
                         if matches!(op.kind,CamKind::Rough3d|CamKind::Finish3d){
-                            ui.horizontal(|ui|{ui.selectable_value(&mut draft.spiral,false,"Linear");ui.selectable_value(&mut draft.spiral,true,"Spiral");});
+                            ui.horizontal(|ui|{ui.selectable_value(&mut draft.spiral,false,tr_label("Linear"));ui.selectable_value(&mut draft.spiral,true,tr_label("Spiral"));});
                             field(ui,"Angle (deg)",&mut draft.angle,-180.,180.);
                         }
                         if op.kind==CamKind::Drill{field(ui,"Peck Q (0 = G81)",&mut draft.peck,0.,100.);}
@@ -1863,19 +1870,19 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                         field(ui,"Feed (mm/min)",&mut draft.feed,1.,60000.);
                         field(ui,"Plunge (mm/min)",&mut draft.plunge,0.,60000.);
                     }
-                    5=>{ui.checkbox(&mut draft.coolant,"Coolant on during operation");}
+                    5=>{ui.checkbox(&mut draft.coolant,tr_label("Coolant on during operation"));}
                     _=>{
                         ui.strong(&t.holder);
                         field(ui,"Holder diameter",&mut t.holder_diameter,0.1,10000.);
                         field(ui,"Holder length",&mut t.holder_length,0.1,10000.);
                         field(ui,"Stick-out",&mut t.stickout,0.01,10000.);
-                        ui.colored_label(Color32::GOLD,"Holder check active");
+                        ui.colored_label(Color32::GOLD,tr_label("Holder check active"));
                     }
                 }
                 ui.separator();
-                if lib.iter().find(|o|o.number==t.number)!=Some(&*t){ui.colored_label(Color32::GOLD,"New tool number on apply. Check actual tool.");}
-                if t.stickout<t.flute_length{ui.colored_label(Color32::LIGHT_RED,"Check grip: flute length exceeds stick-out.");}
-                ui.small("Preview only   •   Check feeds and reach after changes");
+                if lib.iter().find(|o|o.number==t.number)!=Some(&*t){ui.colored_label(Color32::GOLD,tr_label("New tool number on apply. Check actual tool."));}
+                if t.stickout<t.flute_length{ui.colored_label(Color32::LIGHT_RED,tr_label("Check grip: flute length exceeds stick-out."));}
+                ui.small(tr_label("Preview only   •   Check feeds and reach after changes"));
               });
             });
             if is3d && draft.tab==0 {
@@ -1888,7 +1895,7 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                 child.horizontal_wrapped(|ui| {
                     if ui
                         .selectable_label(st.picking, "Pick area on 3D")
-                        .on_hover_text("Click round the area to cut on the model, then Apply")
+                        .on_hover_text(tr_label("Click round the area to cut on the model, then Apply"))
                         .clicked()
                     {
                         st.picking = !st.picking;
@@ -1896,14 +1903,14 @@ pub fn controls(app: &mut SolveApp, ui: &mut egui::Ui, vis: Rect) {
                     if !st.picked.is_empty() && ui.small_button(format!("Undo point ({})", st.picked.len())).clicked() {
                         st.picked.pop();
                     }
-                    if (!op.ids.is_empty() || !st.picked.is_empty()) && ui.small_button("Whole part").clicked() {
+                    if (!op.ids.is_empty() || !st.picked.is_empty()) && ui.small_button(tr_label("Whole part")).clicked() {
                         st.picked.clear();
                         apply = Some((index, json!({"index": index, "ids": []}), None, false));
                     }
                 });
             }
             child.horizontal(|ui| {
-                if ui.button("Apply and make again").clicked() {
+                if ui.button(tr_label("Apply and make again")).clicked() {
                     let tool = draft.assembly.as_ref();
                     let dia = tool.map_or(op.diameter, |t| t.diameter);
                     let mut p = json!({
@@ -2174,6 +2181,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
             v.to_bits().hash(&mut hs);
         }
         (st.applied, quality, st.preview, st.preview_tool, st.show_cutter, st.head, st.setup_only, st.colouring as u8, st.kind as u8).hash(&mut hs);
+        (st.show_machine, st.show_holding).hash(&mut hs);
         format!("{:?}", st.fixture).hash(&mut hs);
         ghost.map(|q|(q.1.map(f64::to_bits),q.3)).hash(&mut hs);
         if st.playing {
@@ -2195,6 +2203,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                 v.to_bits().hash(&mut hs);
             }
             (st.applied, quality, st.preview, st.preview_tool, st.show_cutter, st.head, st.setup_only, st.colouring as u8, st.kind as u8).hash(&mut hs);
+        (st.show_machine, st.show_holding).hash(&mut hs);
             format!("{:?}", st.fixture).hash(&mut hs);
         ghost.map(|q|(q.1.map(f64::to_bits),q.3)).hash(&mut hs);
             if st.playing {
@@ -2289,8 +2298,10 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                         // they were put clear of the moves.
                         let tt = st.fixture.as_ref().map_or(zb, |f| f.table_top() as f32);
                         let slot_y = st.fixture.as_ref().map_or(centre[1], |f| f.slot_y as f32);
-                        sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], cam_sim::SLOT_PITCH as f32, slot_y);
-                        if let Some(fx) = &st.fixture {
+                        if st.show_machine {
+                            sr::table(&mut sc, [tx0, ty0, tt - 120.0], [tx1, ty1, tt], cam_sim::SLOT_PITCH as f32, slot_y);
+                        }
+                        if let Some(fx) = st.fixture.as_ref().filter(|_| st.show_holding) {
                             let pb = zb - cam_sim::PARALLEL_H as f32;
                             for y in &fx.parallels {
                                 let y = *y as f32;
@@ -2305,8 +2316,10 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                         }
                         // The column behind the table.
                         let cy0 = ty1 + 140.0;
-                        sc.cuboid([centre[0] - 220.0, cy0, tt - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
-                        sc.cuboid([centre[0] - 221.0, cy0 - 1.0, 300.0], [centre[0] + 221.0, cy0 + 10.0, 330.0], mats::ACCENT);
+                        if st.show_machine {
+                            sc.cuboid([centre[0] - 220.0, cy0, tt - 120.0], [centre[0] + 220.0, cy0 + 260.0, 700.0], mats::PAINT);
+                            sc.cuboid([centre[0] - 221.0, cy0 - 1.0, 300.0], [centre[0] + 221.0, cy0 + 10.0, 330.0], mats::ACCENT);
+                        }
                         // (No tool in the path preview: nothing moves yet, and the paths show clear.)
                         if let Some(p) = p3.filter(|_| st.show_cutter) {
                             let t = tool.as_ref();
@@ -2336,7 +2349,7 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
                             );
                             let (hd, hl) = t.map_or((50.0, 60.0), |t| (t.holder_diameter as f32, t.holder_length as f32));
                             let top = sr::holder(&mut sc, [p[0], p[1], p[2] + stick], d, hd, hl, turn);
-                            if st.head && st.zoom < 4.0 {
+                            if st.head && st.show_machine && st.zoom < 4.0 {
                                 sr::spindle_head(&mut sc, [p[0], p[1], p[2] + stick + top - 40.0], hd, cy0);
                             }
                         }
@@ -2853,12 +2866,12 @@ pub fn draw_3d(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     if drag.hovered() {
         let wheel = ui.input(|i| i.smooth_scroll_delta.y);
         if wheel.abs() > 0.01 && wheel.is_finite() {
-            st.zoom = (st.zoom * (f64::from(wheel) * 0.004).exp()).clamp(0.6, 4.0);
+            st.zoom = (st.zoom * (f64::from(wheel) * 0.004).exp()).clamp(0.25, 12.0);
         }
     }
     // Closeness, turn and tilt on the right.
     for (k, (value, range, tip, log)) in [
-        (&mut st.zoom, 0.6..=4.0, "Closer: follow the tool", true),
+        (&mut st.zoom, 0.25..=12.0, "Closer: follow the tool", true),
         (&mut st.yaw, -180.0..=180.0, "Turn", false),
         (&mut st.pitch, 5.0..=89.0, "Tilt", false),
     ]

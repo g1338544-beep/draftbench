@@ -62,6 +62,7 @@ mod font_literals_tests;
 pub mod fonts;
 pub mod frame;
 pub mod frame_rate;
+mod frame_ui;
 pub mod gizmo;
 pub mod gpu;
 pub mod help;
@@ -95,14 +96,14 @@ mod look_at_tests;
 #[cfg(test)]
 mod manage_dialogs_tests;
 mod material_card_review;
-mod frame_ui;
 mod material_cost;
 mod mold_ui;
-mod report_pdf;
 pub mod relation_bar;
+mod report_pdf;
 pub mod reveal;
 pub mod script_panel;
 pub mod sim_render;
+pub mod sim_ui;
 pub mod wcs_rotate;
 
 #[cfg(test)]
@@ -446,6 +447,8 @@ pub struct SolveApp {
     /// The MOLD tab's window, when open, and how the 3D view shows a mold check or fill.
     pub mold: Option<mold_ui::MoldWindow>,
     pub mold_show: mold_ui::MoldShowOptions,
+    /// The SIM tab's panel: the simulation shown and played.
+    pub sim: sim_ui::SimUi,
     /// The Frame Stress window, when open, and how the view shows the frame worked out.
     pub frame_window: Option<frame_ui::FrameWindow>,
     pub frame_show: frame_ui::FrameShow,
@@ -624,6 +627,7 @@ impl SolveApp {
             material_cost: None,
             mold: None,
             mold_show: Default::default(),
+            sim: Default::default(),
             frame_window: None,
             frame_show: Default::default(),
             ai_web: Default::default(),
@@ -913,6 +917,12 @@ impl SolveApp {
     pub(crate) fn finish_command(&mut self, id: &str, r: &Result<Value, String>) {
         match r {
             Ok(v) => {
+                // A folder a command gathered its own features in starts closed.
+                if !id.starts_with("timeline.")
+                    && let Some(folder) = v.get("folder").and_then(Value::as_u64)
+                {
+                    self.tree.collapsed.insert(format!("timeline_group:{folder}"));
+                }
                 // Programmatic callers (the control channel, scripts) run outside a render
                 // language scope, so resolve the echo from the saved preference instead of the
                 // thread-local scope. The command's own label is translated too, so the echo
@@ -1054,6 +1064,9 @@ impl SolveApp {
         if id == "frame.analyze" {
             self.frame_window = Some(frame_ui::FrameWindow::new());
             self.home.open = false;
+            return;
+        }
+        if sim_ui::start(self, id) {
             return;
         }
         if let Some(w) = mold_ui::MoldWindow::for_command(id) {
@@ -2116,6 +2129,7 @@ impl SolveApp {
         material_card_review::show(self, ui.ctx());
         material_cost::show(self, ui.ctx());
         mold_ui::show(self, ui.ctx());
+        sim_ui::show(self, ui.ctx());
         frame_ui::show(self, ui.ctx());
         ai_web::show(self, ui.ctx());
         recovery_ui::show(self, ui.ctx());

@@ -535,6 +535,18 @@ pub(crate) fn toggle(app: &mut SolveApp, key: &str, default: bool) {
     }
 }
 
+/// Closes (or opens) the row of every component placed in the design.
+pub(crate) fn fold_components(app: &mut SolveApp, close: bool) {
+    let keys: Vec<String> = app.session.doc.occurrences.iter().filter(|o| o.parent == 0).map(|o| occurrence_key(&[o.id])).collect();
+    for key in keys {
+        if close {
+            app.tree.collapsed.insert(key);
+        } else {
+            app.tree.collapsed.remove(&key);
+        }
+    }
+}
+
 /// Everything a frame's rows want done, applied after drawing.
 #[derive(Default)]
 struct Actions {
@@ -840,8 +852,19 @@ fn browser_header(app: &mut SolveApp, ui: &mut egui::Ui, collapsible: bool) {
     let kind = if collapsible { egui::WidgetType::Button } else { egui::WidgetType::Label };
     response.widget_info(|| egui::WidgetInfo::labeled(kind, true, &title));
     let galley = ui.painter().layout_no_wrap(title, crate::fonts::semibold(t.font_heading), t.text);
+    let title_right = rect.left() + t.space_6 + galley.size().x;
     ui.painter().galley(pos2(rect.left() + t.space_6, rect.center().y - galley.size().y / 2.0), galley, t.text);
     let mut right = rect.right() - t.space_6;
+    // With several components, one button closes them all (or opens them again).
+    if !collapsed && app.session.doc.occurrences.len() > 1 {
+        let any_open = app.session.doc.occurrences.iter().any(|o| o.parent == 0 && is_open(app, &occurrence_key(&[o.id]), true));
+        let side = t.space_24;
+        let at = Rect::from_min_size(pos2(title_right + t.space_4, rect.center().y - side / 2.0), vec2(side, side));
+        crate::scenario::publish_target("browser:fold_all", at);
+        if crate::ui_kit::icon_button_at(ui, at, "folder", if any_open { "Close every component" } else { "Open every component" }).clicked() {
+            fold_components(app, any_open);
+        }
+    }
     if collapsible {
         crate::ui_kit::disclosure(ui.painter(), pos2(right - t.form_section_icon_size / 2.0, rect.center().y), !collapsed, t.text_dim);
         right -= 18.0;

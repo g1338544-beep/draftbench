@@ -263,7 +263,37 @@ pub fn left_timeline(app: &mut SolveApp, ui: &mut egui::Ui) {
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .scroll_source(egui::scroll_area::ScrollSource { scroll_bar: true, mouse_wheel: true, ..egui::scroll_area::ScrollSource::NONE })
-        .show(ui, |ui| vertical_features(app, ui, names));
+        .show(ui, |ui| {
+            vertical_features(app, ui, names);
+            if names && !app.session.doc.features.is_empty() {
+                new_folder_row(app, ui);
+            }
+        });
+}
+
+/// The row under the last feature: the picked features (or none) into a folder.
+fn new_folder_row(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let t = Tokens::get();
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::ui_kit::TREE_ROW_HEIGHT), Sense::hover());
+    crate::scenario::publish_target("history:new_folder", rect);
+    let response = ui.interact(rect, ui.id().with("history_new_folder"), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, t.radius_sm, t.hover);
+    }
+    let icon = Rect::from_min_size(pos2(rect.left() + t.space_4, rect.center().y - 8.0), vec2(16.0, 16.0));
+    crate::icons::paint_ink(ui.painter(), icon, "folder", t.text_dim);
+    let label = crate::i18n::tr_label("New Folder");
+    ui.painter().text(
+        pos2(icon.right() + t.space_4, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("+ {label}"),
+        egui::FontId::proportional(t.font_label),
+        t.text_dim,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    if response.on_hover_text(crate::i18n::tr_label("Pick features (Shift or Ctrl), then press to put them in a folder")).clicked() {
+        new_folder(app);
+    }
 }
 
 fn timeline_transport(app: &mut SolveApp, ui: &mut egui::Ui, names: bool) {
@@ -591,6 +621,32 @@ fn select_item(app: &mut SolveApp, ui: &egui::Ui, item: TimelineItem, order: &[T
     }
 }
 
+/// A new folder holding the picked features and folders (an empty one when nothing is picked),
+/// open, its name ready to type.
+fn new_folder(app: &mut SolveApp) {
+    let features = selected_feature_ids(app);
+    let groups = app.tree.picked_timeline_groups.clone();
+    if let Ok(result) = app.run("timeline.group", json!({"features": features, "groups": groups}))
+        && let Some(group) = result.get("group").and_then(serde_json::Value::as_u64)
+    {
+        app.tree.collapsed.remove(&format!("timeline_group:{group}"));
+        crate::context_menu::start_rename(app, crate::context_menu::RenameWhat::TimelineGroup(group), pos2(0.0, 0.0));
+    }
+}
+
+/// Every feature folder closed (or every one opened).
+fn fold_all_folders(app: &mut SolveApp, close: bool) {
+    let ids: Vec<u64> = app.session.doc.timeline_groups.iter().map(|g| g.id).collect();
+    for id in ids {
+        let key = format!("timeline_group:{id}");
+        if close {
+            app.tree.collapsed.insert(key);
+        } else {
+            app.tree.collapsed.remove(&key);
+        }
+    }
+}
+
 fn selection_actions(app: &mut SolveApp, ui: &mut egui::Ui, groups: &[solidcraft_engine::doc::TimelineGroup]) {
     let features = selected_feature_ids(app);
     let selected_groups = app.tree.picked_timeline_groups.clone();
@@ -886,6 +942,14 @@ fn vertical_group_row(
     crate::ui_kit::Menu::context(&response, |ui| {
         if crate::context_menu::button(ui, "Rename Folder", "rename").clicked() {
             crate::context_menu::start_rename(app, crate::context_menu::RenameWhat::TimelineGroup(group.id), rect.center());
+            ui.close();
+        }
+        if crate::context_menu::button(ui, "Close All Folders", "folder").clicked() {
+            fold_all_folders(app, true);
+            ui.close();
+        }
+        if crate::context_menu::button(ui, "Open All Folders", "folder").clicked() {
+            fold_all_folders(app, false);
             ui.close();
         }
         ui.separator();

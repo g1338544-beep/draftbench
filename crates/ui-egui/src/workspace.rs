@@ -4,7 +4,7 @@
 use solidcraft_engine::CommandSpec;
 use solidcraft_engine::doc::FeatureKind;
 
-pub const TABS: &[&str] = &["MODEL", "SURFACE", "CF", "MOLD", "ASSEMBLE", "MANAGE", "VIEW"];
+pub const TABS: &[&str] = &["MODEL", "SURFACE", "CF", "MOLD", "ASSEMBLE", "SIM", "MANAGE", "VIEW"];
 
 /// Reading order of the compact, three-column constraint gallery. Icons come from each spec.
 pub const CONSTRAINT_GALLERY: &[&str] = &[
@@ -304,7 +304,12 @@ pub const SECTIONS: &[Section] = &[
     },
     // Molds and dies: the part checked, the core and cavity, the fill, the forces.
     Section { tab: "MOLD", panel: "PART", promoted: 2, ids: &["mold.check", "inspect.draft", "inspect.mass_properties"] },
-    Section { tab: "MOLD", panel: "CORE CAVITY", promoted: 2, ids: &["mold.core_cavity", "solid.bounding_solid", "solid.cavity", "solid.split_body", "solid.scale"] },
+    Section {
+        tab: "MOLD",
+        panel: "CORE CAVITY",
+        promoted: 2,
+        ids: &["mold.core_cavity", "solid.bounding_solid", "solid.cavity", "solid.split_body", "solid.scale"],
+    },
     Section { tab: "MOLD", panel: "FLOW", promoted: 2, ids: &["mold.flow", "mold.ribbon.die_flow", "mold.clear"] },
     Section {
         tab: "MOLD",
@@ -312,7 +317,35 @@ pub const SECTIONS: &[Section] = &[
         promoted: 6,
         ids: &["mold.calc", "mold.ribbon.die_force", "mold.ribbon.blanking", "mold.ribbon.bending", "mold.ribbon.drawing", "mold.ribbon.strip"],
     },
-    Section { tab: "MOLD", panel: "MACHINE", promoted: 5, ids: &["frame.analyze", "calc.machine", "mold.ribbon.roller", "mold.ribbon.conveyor", "mold.ribbon.bolt"] },
+    Section {
+        tab: "MOLD",
+        panel: "MACHINE",
+        promoted: 5,
+        ids: &["frame.analyze", "calc.machine", "mold.ribbon.roller", "mold.ribbon.conveyor", "mold.ribbon.bolt"],
+    },
+    // Simulation: the job's steps, the machines and sensors in it, and examples to start from.
+    Section {
+        tab: "SIM",
+        panel: "STUDY",
+        promoted: 4,
+        ids: &["sim.example", "sim.auto", "sim.program", "sim.report", "motion.study", "joint.drive"],
+    },
+    Section {
+        tab: "SIM",
+        panel: "MACHINES",
+        promoted: 7,
+        ids: &[
+            "sim.conveyor",
+            "sim.gantry",
+            "sim.sensor",
+            "sim.press",
+            "sim.mold",
+            "parts.air_cylinder",
+            "parts.feeder",
+            "motion.gripper",
+            "motion.roller",
+        ],
+    },
     Section { tab: "VIEW", panel: "SELECT", promoted: 0, ids: &[] },
     Section {
         tab: "SKETCH",
@@ -663,6 +696,7 @@ pub const PLACEMENTS: &[(&str, &str, &str, &str)] = &[
     ("SOLID", "INSPECT", "MODEL", "CHECK"),
     ("SOLID", "INSERT", "MODEL", "FILES"),
     ("SOLID", "CF", "CF", "FIXTURE"),
+    ("SOLID", "SIM", "SIM", "MACHINES"),
     ("MOLD", "PART", "MOLD", "PART"),
     ("MOLD", "CORE CAVITY", "MOLD", "CORE CAVITY"),
     ("MOLD", "FLOW", "MOLD", "FLOW"),
