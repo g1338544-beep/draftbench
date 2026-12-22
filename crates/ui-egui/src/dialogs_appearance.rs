@@ -330,6 +330,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Ap, inputs: &mut [Sel
             k.remove_override = false;
         }
     });
+    ui.collapsing("DraftNew Studio 27", |ui| studio(ui,k));
     let mut enabled = k.pbr.is_some();
     let toggle = ui_kit::row(ui, app.tr("appearance.surface_response"), |ui| ui_kit::checkbox(ui, app.tr("appearance.pbr_opaque"), &mut enabled))
         .on_hover_text(app.tr("appearance.pbr_help"));
@@ -767,5 +768,75 @@ mod tests {
         ] {
             assert!(crate::scenario::handle_at(handle).is_some(), "missing {handle}");
         }
+    }
+}
+
+/// Interactive analytical sample under a fixed pair of studio softboxes.
+/// This is a preview only. The design stores ordinary opaque PBR parameters.
+fn studio_sample(rgb:[u8;3], p:PbrParameters) -> egui::ColorImage {
+    let mut pixels=Vec::with_capacity(96*96*4);
+    let m=p.metallic();
+    let r=p.roughness();
+    let f=((p.dielectric_ior()-1.)/(p.dielectric_ior()+1.)).powi(2);
+    let base=rgb.map(|v| (v as f64/255.).powf(2.2));
+    for j in 0..96 { for i in 0..96 {
+        let x=(i as f64-47.5)/46.;
+        let y=(47.5-j as f64)/46.;
+        let zz=1.-x*x-y*y;
+        if zz<=0. { pixels.extend([0,0,0,0]); continue; }
+        let z=zz.sqrt();
+        let lambert=(0.59*y-0.52*x+0.61*z).max(0.);
+        let reflected=[2.*x*z,2.*y*z,2.*zz-1.];
+        let mut light=0.10+0.28*(reflected[1]+1.);
+        for (lx,ly,lz,width,power) in [(-0.6,0.64,0.48,0.038,7.),(0.95,0.1,-0.295,0.012,4.)] {
+            let d=1.-(reflected[0]*lx+reflected[1]*ly+reflected[2]*lz).min(1.);
+            let spread=width+0.48*r*r;
+            light+=power*width/spread*(-d/spread).exp();
+        }
+        for v in base {
+            let f0=f*(1.-m)+v*m;
+            let fresnel=f0+(1.-f0)*(1.-z).powi(5);
+            let c=v*(1.-m)*(0.14+0.86*lambert)+fresnel*light;
+            pixels.push((255.*(c/(0.82+0.38*c)).powf(1./2.2)).min(255.) as u8);
+        }
+        pixels.push(255);
+    }}
+    egui::ColorImage::from_rgba_unmultiplied([96,96],&pixels)
+}
+
+fn studio(ui:&mut egui::Ui,k:&mut Ap) {
+    let presets=[
+        ("Pearl White",[228,239,248],0.,0.22,1.5),
+        ("Cobalt",[18,77,195],0.44,0.21,1.5),
+        ("Steel",[163,184,206],1.,0.24,1.5),
+        ("Graphite",[83,101,132],0.91,0.37,1.5),
+        ("Copper",[202,125,89],1.,0.32,1.5),
+        ("Orange",[255,88,24],0.,0.24,1.5),
+        ("Rubber",[26,31,42],0.,0.84,1.48),
+        ("Gold",[255,166,41],0.8,0.26,1.5),
+    ];
+    ui.horizontal_wrapped(|ui|{
+        for (name,color,m,r,ior) in presets {
+            if ui.small_button(name).clicked() {
+                k.color=color;k.opacity=1.;k.pbr=PbrParameters::new(m,r,ior).ok();
+                k.look=None;k.remove_override=false;
+            }
+        }
+    });
+    if let Some(p)=k.pbr {
+        let id=ui.id().with(("studio_sphere",k.color,p.metallic().to_bits(),p.roughness().to_bits(),p.dielectric_ior().to_bits()));
+        let key=ui.id().with("studio_latest");
+        let previous=ui.data(|d|d.get_temp::<(egui::Id,egui::TextureHandle)>(key));
+        let tex=match previous {
+            Some((last,t)) if last==id=>t,
+            _=>{
+                let t=ui.ctx().load_texture("studio",studio_sample(k.color,p),egui::TextureOptions::LINEAR);
+                ui.data_mut(|d|d.insert_temp(key,(id,t.clone()))); t
+            }
+        };
+        ui.horizontal(|ui|{
+            ui.image((tex.id(),egui::vec2(76.,76.)));
+            ui.monospace(format!("{}\nM {:.2}   R {:.2}\nIOR {:.2}",hex(k.color),p.metallic(),p.roughness(),p.dielectric_ior()));
+        });
     }
 }
