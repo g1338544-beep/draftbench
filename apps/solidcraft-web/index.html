@@ -48,6 +48,51 @@
     // Ctrl+Shift+R is the app's shortcut to the 2D drawing: the browser must not reload on it.
     addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyR") e.preventDefault(); }, true);
     addEventListener("appinstalled", () => { window.solidcraftInstall = null; });
+    // The simulation's video (src/video.rs): films a part of the canvas (x, y, width, height as
+    // fractions of it) with the browser's own encoder, MP4 where it can, and downloads it on stop.
+    if (window.MediaRecorder && HTMLCanvasElement.prototype.captureStream) {
+      let live = null;
+      const end = () => { if (live) { clearInterval(live.timer); live.film.stop(); live = null; } };
+      window.solidcraftVideo = {
+        start(x, y, w, h, name) {
+          end();
+          const type = ["video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1.42E01F", "video/mp4", "video/webm;codecs=vp9", "video/webm"]
+            .find((t) => MediaRecorder.isTypeSupported(t));
+          if (!type) throw new Error("this browser can't record video");
+          const canvas = document.getElementById("solidcraft_canvas");
+          const source = canvas.captureStream(30);
+          const seen = document.createElement("video");
+          seen.muted = true;
+          seen.srcObject = source;
+          seen.play().catch(() => {});
+          // Even sides (H.264 needs them), at most 1920 wide.
+          const [cw, ch] = [canvas.width * w, canvas.height * h];
+          const fit = Math.min(1, 1920 / cw, 1080 / ch);
+          const cut = document.createElement("canvas");
+          cut.width = Math.max(2, Math.round((cw * fit) / 2) * 2);
+          cut.height = Math.max(2, Math.round((ch * fit) / 2) * 2);
+          const pen = cut.getContext("2d", { alpha: false });
+          const draw = () => {
+            const [vw, vh] = [seen.videoWidth, seen.videoHeight];
+            if (vw) pen.drawImage(seen, x * vw, y * vh, w * vw, h * vh, 0, 0, cut.width, cut.height);
+          };
+          const film = new MediaRecorder(cut.captureStream(30), { mimeType: type, videoBitsPerSecond: 12e6 });
+          const parts = [];
+          film.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+          film.onstop = () => {
+            source.getTracks().forEach((t) => t.stop());
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(new Blob(parts, { type: type.split(";")[0] }));
+            link.download = name + (type.startsWith("video/mp4") ? ".mp4" : ".webm");
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+          };
+          film.start(1000);
+          live = { film, timer: setInterval(draw, 1000 / 30) };
+        },
+        stop: end,
+      };
+    }
   </script>
 </body>
 </html>

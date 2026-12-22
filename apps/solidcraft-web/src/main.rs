@@ -16,6 +16,8 @@ mod files;
 mod install;
 #[cfg(any(target_arch = "wasm32", test))]
 mod space_mouse;
+#[cfg(target_arch = "wasm32")]
+mod video;
 
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -244,7 +246,9 @@ mod web {
                             files::pick_from_disk(&self.files, Intent::Open);
                         }
                         if ui_kit::button(ui, tr("Add a part or drawing (DXF) to this design…"), ui_kit::Button::Normal)
-                            .on_hover_text(tr("A STEP, 3MF or STL file goes into the design that is open; a DXF or SVG drawing goes onto a plane or face you pick"))
+                            .on_hover_text(tr(
+                                "A STEP, 3MF or STL file goes into the design that is open; a DXF or SVG drawing goes onto a plane or face you pick",
+                            ))
                             .clicked()
                         {
                             files::pick_from_disk(&self.files, Intent::Insert);
@@ -669,6 +673,7 @@ mod web {
                             restore_file: Some(Box::new(move |path: &str| disk::restore(&restorer, path))),
                             download_design: Some(Box::new(files::download)),
                             print_pdf: Some(Box::new(files::print_pdf)),
+                            video: crate::video::service(),
                             browser_files: Some(Box::new(move || shown.panel.set(true))),
                             install_app: Some(crate::install::service(&cc.egui_ctx)),
                             ai_post: Some(Box::new(ai_post)),

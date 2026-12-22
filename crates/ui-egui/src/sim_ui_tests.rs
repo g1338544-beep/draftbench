@@ -149,3 +149,54 @@ fn live_switches_run_the_machines_and_leave_the_design_alone() {
     rest(&mut h.app);
     assert!(!h.app.sim.live.on() && h.app.session.pending_moves.is_empty());
 }
+
+/// Owner: "if the program lacks a command (a long presentation video), make it": Save video (MP4)
+/// plays the job once from its start, tells the host when to film and when to stop, and leaves
+/// the panel as it was.
+#[test]
+fn a_video_films_the_job_played_once() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let mut h = sim("press");
+    let calls: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (started, stopped) = (calls.clone(), calls.clone());
+    h.app.services.video = Some(VideoRecorder {
+        start: Box::new(move |part, name| {
+            assert!(part.iter().all(|x| (0.0..=1.0).contains(x)) && part[2] > 0.1 && part[3] > 0.1, "{part:?}");
+            started.borrow_mut().push(format!("start {name}"));
+            Ok(())
+        }),
+        stop: Box::new(move || {
+            stopped.borrow_mut().push("stop".into());
+            Ok(())
+        }),
+    });
+    h.app.sim.speed = SPEEDS.len() - 1;
+    let name = current(&h.app).unwrap().name.clone();
+    let (looping, folded) = (h.app.sim.looping, h.app.sim.folded);
+    start_video(&mut h.app);
+    h.frames(6);
+    assert_eq!(*calls.borrow(), [format!("start {name}")]);
+    // To the end of the job, whatever a frame's time is here.
+    for _ in 0..4000 {
+        if h.app.sim.video.is_none() {
+            break;
+        }
+        h.frames(1);
+    }
+    assert!(h.app.sim.video.is_none(), "it ends with the job");
+    assert_eq!(*calls.borrow(), [format!("start {name}"), "stop".to_string()]);
+    assert_eq!((h.app.sim.looping, h.app.sim.folded, h.app.sim.playing), (looping, folded, false));
+
+    // Leaving the tab ends a video too; a host that can't record says so.
+    start_video(&mut h.app);
+    h.frames(6);
+    h.app.ui.tab = "MODEL".into();
+    h.frames(2);
+    assert!(h.app.sim.video.is_none() && calls.borrow().last().is_some_and(|c| c == "stop"));
+    h.app.ui.tab = TAB.into();
+    h.app.services.video = Some(VideoRecorder { start: Box::new(|_, _| Err("no".into())), stop: Box::new(|| Ok(())) });
+    start_video(&mut h.app);
+    h.frames(6);
+    assert!(h.app.sim.video.is_none());
+}

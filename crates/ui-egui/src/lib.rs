@@ -377,6 +377,9 @@ pub struct Services {
     /// Open the system's print dialog for a PDF (the browser build: the browser's own, which lists the
     /// printers connected to the computer). None: Print saves the PDF to print from a viewer.
     pub print_pdf: Option<Box<dyn Fn(&[u8]) -> Result<(), String>>>,
+    /// Records a part of the screen as a video file (MP4 where the browser can); None: the host
+    /// has no recorder, and the simulation saves a GIF only.
+    pub video: Option<sim_ui::VideoRecorder>,
     /// Whether a recent design that is not in memory can be brought back by the host (the browser
     /// build remembers files it saved to the disk); None: it can't.
     pub can_restore: Option<Box<dyn Fn(&str) -> bool>>,

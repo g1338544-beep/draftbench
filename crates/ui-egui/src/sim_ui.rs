@@ -30,6 +30,25 @@ const EDIT: f32 = 284.0;
 const ROW: f32 = 18.0;
 const SPEEDS: [f64; 6] = [0.1, 0.25, 0.5, 1.0, 2.0, 4.0];
 
+/// The host's recorder of a part of the window: `start` with where it is (left, top, width and
+/// height as fractions of the window) and the file's name, `stop` ends and saves it.
+pub struct VideoRecorder {
+    pub start: Box<dyn Fn([f32; 4], &str) -> Result<(), String>>,
+    pub stop: Box<dyn Fn() -> Result<(), String>>,
+}
+
+/// A video being made: what the panel goes back to afterwards.
+struct Video {
+    looping: bool,
+    folded: bool,
+    /// When recording began (none: the view is still taking its size), and when the job ended.
+    began: Option<f64>,
+    ended: Option<f64>,
+}
+
+/// Seconds the first and the last picture of a video stay.
+const VIDEO_HOLD: f64 = 1.0;
+
 /// The panel's state.
 pub struct SimUi {
     /// The study shown (its id); none: the design's first.
@@ -53,6 +72,8 @@ pub struct SimUi {
     counters_closed: bool,
     live: live::LiveUi,
     picked: Option<usize>,
+    /// A video being made of the job played once.
+    video: Option<Video>,
     /// The program being edited.
     program: Vec<Value>,
     /// The joints' values the program starts from: (joint, values).
@@ -77,6 +98,7 @@ impl Default for SimUi {
             panel: None,
             report: None,
             laps: 0,
+            video: None,
             counters_closed: false,
             live: live::LiveUi::default(),
             picked: None,
@@ -812,6 +834,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     app.sim.panel = None;
     show_form(app, ctx);
     if app.ui.tab != TAB || app.home.open {
+        // Left while a video was being made: it ends here.
+        stop_video(app);
         if app.sim.saved.is_some() {
             rest(app);
         }
@@ -851,6 +875,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         live::advance(app, ctx);
     } else {
         counters(app, ctx, viewport);
+        film(app, ctx, viewport);
         advance(app, ctx);
     }
 }
@@ -1061,6 +1086,20 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::scenario::publish_target("sim:check", check.rect);
         if check.clicked() {
             make_report(app);
+        }
+        if app.services.video.is_some() {
+            let filming = app.sim.video.is_some();
+            let label = if filming {
+                tr_label("Stop video")
+            } else if narrow {
+                "MP4"
+            } else {
+                tr_label("Save video (MP4)")
+            };
+            let tip = tr_label("Play the job once and save the view as a video, as long as the job is. Set the view and the speed first");
+            if ui_kit::button(ui, label, ui_kit::Button::Small).on_hover_text(tip).clicked() {
+                if filming { stop_video(app) } else { start_video(app) }
+            }
         }
         if ui_kit::button(ui, if narrow { "GIF" } else { tr_label("Save video (GIF)") }, ui_kit::Button::Small)
             .on_hover_text(tr_label("Save video (GIF)"))
@@ -1448,6 +1487,80 @@ fn make_report(app: &mut SolveApp) {
     match app.session.scratch().execute("sim.report", &json!({"study": id})) {
         Ok(r) => (app.sim.report, app.sim.error) = (Some(r), None),
         Err(e) => app.sim.error = Some(e.to_string()),
+    }
+}
+
+/// Plays the job once from its start and records the view as a video.
+fn start_video(app: &mut SolveApp) {
+    app.sim.video = Some(Video { looping: app.sim.looping, folded: app.sim.folded, began: None, ended: None });
+    (app.sim.step, app.sim.playing, app.sim.shown) = (0.0, false, app.sim.shown.or(Some(-1.0)));
+    (app.sim.looping, app.sim.folded, app.sim.laps, app.sim.picked) = (false, true, 0, None);
+}
+
+/// Ends the video and saves it; the panel is as it was.
+fn stop_video(app: &mut SolveApp) {
+    let Some(v) = app.sim.video.take() else { return };
+    (app.sim.looping, app.sim.folded, app.sim.playing) = (v.looping, v.folded, false);
+    if v.began.is_none() {
+        return;
+    }
+    match app.services.video.as_ref().map(|r| (r.stop)()) {
+        Some(Err(e)) => app.set_status(e, true),
+        _ => app.set_status(tr_label("Video saved: see the browser's downloads.").to_string(), false),
+    }
+}
+
+/// The video's next moment: recording starts once the panel is folded and the view has its size,
+/// the job plays once, and the file is saved at its end.
+fn film(app: &mut SolveApp, ctx: &egui::Context, view: Rect) {
+    let Some(v) = app.sim.video.as_ref() else { return };
+    let (now, began, ended) = (ctx.input(|i| i.time), v.began, v.ended);
+    ctx.request_repaint();
+    match (began, ended) {
+        (None, _) => {
+            // The view above the folded panel is known one frame after folding.
+            let window = ctx.content_rect();
+            let settled = app.sim.panel.is_some_and(|p| p.height() < 60.0);
+            if !settled || window.width() < 1.0 || window.height() < 1.0 {
+                return;
+            }
+            let part = [
+                (view.left() - window.left()) / window.width(),
+                (view.top() - window.top()) / window.height(),
+                view.width() / window.width(),
+                view.height() / window.height(),
+            ]
+            .map(|x| x.clamp(0.0, 1.0));
+            let name = current(app).map_or_else(|| "Simulation".to_string(), |m| m.name.clone());
+            match app.services.video.as_ref().map(|r| (r.start)(part, &name)) {
+                Some(Ok(())) => {
+                    if let Some(v) = app.sim.video.as_mut() {
+                        v.began = Some(now);
+                    }
+                }
+                other => {
+                    stop_video(app);
+                    if let Some(Err(e)) = other {
+                        app.set_status(e, true);
+                    }
+                }
+            }
+        }
+        (Some(t), None) => {
+            let last = current(app).map_or(0.0, |m| f64::from(m.steps));
+            if app.sim.step >= last && !app.sim.playing {
+                if let Some(v) = app.sim.video.as_mut() {
+                    v.ended = Some(now);
+                }
+            } else if !app.sim.playing && now - t >= VIDEO_HOLD {
+                app.sim.playing = true;
+            }
+        }
+        (Some(_), Some(t)) => {
+            if now - t >= VIDEO_HOLD {
+                stop_video(app);
+            }
+        }
     }
 }
 
