@@ -3,6 +3,8 @@
 name: Draftbench Windows
 
 on:
+  push:
+    branches: [release/studio-27-windows]
   workflow_dispatch:
 
 permissions:
