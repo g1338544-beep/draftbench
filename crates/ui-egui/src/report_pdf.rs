@@ -714,7 +714,12 @@ fn draw_key(c: &mut String, k: &Key, [x, y, _w, h]: [f64; 4]) {
 
 /// Save a report: the user picks where.
 pub fn save(app: &mut crate::SolveApp, bytes: Vec<u8>, name: &str) {
-    app.pick_save(name, &["pdf"], move |app, path| {
+    save_as(app, bytes, name, "pdf");
+}
+
+/// The same for a file of another kind.
+pub fn save_as(app: &mut crate::SolveApp, bytes: Vec<u8>, name: &str, extension: &str) {
+    app.pick_save(name, &[extension], move |app, path| {
         let Some(path) = path else { return };
         match solidcraft_engine::io::vfs::write(&path, &bytes) {
             Ok(()) => app.set_status(format!("{} {path}", tr_label("Report saved to")), false),

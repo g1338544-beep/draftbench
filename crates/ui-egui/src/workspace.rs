@@ -328,7 +328,7 @@ pub const SECTIONS: &[Section] = &[
         tab: "SIM",
         panel: "STUDY",
         promoted: 4,
-        ids: &["sim.example", "sim.auto", "sim.program", "sim.report", "motion.study", "joint.drive"],
+        ids: &["sim.example", "sim.auto", "sim.program", "sim.report", "sim.live", "motion.study", "joint.drive"],
     },
     Section {
         tab: "SIM",
@@ -337,9 +337,13 @@ pub const SECTIONS: &[Section] = &[
         ids: &[
             "sim.conveyor",
             "sim.gantry",
+            "sim.robot",
             "sim.sensor",
+            "sim.machine",
             "sim.press",
             "sim.mold",
+            "sim.fence",
+            "sim.rack",
             "parts.air_cylinder",
             "parts.feeder",
             "motion.gripper",

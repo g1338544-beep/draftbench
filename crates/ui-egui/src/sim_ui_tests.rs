@@ -68,7 +68,7 @@ fn record_takes_the_pose_as_a_step() {
 /// Every form's defaults make something, and the panel draws with each result.
 #[test]
 fn every_machine_form_makes_its_machine() {
-    for id in ["sim.conveyor", "sim.gantry", "sim.sensor", "sim.press"] {
+    for id in ["sim.conveyor", "sim.gantry", "sim.sensor", "sim.press", "sim.robot", "sim.machine", "sim.fence", "sim.rack"] {
         let mut h = Harness::new();
         h.app.start(id);
         h.frames(2);
@@ -102,4 +102,50 @@ fn models_and_view_buttons_stay_above_the_panel() {
         assert!(layout.drawable.is_positive() && layout.drawable.bottom() <= top, "{mode:?}: {:?} under {top}", layout.drawable);
         assert!(layout.navigation.bottom() <= top, "{mode:?}: {:?} under {top}", layout.navigation);
     }
+}
+
+/// The counters: each part counted once as it passes a sensor, and on through the cycles.
+#[test]
+fn counters_count_the_parts_past_each_sensor() {
+    let h = sim("line");
+    let m = current(&h.app).unwrap();
+    assert_eq!(counted(&h.app, m, 0.0, 0), [("S1".to_string(), 0)]);
+    assert_eq!(counted(&h.app, m, f64::from(m.steps), 0), [("S1".to_string(), 1)]);
+    assert_eq!(counted(&h.app, m, 0.0, 2), [("S1".to_string(), 2)]);
+}
+
+/// A robot's hand led with the pointer keeps its tool upright, and Record makes a step of it.
+#[test]
+fn a_robot_led_by_its_hand_is_recorded_as_a_step() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("sim.robot", json!({})).unwrap();
+    h.app.start("sim.program");
+    h.frames(2);
+    let hand = json!("Robot Hand");
+    let r = h.app.run("joint.reach", json!({"occurrence": hand, "point": [450, 250, 400], "z": [0, 0, 1], "axis": [0, 0, 1]})).unwrap();
+    assert_eq!(r["reached"], true, "{r}");
+    let n = h.app.sim.program.len();
+    record(&mut h.app);
+    assert_eq!(h.app.sim.error, None);
+    assert_eq!(h.app.sim.program.len(), n + 1);
+    assert!(h.app.sim.program[n]["together"].as_array().unwrap().len() >= 4);
+}
+
+/// Live: a switch pressed in the panel runs its conveyor on the screen, and leaving puts the
+/// design back as it was.
+#[test]
+fn live_switches_run_the_machines_and_leave_the_design_alone() {
+    let mut h = sim("line");
+    let doc = h.app.session.doc.clone();
+    h.app.start("sim.live");
+    h.frames(3);
+    assert!(h.app.sim.live.on());
+    let at = crate::scenario::rect_of("sim:live:Infeed").expect("the conveyor's switch is drawn").center();
+    h.call("ui.click", json!({"x": at.x, "y": at.y}));
+    h.frames(30);
+    assert!(!h.app.session.pending_moves.is_empty(), "the parts travel");
+    assert!(std::sync::Arc::ptr_eq(&doc, &h.app.session.doc));
+    rest(&mut h.app);
+    assert!(!h.app.sim.live.on() && h.app.session.pending_moves.is_empty());
 }

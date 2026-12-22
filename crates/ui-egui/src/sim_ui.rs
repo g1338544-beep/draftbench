@@ -19,6 +19,9 @@ use crate::theme::Tokens;
 use crate::ui_kit::{Container, Surface, choice_row, hint_row};
 use crate::{SolveApp, ui_kit};
 
+#[path = "sim_live_ui.rs"]
+mod live;
+
 pub const TAB: &str = "SIM";
 /// The panel's height, and its two side columns.
 const HEIGHT: f32 = 268.0;
@@ -45,6 +48,10 @@ pub struct SimUi {
     /// Where the panel was drawn this frame.
     panel: Option<Rect>,
     report: Option<Value>,
+    /// Whole cycles played since the counters were zeroed.
+    laps: usize,
+    counters_closed: bool,
+    live: live::LiveUi,
     picked: Option<usize>,
     /// The program being edited.
     program: Vec<Value>,
@@ -69,6 +76,9 @@ impl Default for SimUi {
             saved: None,
             panel: None,
             report: None,
+            laps: 0,
+            counters_closed: false,
+            live: live::LiveUi::default(),
             picked: None,
             program: Vec::new(),
             rest: Vec::new(),
@@ -83,6 +93,8 @@ impl Default for SimUi {
 enum Field {
     Num(&'static str, &'static str, &'static str),
     Point(&'static str, &'static str, &'static str),
+    /// Points in a row: `x, y; x, y; …`.
+    Path(&'static str, &'static str, &'static str),
     Text(&'static str, &'static str),
     Choice(&'static str, &'static str, &'static [&'static str]),
 }
@@ -99,13 +111,52 @@ fn fields(command: &str) -> Option<&'static [Field]> {
     use Field::*;
     Some(match command {
         "sim.conveyor" => &[
-            Choice("kind", "Kind", &["belt", "roller", "chain"]),
+            Choice("kind", "Kind", &["belt", "roller", "chain", "curve"]),
             Point("at", "Start (x, y, z)", "0, 0, 200"),
             Choice("direction", "Direction", &["X", "-X", "Y", "-Y"]),
             Num("length", "Length", "600"),
             Num("width", "Width", "120"),
             Num("height", "Height", "200"),
+            Choice("turn", "Curve turns", &["left", "right"]),
             Text("name", "Name"),
+        ],
+        "sim.robot" => &[
+            Point("at", "Foot (x, y, z)", "0, 0, 0"),
+            Choice("facing", "Facing", &["X", "-X", "Y", "-Y"]),
+            Num("reach", "Reach", "900"),
+            Num("part_width", "Part width", "50"),
+            Num("part_height", "Part height", "40"),
+            Text("name", "Name"),
+        ],
+        "sim.machine" => &[
+            Point("at", "Front, on the floor (x, y, z)", "560, 0, 0"),
+            Choice("facing", "Door looks", &["-X", "X", "Y", "-Y"]),
+            Num("width", "Width", "640"),
+            Num("depth", "Depth", "520"),
+            Num("height", "Height", "900"),
+            Text("name", "Name"),
+        ],
+        "sim.fence" => &[
+            Path("points", "Corners (x, y; x, y; …)", "-450, -340; -450, 340"),
+            Num("height", "Height", "1000"),
+            Num("floor", "Floor height", "0"),
+            Text("name", "Name"),
+        ],
+        "sim.rack" => &[
+            Point("at", "First corner (x, y, z)", "-1000, 800, 0"),
+            Choice("along", "Along", &["X", "Y"]),
+            Num("columns", "Columns", "4"),
+            Num("levels", "Levels", "4"),
+            Num("cell_width", "Cell width", "200"),
+            Num("cell_height", "Cell height", "180"),
+            Num("depth", "Depth", "200"),
+            Text("name", "Name"),
+        ],
+        // Only asked when a robot does the job (`start`).
+        "sim.auto" => &[
+            Point("place", "Place point (x, y, z)", "0, 480, 340"),
+            Point("step", "Next part this much further (x, y, z)", "0, 0, 0"),
+            Num("speed", "Speed (mm/s)", "220"),
         ],
         "sim.gantry" => &[
             Point("pick", "Pick point (x, y, z)", "0, 0, 240"),
@@ -136,7 +187,7 @@ fn fields(command: &str) -> Option<&'static [Field]> {
             Num("wall", "Wall thickness", "2.5"),
             Text("name", "Name"),
         ],
-        "sim.example" => &[Choice("kind", "Example", &["line", "press", "mold"])],
+        "sim.example" => &[Choice("kind", "Example", &["line", "cell", "press", "mold"])],
         _ => return None,
     })
 }
@@ -147,6 +198,10 @@ fn choice_name(v: &str) -> &'static str {
         "belt" => tr_label("Belt"),
         "roller" => tr_label("Rollers"),
         "chain" => tr_label("Chain"),
+        "curve" => tr_label("Curve, rollers"),
+        "left" => tr_label("Left"),
+        "right" => tr_label("Right"),
+        "cell" => tr_label("Robot cell with a machine"),
         "line" => tr_label("Conveyor, sensor and gripper"),
         "press" => tr_label("Stamping press"),
         "mold" => tr_label("Injection mold"),
@@ -161,12 +216,14 @@ fn choice_name(v: &str) -> &'static str {
 /// `start(id)` for the SIM tab's commands: opens their form or the panel. True when it was one.
 pub fn start(app: &mut SolveApp, id: &str) -> bool {
     rest(app);
-    if let Some(f) = fields(id) {
+    let joints = &app.session.doc.assembly.joints;
+    let robot = joints.iter().any(|j| j.name.ends_with(" J6")) && !joints.iter().any(|j| j.name.ends_with(" Travel"));
+    if let Some(f) = fields(id).filter(|_| id != "sim.auto" || robot) {
         let command = solidcraft_engine::find_command(id).map_or("sim.example", |c| c.id);
         let text = f
             .iter()
             .map(|f| match f {
-                Field::Num(_, _, d) | Field::Point(_, _, d) => (*d).to_string(),
+                Field::Num(_, _, d) | Field::Point(_, _, d) | Field::Path(_, _, d) => (*d).to_string(),
                 _ => String::new(),
             })
             .collect();
@@ -177,6 +234,9 @@ pub fn start(app: &mut SolveApp, id: &str) -> bool {
     } else if id == "sim.report" {
         app.sim.folded = false;
         make_report(app);
+    } else if id == "sim.live" {
+        app.sim.folded = false;
+        live::open(app);
     } else if id == "sim.auto" {
         app.sim.folded = false;
         match app.run(id, json!({})) {
@@ -209,6 +269,20 @@ fn form_params(f: &Form) -> Result<Value, String> {
                 if v.len() != 3 {
                     return Err(format!("{}: {}", tr_label(label), tr_label("type three numbers: x, y, z")));
                 }
+                // No step: the parts leave on the conveyor.
+                if *k != "step" || v.iter().any(|x| *x != 0.0) {
+                    p.insert((*k).into(), json!(v));
+                }
+            }
+            Field::Path(k, label, _) => {
+                let v: Vec<Vec<f64>> = text
+                    .split(';')
+                    .filter(|x| !x.trim().is_empty())
+                    .map(|x| x.split([',', ' ']).filter(|x| !x.is_empty()).map_while(|x| x.parse().ok()).collect())
+                    .collect();
+                if v.len() < 2 || v.iter().any(|x| x.len() != 2) {
+                    return Err(format!("{}: {}", tr_label(label), tr_label("type two or more points: x, y; x, y")));
+                }
                 p.insert((*k).into(), json!(v));
             }
             Field::Text(k, _) if !text.is_empty() => {
@@ -232,7 +306,7 @@ fn show_form(app: &mut SolveApp, ctx: &egui::Context) {
             let (Some(text), Some(pick)) = (f.text.get_mut(i), f.pick.get_mut(i)) else { continue };
             let top = ui.cursor().top();
             match field {
-                Field::Num(_, label, d) | Field::Point(_, label, d) => go |= hint_row(ui, tr_label(label), text, d),
+                Field::Num(_, label, d) | Field::Point(_, label, d) | Field::Path(_, label, d) => go |= hint_row(ui, tr_label(label), text, d),
                 Field::Text(_, label) => go |= hint_row(ui, tr_label(label), text, ""),
                 Field::Choice(_, label, list) => {
                     let names: Vec<&str> = list.iter().map(|v| choice_name(v)).collect();
@@ -255,6 +329,9 @@ fn show_form(app: &mut SolveApp, ctx: &egui::Context) {
                 if let Some(id) = r.get("study").and_then(Value::as_u64) {
                     open(app, id);
                 }
+                if f.command == "sim.example" {
+                    look_in(app, r["name"].as_str().map_or("", |n| if n == "Robot cell" { "cell" } else { "" }));
+                }
                 // A machine's many bodies stay folded in the Browser until they are wanted.
                 crate::browser::fold_components(app, true);
                 app.fit_view();
@@ -265,6 +342,13 @@ fn show_form(app: &mut SolveApp, ctx: &egui::Context) {
     }
     if !closed {
         app.sim.form = Some(f);
+    }
+}
+
+/// The robot cell is seen from its open side.
+fn look_in(app: &mut SolveApp, kind: &str) {
+    if kind == "cell" {
+        (app.cam.yaw, app.cam.pitch) = (2.5, 0.62);
     }
 }
 
@@ -279,6 +363,7 @@ fn current(app: &SolveApp) -> Option<&MotionStudy> {
 fn open(app: &mut SolveApp, id: u64) {
     rest(app);
     app.sim.study = Some(id);
+    app.sim.laps = 0;
     app.sim.step = 0.0;
     app.sim.picked = None;
     app.sim.report = None;
@@ -299,6 +384,7 @@ pub fn rest(app: &mut SolveApp) {
     app.sim.playing = false;
     app.sim.shown = None;
     app.sim.player = None;
+    app.sim.live.stop();
     if let Some((moves, visibility)) = app.sim.saved.take() {
         app.session.pending_moves = moves;
         app.session.visibility = visibility;
@@ -307,6 +393,20 @@ pub fn rest(app: &mut SolveApp) {
 }
 
 /// Shows the study at its step.
+/// Shows the design as copy `player` stands.
+fn display(app: &mut SolveApp, player: &Session, mut moves: BTreeMap<u64, Mat>) {
+    for o in &player.doc.occurrences {
+        if app.session.doc.occurrences.iter().any(|b| b.id == o.id && b.transform != o.transform) {
+            moves.insert(o.id, o.transform);
+        }
+    }
+    app.session.pending_moves = moves;
+    app.session.visibility.hidden_occurrences = player.visibility.hidden_occurrences.clone();
+    // The joints' marks would cover the machine while it runs.
+    app.session.visibility.hidden_joints = app.session.doc.assembly.joints.iter().map(|j| j.id).collect();
+    app.session.revision += 1;
+}
+
 fn pose(app: &mut SolveApp) {
     let Some(m) = current(app).cloned() else { return };
     let step = app.sim.step.clamp(0.0, f64::from(m.steps));
@@ -322,17 +422,7 @@ fn pose(app: &mut SolveApp) {
     player.visibility.hidden_occurrences = base.hidden_occurrences;
     match player.execute("motion.play", &json!({"study": m.id, "step": step, "quiet": true})) {
         Ok(_) => {
-            let mut moves = base_moves;
-            for o in &player.doc.occurrences {
-                if app.session.doc.occurrences.iter().any(|b| b.id == o.id && b.transform != o.transform) {
-                    moves.insert(o.id, o.transform);
-                }
-            }
-            app.session.pending_moves = moves;
-            app.session.visibility.hidden_occurrences = player.visibility.hidden_occurrences.clone();
-            // The joints' marks would cover the machine while it runs.
-            app.session.visibility.hidden_joints = app.session.doc.assembly.joints.iter().map(|j| j.id).collect();
-            app.session.revision += 1;
+            display(app, &player, base_moves);
         }
         Err(e) => {
             app.sim.error = Some(e.to_string());
@@ -425,8 +515,9 @@ fn record(app: &mut SolveApp) {
 }
 
 /// The kinds of step, by the key that makes one.
-const KINDS: [(&str, &str); 9] = [
+const KINDS: [(&str, &str); 11] = [
     ("move", "Move a joint"),
+    ("reach", "Robot goes to"),
     ("convey", "Conveyor moves parts"),
     ("pick", "Pick: the part goes with"),
     ("release", "Release the part"),
@@ -435,16 +526,19 @@ const KINDS: [(&str, &str); 9] = [
     ("hide", "Hide a part"),
     ("wait", "Wait"),
     ("together", "At the same time"),
+    ("sequence", "One after another"),
 ];
 
 fn kind_of(v: &Value) -> usize {
-    KINDS.iter().position(|(k, _)| v.get(*k).is_some()).unwrap_or(7)
+    KINDS.iter().position(|(k, _)| v.get(*k).is_some()).unwrap_or(8)
 }
 
 struct Names {
     joints: Vec<String>,
     parts: Vec<String>,
     sensors: Vec<String>,
+    /// The robots' hands.
+    hands: Vec<String>,
 }
 
 fn names(app: &SolveApp) -> Names {
@@ -453,6 +547,14 @@ fn names(app: &SolveApp) -> Names {
         joints: doc.assembly.joints.iter().filter(|j| !j.kind.dofs().is_empty()).map(|j| j.name.clone()).collect(),
         parts: doc.occurrences.iter().filter(|o| o.parent == 0).map(|o| o.name.clone()).collect(),
         sensors: doc.assembly.sensors.iter().map(|x| x.name.clone()).collect(),
+        hands: doc
+            .assembly
+            .joints
+            .iter()
+            .filter(|j| j.name.ends_with(" J6"))
+            .filter_map(|j| doc.occurrences.iter().find(|o| o.id == j.b.occurrence))
+            .map(|o| o.name.clone())
+            .collect(),
     }
 }
 
@@ -461,6 +563,8 @@ fn blank_step(kind: usize, n: &Names) -> Value {
     match KINDS.get(kind).map_or("wait", |k| k.0) {
         "move" => json!({"move": joint, "to": 10, "time": 1.0}),
         "convey" => json!({"convey": part, "along": [1, 0, 0], "distance": 100, "speed": 200}),
+        "reach" => json!({"reach": n.hands.first().cloned().unwrap_or(part), "to": [500, 0, 300], "time": 1.0}),
+        "sequence" => json!({"sequence": [{"wait": 0.5}, {"wait": 0.5}]}),
         "pick" => json!({"pick": part, "by": n.parts.last().cloned().unwrap_or_default()}),
         "release" => json!({"release": part}),
         "swap" => json!({"swap": [part, n.parts.last().cloned().unwrap_or_default()]}),
@@ -510,15 +614,30 @@ fn number_row(ui: &mut egui::Ui, label: &str, id: egui::Id, v: &mut Value) -> bo
     false
 }
 
+/// A point typed as `x, y, z`; true when it changed.
+fn point_row(ui: &mut egui::Ui, label: &str, id: egui::Id, v: &mut Value) -> bool {
+    let now = v.as_array().into_iter().flatten().map(shown).collect::<Vec<_>>().join(", ");
+    let mut text = json!(now);
+    if !number_row(ui, label, id, &mut text) {
+        return false;
+    }
+    let p: Vec<f64> = text.as_str().unwrap_or_default().split([',', ' ']).filter(|x| !x.is_empty()).map_while(|x| x.parse().ok()).collect();
+    if p.len() != 3 {
+        return false;
+    }
+    *v = json!(p);
+    true
+}
+
 const WAYS: [(&str, [i64; 3]); 6] =
     [("+X", [1, 0, 0]), ("-X", [-1, 0, 0]), ("+Y", [0, 1, 0]), ("-Y", [0, -1, 0]), ("+Z", [0, 0, 1]), ("-Z", [0, 0, -1])];
 
 /// The rows of one step; true when something in it changed.
-fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str, inner: bool) -> bool {
+fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str) -> bool {
     let mut changed = false;
     let was = kind_of(v);
     let mut kind = was;
-    let kinds: Vec<&str> = KINDS.iter().take(if inner { 8 } else { 9 }).map(|k| tr_label(k.1)).collect();
+    let kinds: Vec<&str> = KINDS.iter().map(|k| tr_label(k.1)).collect();
     choice_row(ui, tr_label("Does"), &format!("{id}_kind"), &mut kind, &kinds);
     if kind != was {
         let name = v.get("name").cloned();
@@ -537,6 +656,43 @@ fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str, inner: bool)
                 v["time"] = json!(1.0);
             }
             changed |= number_row(ui, "Time (s)", key("time"), &mut v["time"]);
+        }
+        "reach" => {
+            changed |= pick_row(ui, "Hand", &format!("{id}_hand"), &mut v["reach"], if n.hands.is_empty() { &n.parts } else { &n.hands });
+            let mut over = usize::from(v["to"].is_object());
+            let before = over;
+            choice_row(ui, tr_label("Goes to"), &format!("{id}_goal"), &mut over, &[tr_label("A point"), tr_label("Over a part")]);
+            if over != before {
+                v["to"] = if over == 1 { json!({"over": n.parts.last()}) } else { json!([500, 0, 300]) };
+                return true;
+            }
+            if over == 1 {
+                changed |= pick_row(ui, "Part", &format!("{id}_over"), &mut v["to"]["over"], &n.parts);
+            } else {
+                changed |= point_row(ui, "Point (x, y, z)", key("to"), &mut v["to"]);
+            }
+            for (k, label, first) in [("up", "Higher by (mm)", 0.0), ("turn", "Turn the hand (°)", 0.0), ("time", "Time (s)", 1.0)] {
+                if v.get(k).is_none_or(Value::is_null) {
+                    v[k] = json!(first);
+                }
+                changed |= number_row(ui, label, key(k), &mut v[k]);
+            }
+            let mut line = usize::from(v["line"] == json!(true));
+            let was = line;
+            choice_row(ui, tr_label("Way"), &format!("{id}_line"), &mut line, &[tr_label("The quick way"), tr_label("Straight line")]);
+            if line != was {
+                v["line"] = json!(line == 1);
+                changed = true;
+            }
+        }
+        "convey" if v.get("round").is_some_and(|x| !x.is_null()) => {
+            changed |= pick_row(ui, "Part", &format!("{id}_part"), &mut v["convey"], &n.parts);
+            changed |= number_row(ui, "Round by (°)", key("angle"), &mut v["angle"]);
+            let k = if v.get("time").is_some_and(|x| !x.is_null()) { "time" } else { "speed" };
+            if v.get(k).is_none() {
+                v[k] = json!(200);
+            }
+            changed |= number_row(ui, if k == "time" { "Time (s)" } else { "Speed (mm/s)" }, key(k), &mut v[k]);
         }
         "convey" => {
             let many = v["convey"].as_array().map_or(1, Vec::len);
@@ -596,12 +752,12 @@ fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str, inner: bool)
             }
         }
         k @ ("release" | "show" | "hide") => changed |= pick_row(ui, "Part", &format!("{id}_part"), &mut v[k], &n.parts),
-        "together" => {
+        k @ ("together" | "sequence") => {
             let mut gone = None;
-            if let Some(list) = v["together"].as_array_mut() {
+            if let Some(list) = v[k].as_array_mut() {
                 for (i, x) in list.iter_mut().enumerate() {
                     ui_kit::divider(ui, &format!("{id}_{i}"));
-                    changed |= step_form(ui, n, x, &format!("{id}_{i}"), true);
+                    changed |= step_form(ui, n, x, &format!("{id}_{i}"));
                     if ui_kit::button(ui, tr_label("Remove"), ui_kit::Button::Small).clicked() {
                         gone = Some(i);
                     }
@@ -610,7 +766,13 @@ fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str, inner: bool)
                     list.remove(i);
                     changed = true;
                 }
-                if ui_kit::button(ui, tr_label("+ One more at the same time"), ui_kit::Button::Small).clicked() {
+                if ui_kit::button(
+                    ui,
+                    tr_label(if k == "together" { "+ One more at the same time" } else { "+ One more after it" }),
+                    ui_kit::Button::Small,
+                )
+                .clicked()
+                {
                     list.push(blank_step(0, n));
                     changed = true;
                 }
@@ -685,7 +847,69 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
             contents(app, ui, size);
         });
     });
-    advance(app, ctx);
+    if app.sim.live.on() {
+        live::advance(app, ctx);
+    } else {
+        counters(app, ctx, viewport);
+        advance(app, ctx);
+    }
+}
+
+/// What each sensor has counted by step `step` after `laps` whole cycles: (sensor, parts).
+fn counted(app: &SolveApp, m: &MotionStudy, step: f64, laps: usize) -> Vec<(String, usize)> {
+    let count = |lamp: Option<u64>| {
+        let ranges = m.shown.iter().find(|x| Some(x.occurrence) == lamp).map(|x| x.ranges.as_slice()).unwrap_or_default();
+        // Each time it comes on: ranges that touch are one part.
+        let mut starts: Vec<f64> = Vec::new();
+        let mut end = f64::NEG_INFINITY;
+        for (a, b) in ranges {
+            if *a > end + 1e-6 {
+                starts.push(*a);
+            }
+            end = end.max(*b);
+        }
+        laps * starts.len() + starts.iter().filter(|a| **a <= step).count()
+    };
+    app.session.doc.assembly.sensors.iter().map(|x| (x.name.clone(), count(x.lamp))).collect()
+}
+
+/// The counters over the view while a job with sensors plays: parts past each sensor, cycles
+/// done, and what that makes an hour.
+fn counters(app: &mut SolveApp, ctx: &egui::Context, viewport: Rect) {
+    let Some(m) = current(app).filter(|m| m.shown.len() + m.carries.len() > 0 && m.rate > 0.0) else { return };
+    let (step, laps) = (app.sim.step, app.sim.laps);
+    let mut rows = counted(app, m, step, laps);
+    if rows.is_empty() {
+        return;
+    }
+    let most = m.steps.max(1);
+    let each = counted(app, m, f64::from(most), 0).iter().map(|x| x.1).max().unwrap_or(0);
+    rows.push((tr_label("Cycles done").to_string(), laps));
+    rows.push((tr_label("Parts per hour").to_string(), (3600.0 * m.rate / f64::from(most) * each as f64).round() as usize));
+    let t = Tokens::get();
+    let host = Container::new(ctx, Surface::Palette);
+    let at = viewport.min + vec2(8.0, 8.0);
+    host.area(egui::Id::new("sc_sim_counters")).order(egui::Order::Middle).fixed_pos(at).constrain(false).show(ctx, |ui| {
+        host.frame(ctx, t.panel, crate::frame::Side::Left).inner_margin(6.0).show(ui, |ui| {
+            ui.set_width(186.0);
+            ui.horizontal(|ui| {
+                let fold = ui_kit::compact_button(ui, if app.sim.counters_closed { "+" } else { "-" }, tr_label("Fold the counters"), true, false);
+                if fold.clicked() {
+                    app.sim.counters_closed = !app.sim.counters_closed;
+                }
+                ui.label(egui::RichText::new(tr_label("Counters")).font(crate::fonts::semibold(t.font_label)).color(t.text));
+            });
+            if app.sim.counters_closed {
+                return;
+            }
+            for (name, n) in rows {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+                let p = ui.painter();
+                p.text(pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(t.font_label), t.text);
+                p.text(pos2(r.right() - 4.0, r.center().y), Align2::RIGHT_CENTER, n.to_string(), crate::fonts::semibold(t.font_label), t.accent);
+            }
+        });
+    });
 }
 
 fn advance(app: &mut SolveApp, ctx: &egui::Context) {
@@ -694,6 +918,7 @@ fn advance(app: &mut SolveApp, ctx: &egui::Context) {
         let dt = f64::from(ctx.input(|i| i.stable_dt).min(0.1));
         app.sim.step += dt * rate * SPEEDS.get(app.sim.speed).copied().unwrap_or(1.0);
         if app.sim.step >= steps {
+            app.sim.laps += 1;
             if app.sim.looping {
                 app.sim.step = 0.0;
             } else {
@@ -710,6 +935,10 @@ fn advance(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 fn contents(app: &mut SolveApp, ui: &mut egui::Ui, size: egui::Vec2) {
+    if app.sim.live.on() {
+        live::contents(app, ui, size);
+        return;
+    }
     transport(app, ui);
     if app.sim.folded {
         return;
@@ -719,14 +948,15 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, size: egui::Vec2) {
         ui.vertical_centered(|ui| {
             ui.label(tr_label("No simulation yet: open an example to see how it works, or make your own."));
             ui.horizontal(|ui| {
-                ui.add_space((size.x - 560.0).max(0.0) / 2.0);
-                for kind in ["line", "press", "mold"] {
+                ui.add_space((size.x - 720.0).max(0.0) / 2.0);
+                for kind in ["line", "cell", "press", "mold"] {
                     if ui_kit::button(ui, choice_name(kind), ui_kit::Button::Normal).clicked() {
                         match app.run("sim.example", json!({"kind": kind})) {
                             Ok(r) => {
                                 if let Some(id) = r["study"].as_u64() {
                                     open(app, id);
                                 }
+                                look_in(app, kind);
                                 crate::browser::fold_components(app, true);
                                 app.fit_view();
                             }
@@ -788,6 +1018,7 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
         let step = app.sim.step;
         if ui_kit::compact_button(ui, "⏮", tr_label("To the start"), true, false).clicked() {
             (app.sim.step, app.sim.playing, app.sim.shown) = (0.0, false, app.sim.shown.or(Some(-1.0)));
+            app.sim.laps = 0;
         }
         if ui_kit::compact_button(ui, "◀", tr_label("Step before"), true, false).clicked() {
             app.sim.step = edges.iter().copied().filter(|e| *e < step - 0.5).fold(0.0, f64::max);
@@ -818,6 +1049,12 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
                 .clicked()
         {
             record(app);
+        }
+        if ui_kit::button(ui, tr_label("Live / PLC"), ui_kit::Button::Small)
+            .on_hover_text(tr_label("Work every machine by its own switch, or from a PLC"))
+            .clicked()
+        {
+            live::open(app);
         }
         let check = ui_kit::button(ui, tr_label(if narrow { "Check" } else { "Check & cycle time" }), ui_kit::Button::Small)
             .on_hover_text(tr_label("Check & cycle time"));
@@ -929,7 +1166,7 @@ fn say(name: &str) -> String {
     {
         return tr_label("Conveyor brings {part}; sensor {sensor} stops it").replace("{part}", part).replace("{sensor}", sensor);
     }
-    for (head, tail) in [("Hold ", ""), ("Let go of ", "")] {
+    for (head, tail) in [("Hold ", ""), ("Let go of ", ""), ("The table holds ", ""), ("The table lets go of ", "")] {
         if let Some(part) = name.strip_prefix(head).and_then(|x| x.strip_suffix(tail)) {
             let key = format!("{head}{{part}}{tail}");
             return tr_label(&key).replace("{part}", part);
@@ -960,10 +1197,27 @@ fn lanes(app: &SolveApp, m: &MotionStudy, t: &Tokens) -> Vec<Lane> {
     if !hits.is_empty() {
         out.push(Lane { name: tr_label("Collisions").to_string(), bars: hits, keys: Vec::new() });
     }
+    // A robot's joints all move at once: one row for the arm.
+    let mut arms: BTreeMap<String, Vec<(f64, f64, Color32)>> = BTreeMap::new();
     for k in &m.keys {
         let joint = doc.assembly.joints.iter().find(|j| j.id == k.joint).map_or_else(String::new, |j| j.name.clone());
         let bars = k.points.windows(2).filter(|w| (w[1].1 - w[0].1).abs() > 1e-9).map(|w| (w[0].0, w[1].0, t.accent)).collect();
+        if let Some(robot) = joint.rsplit_once(" J").filter(|x| x.1.parse::<u8>().is_ok()).map(|x| x.0.to_string()) {
+            arms.entry(robot).or_default().extend::<Vec<_>>(bars);
+            continue;
+        }
         out.push(Lane { name: joint, bars, keys: k.points.iter().map(|p| p.0).collect() });
+    }
+    for (name, mut bars) in arms {
+        bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut whole: Vec<(f64, f64, Color32)> = Vec::new();
+        for b in bars {
+            match whole.last_mut().filter(|w| b.0 <= w.1 + 1e-6) {
+                Some(w) => w.1 = w.1.max(b.1),
+                None => whole.push(b),
+            }
+        }
+        out.insert(0, Lane { name, bars: whole, keys: Vec::new() });
     }
     let mut parts: Vec<u64> = m.carries.iter().map(|c| c.part).collect();
     parts.dedup();
@@ -1119,7 +1373,7 @@ fn side(app: &mut SolveApp, ui: &mut egui::Ui, m: &MotionStudy) {
         } else {
             ui.data_mut(|d| d.insert_temp(id, (was, name)));
         }
-        changed |= step_form(ui, &n, v, &format!("sim_step_{i}"), false);
+        changed |= step_form(ui, &n, v, &format!("sim_step_{i}"));
         if changed {
             rebuild(app, program);
         }

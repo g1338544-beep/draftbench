@@ -69,8 +69,14 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
         return;
     }
     let at = apply_point(&joints::occurrence_world(&app.session.doc, d.occurrence), d.local);
-    let params =
+    let mut params =
         json!({"occurrence": d.occurrence, "at": [at.x, at.y, at.z], "point": [target.x, target.y, target.z], "quiet": true, "continuous": true});
+    // A robot's hand keeps its tool pointing as it does while it is led.
+    if app.session.doc.assembly.joints.iter().any(|j| j.b.occurrence == d.occurrence && j.name.ends_with(" J6")) {
+        let z = solidcraft_engine::doc::apply_vector(&joints::occurrence_world(&app.session.doc, d.occurrence), Vec3::Z);
+        params["axis"] = json!([z.x, z.y, z.z]);
+        params["z"] = json!([z.x, z.y, z.z]);
+    }
     // One undo step for the whole drag: the first frame's, kept on top while the others run (not
     // truncated by depth, which a full history would make lose its oldest steps frame by frame).
     let own = if d.pushed { app.session.undo.pop() } else { None };
