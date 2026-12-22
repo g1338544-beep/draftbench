@@ -14,6 +14,7 @@ pub mod crash;
 pub mod frames;
 pub mod fuzz;
 pub mod licences;
+pub mod modbus;
 pub mod occurrences;
 pub mod params;
 pub mod product_scene;
@@ -33,6 +34,7 @@ use serde_json::Value;
 use solidcraft_doc::{Document, Model, ModelState};
 use solidcraft_geom::Vec3;
 
+pub use cmd::motion::sim::live as sim_live;
 pub use cmd::{CommandInfo, CommandSpec, auto_operation, command_specs, extrude_reach, find_command};
 pub use solidcraft_doc as doc;
 pub use solidcraft_doc::Visibility;
