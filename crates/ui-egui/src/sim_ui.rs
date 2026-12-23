@@ -390,6 +390,11 @@ fn show_form(app: &mut SolveApp, ctx: &egui::Context) {
                 // A machine's many bodies stay folded in the Browser until they are wanted.
                 crate::browser::fold_components(app, true);
                 app.fit_view();
+                // Made to be watched: it plays at once, over nothing selected.
+                if matches!(f.command, "sim.forming" | "sim.filling") {
+                    app.session.selection.clear();
+                    app.sim.playing = true;
+                }
                 return;
             }
             Err(e) => f.error = Some(e),
