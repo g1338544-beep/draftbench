@@ -41,7 +41,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          bring, down, close, lift, across, set down, open, back, for every part. → study, seconds",
     ),
     CommandSpec::new("sim.example", "Simulation Example", example).at("SOLID", "SIM").icon("sim_example").params(
-        "kind?: line|cell|press|mold|weld|check (weld: a welding jig, check: a checking fixture; cell: a robot loads a machine and sends the parts out round a curved conveyor; default line: parts come on a conveyor, a sensor stops them, a gripper moves them to a second conveyor); \
+        "kind?: line|cell|press|mold|weld|check|bend|cut|cylinder|spring (weld: a welding jig, check: a checking fixture; bend: a bracket on a press brake; cut: a plate pierced and blanked; cylinder, spring: cut open to look inside; cell: a robot loads a machine and sends the parts out round a curved conveyor; default line: parts come on a conveyor, a sensor stops them, a gripper moves them to a second conveyor); \
          count?: 1…6 parts (line, default 3). → study",
     ),
 ];
@@ -573,7 +573,8 @@ fn example_steps(s: &mut Session, p: &Value) -> Result<Value> {
         "cell" => return super::sim_cell::example(s, p),
         "weld" => return super::sim_jigs::weld_steps(s, &json!({})),
         "check" => return super::sim_jigs::check_steps(s, &json!({})),
-        _ => return Err(bad(cmd, "`kind` is line, cell, press, mold, weld or check")),
+        k @ ("bend" | "cut" | "cylinder" | "spring") => return super::sim_shop::example(s, k),
+        _ => return Err(bad(cmd, "`kind` is line, cell, press, mold, weld, check, bend, cut, cylinder or spring")),
     }
     let n = num(p, "count", 3.0, 1.0..=6.0, cmd)? as usize;
     // Two conveyors side by side, 200 over the floor; the pick is over the middle of the first.

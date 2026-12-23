@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use solidcraft_doc::motion::{MotionStudy, Work, WorkKind};
+use solidcraft_doc::sheet_bending::Bending;
+use solidcraft_doc::sheet_cutting::Cutting;
 use solidcraft_doc::sheet_forming::{Filling, Forming, Shown};
 use solidcraft_doc::{Mat, apply_point, apply_vector, joints, mat_inverse, mold};
 use solidcraft_geom::{Aabb3, Mesh, Vec3};
@@ -41,6 +43,8 @@ pub struct Made {
 pub enum What {
     Form(Forming),
     Fill(Filling),
+    Bend(Bending),
+    Cut(Cutting),
 }
 
 /// Most of them kept.
@@ -113,6 +117,8 @@ pub struct WorkView {
     pub sparks: Vec<(Vec3, Vec3, [u8; 3])>,
     /// The steel in a cut, drawn thick: each a piece of line.
     pub seams: Vec<(Vec3, Vec3, [u8; 3])>,
+    /// The springs already among the parts, wire and all.
+    pub coils: Vec<u64>,
     /// Arcs burning: where.
     pub arcs: Vec<Vec3>,
     pub legend: Option<Legend>,
@@ -138,7 +144,7 @@ fn thinned(v: f32, limit: f32) -> f32 {
     if v < 0.0 { 0.5 - 0.5 * v / limit.max(1e-3) } else { 0.5 - 0.5 * v / 0.2 }
 }
 
-fn mixed(a: [u8; 3], b: [u8; 3], f: f32) -> [u8; 3] {
+pub(super) fn mixed(a: [u8; 3], b: [u8; 3], f: f32) -> [u8; 3] {
     [0, 1, 2].map(|k| (f32::from(a[k]) + (f32::from(b[k]) - f32::from(a[k])) * f.clamp(0.0, 1.0)) as u8)
 }
 
@@ -153,6 +159,8 @@ pub fn made(s: &Session, part: u64, kind: &WorkKind) -> std::result::Result<Arc<
     // How far one step draws changes nothing of the draw itself.
     let kind = match kind.clone() {
         WorkKind::Form { way, material, .. } => WorkKind::Form { way, material, start: 0.0, depth: 1.0, tools: false },
+        WorkKind::Bend { material, up, back, .. } => WorkKind::Bend { material, nth: 0, up, back },
+        WorkKind::Cut { material, up, back, .. } => WorkKind::Cut { material, station: 0, up, back },
         k => k,
     };
     let same = |m: &Made| m.kind == kind && m.meshes.len() == meshes.len() && m.meshes.iter().zip(&meshes).all(|(a, b)| Arc::ptr_eq(a, b));
@@ -175,7 +183,15 @@ pub fn made(s: &Session, part: u64, kind: &WorkKind) -> std::result::Result<Arc<
                 .ok_or_else(|| format!("unknown sheet material `{material}`"))
                 .and_then(|m| Forming::new(&whole, *way, m))
                 .map(What::Form),
-            WorkKind::Weld { .. } | WorkKind::Check { .. } => Err("nothing to work out".to_string()),
+            WorkKind::Bend { material, .. } => mold::sheet_material(material)
+                .ok_or_else(|| format!("unknown sheet material `{material}`"))
+                .and_then(|m| Bending::new(&whole, m))
+                .map(What::Bend),
+            WorkKind::Cut { material, up, back, .. } => mold::sheet_material(material)
+                .ok_or_else(|| format!("unknown sheet material `{material}`"))
+                .and_then(|m| Cutting::new(&whole, *up, *back, m))
+                .map(What::Cut),
+            WorkKind::Weld { .. } | WorkKind::Check { .. } | WorkKind::Air { .. } => Err("nothing to work out".to_string()),
             WorkKind::Fill { gate, material } => mold::mold_material(material)
                 .ok_or_else(|| format!("unknown material `{material}` (see mold.materials)"))
                 .and_then(|m| Filling::new(&whole, *gate, m))
@@ -373,12 +389,27 @@ pub fn show(s: &mut Session, m: &MotionStudy, step: f64) {
                     });
                 }
             }
+            (What::Bend(b), WorkKind::Bend { material, nth, up, back }) => {
+                let more = mine.last().is_some_and(|l| step < l.from);
+                let stroke = super::sim_shop::Stroke { q: done, after: if more { 0.0 } else { f64::from(since) }, time: (w.to - w.from) / rate, begun: step >= w.from };
+                if super::sim_shop::bend(&mut view, b, (material, *nth), (*up, *back), &stroke, own, &pose) {
+                    hide.push(part);
+                }
+            }
+            (What::Cut(c), WorkKind::Cut { station, .. }) => {
+                let more = mine.last().is_some_and(|l| step < l.from);
+                let stroke = super::sim_shop::Stroke { q: done, after: if more { 0.0 } else { f64::from(since) }, time: (w.to - w.from) / rate, begun: step >= w.from };
+                if super::sim_shop::cut(&mut view, c, *station, &stroke, own, &pose) {
+                    hide.push(part);
+                }
+            }
             _ => {}
         }
         // The tools in front of it are seen through from a little before to a little after.
         let early = ((w.from - step) / rate) as f32;
         let see = (1.0 - (early.max(0.0) / 0.4)).min(1.0 - (since - 1.0).max(0.0) / 0.5).clamp(0.0, 1.0);
-        if !w.solid && !matches!(w.kind, WorkKind::Form { tools: true, .. }) && see > 0.0 && !box_.is_empty() {
+        let own_tools = matches!(w.kind, WorkKind::Form { tools: true, .. } | WorkKind::Bend { .. } | WorkKind::Cut { .. });
+        if !w.solid && !own_tools && see > 0.0 && !box_.is_empty() {
             // Whatever stands close enough to hide it from any side: the ram over a sheet and the
             // platens of a mold as much as the die itself.
             let d = (box_.max - box_.min).len();
@@ -398,6 +429,17 @@ pub fn show(s: &mut Session, m: &MotionStudy, step: f64) {
     for (i, w) in welds.iter().enumerate().filter(|(_, w)| step >= w.from && super::motion::sim::is_shown(m, w.part, step)) {
         weld(s, &mut view, w, (i + 1, welds.len()), step, rate);
     }
+    // Every cylinder as its last stroke left it.
+    for (i, w) in m.works.iter().enumerate() {
+        let WorkKind::Air { cylinder, out } = &w.kind else { continue };
+        let of = |x: &Work| x.part == w.part && matches!(x.kind, WorkKind::Air { .. });
+        let later = m.works.iter().skip(i + 1).any(|x| of(x) && x.from <= step);
+        let first = !m.works.iter().take(i).any(of);
+        if !later && (step >= w.from || first) {
+            let on = (step >= w.from).then_some(*out);
+            super::sim_shop::air(s, &mut view, w, cylinder, on, step, rate);
+        }
+    }
     for w in m.works.iter().filter(|w| step >= w.from) {
         if let WorkKind::Check { points } = &w.kind {
             let gone = m.carries.iter().any(|c| c.part == w.part && c.from >= w.to - 1e-6 && step > c.from);
@@ -415,7 +457,7 @@ pub fn show(s: &mut Session, m: &MotionStudy, step: f64) {
     s.revision += 1;
 }
 
-fn rows(list: Vec<(&str, String)>) -> Vec<(String, String)> {
+pub(super) fn rows(list: Vec<(&str, String)>) -> Vec<(String, String)> {
     list.into_iter().map(|(a, b)| (a.to_string(), b)).collect()
 }
 
@@ -555,7 +597,7 @@ fn checked(view: &mut WorkView, points: &[solidcraft_doc::motion::CheckPoint], s
 }
 
 /// Puts a part's surface into the view at its pose; the box it takes.
-fn place(view: &mut WorkView, shown: Shown, colours: Vec<[u8; 3]>, pose: &Mat) -> Aabb3 {
+pub(super) fn place(view: &mut WorkView, shown: Shown, colours: Vec<[u8; 3]>, pose: &Mat) -> Aabb3 {
     let mut mesh = Mesh { triangles: shown.triangles, ..Default::default() };
     mesh.positions = shown.positions.iter().map(|p| apply_point(pose, *p)).collect();
     mesh.normals = shown.normals.iter().map(|n| apply_vector(pose, *n)).collect();
@@ -577,7 +619,7 @@ fn own_colour(s: &Session, part: u64) -> [u8; 3] {
 }
 
 /// The part named, as a component of its own placed in the design.
-fn part_of(s: &mut Session, p: &Value, cmd: &str) -> Result<u64> {
+pub(super) fn part_of(s: &mut Session, p: &Value, cmd: &str) -> Result<u64> {
     if let Some(c) = p.get("component").filter(|v| !v.is_null()) {
         let id = super::joints::occurrence_id(s, Some(c), cmd)?;
         if s.doc.occurrences.iter().any(|o| o.id == id && o.parent == 0) && !meshes(s, id).is_empty() {

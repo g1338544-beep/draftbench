@@ -6,13 +6,14 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use solidcraft_doc::motion::{Carry, CarryBy, CheckPoint, MotionStudy, Shown, SimSensor, StudyKey, StudyMark, Work, WorkKind};
+use solidcraft_doc::motion::{Carry, CarryBy, CheckPoint, Cylinder, MotionStudy, Shown, SimSensor, StudyKey, StudyMark, Work, WorkKind};
 use solidcraft_doc::{IDENTITY, Mat, joints, mat_inverse, mat_mul};
 use solidcraft_geom::{Mesh, Vec3};
 
 use super::{analysis, bad, drive_with_contact, joint_id, keyed, next_id, str_, study_index, value, values_at, vec3};
 use crate::cmd::CommandSpec;
 use crate::cmd::joints::occurrence_id;
+use crate::cmd::sim_work::What;
 use crate::{Result, Session};
 
 #[path = "sim_arm.rs"]
@@ -53,6 +54,10 @@ pub static COMMANDS: &[CommandSpec] = &[
          on the fixture, how far the part is `toward`; flush: `at` on the fixture, `toward` over the part: how much higher the part is; hole: `at` \
          its middle, `toward` its axis, nominal: the pin's diameter that must go in), gauge?: component (goes from point to point), tip?: [x,y,z], \
          each?: s a point (default 1)} | \
+         {bend: part (the finished bent sheet part: shown flat until its first bend), nth?: 1… (which bend, in the order they are made; default the \
+         next), material?, time?: s (default 4)} | {cut: part (a flat sheet part), station: pierce|blank, material?, time?: s (default 2)} | \
+         {air: component (a cylinder's barrel), cylinder: {rod, at, axis, bore, shaft, piston, stroke, room, ports, mpa, spring?: {id, rate, free, \
+         solid}} (as sim.actuator makes it), out: bool, time?: s} | \
          {wait: s} | {together: [steps]} (start at the same time) | {sequence: [steps]} (one after another, inside a together); name?; study?: id|name (replace that one); rate?: steps per second \
          (default 20). → study, steps, seconds, marks: [{name, from, to}] (seconds)",
     ),
@@ -331,14 +336,19 @@ impl Build {
             let [part] = parts[..] else { return Err(bad(CMD, "`check` takes one part")) };
             return self.check(part, v, t);
         }
-        for key in ["form", "fill"] {
+        if let Some(p) = v.get("air") {
+            let parts = self.parts(p)?;
+            let [part] = parts[..] else { return Err(bad(CMD, "`air` takes one cylinder")) };
+            return self.air(part, v, t);
+        }
+        for key in ["form", "fill", "bend", "cut"] {
             if let Some(p) = v.get(key) {
                 let parts = self.parts(p)?;
                 let [part] = parts[..] else { return Err(bad(CMD, format!("`{key}` takes one part"))) };
                 return self.work(key, part, v, t);
             }
         }
-        Err(bad(CMD, "a step is one of move, reach, convey, pick, release, swap, show, hide, form, fill, weld, check, wait, together or sequence"))
+        Err(bad(CMD, "a step is one of move, reach, convey, pick, release, swap, show, hide, form, fill, bend, cut, weld, check, air, wait, together or sequence"))
     }
 
     /// A tool sent through points (world) with the times it takes to each, from where it is.
@@ -500,7 +510,30 @@ impl Build {
         Ok((end, format!("Check {}", self.name(part))))
     }
 
-    /// A part formed or filled during the step.
+    /// Air let into a cylinder while its rod is moved.
+    fn air(&mut self, part: u64, v: &Value, t: f64) -> Result<(f64, String)> {
+        let mut c = v.get("cylinder").cloned().unwrap_or_default();
+        c["rod"] = json!(occurrence_id(&self.at, c.get("rod"), CMD)?);
+        let cylinder: Cylinder = serde_json::from_value(c).map_err(|e| bad(CMD, format!("`cylinder`: {e}")))?;
+        let size = |x: f64, most: f64| x.is_finite() && (0.0..=most).contains(&x);
+        let place = |p: Vec3| p.is_finite() && p.len() < 1e6;
+        let fine = size(cylinder.bore, 1000.0)
+            && size(cylinder.shaft, cylinder.bore)
+            && [cylinder.piston, cylinder.stroke, cylinder.room].iter().all(|x| size(*x, 1e5))
+            && size(cylinder.mpa, 100.0)
+            && [cylinder.at, cylinder.ports[0], cylinder.ports[1]].into_iter().all(place)
+            && (cylinder.axis.len() - 1.0).abs() < 1e-3
+            && cylinder.spring.as_ref().is_none_or(|s| size(s.rate, 1e6) && size(s.free, 1e5) && size(s.solid, s.free));
+        if !fine {
+            return Err(bad(CMD, "`cylinder` has a size that can't be"));
+        }
+        let out = v.get("out").and_then(Value::as_bool).unwrap_or(true);
+        let time = seconds(v.get("time"), "time")?.unwrap_or(1.0).max(1.0 / RATE);
+        self.works.push(Work { part, from: t, to: t + time, kind: WorkKind::Air { cylinder: Box::new(cylinder), out }, solid: true });
+        Ok((t + time, format!("{} {}", self.name(part), if out { "out" } else { "in" })))
+    }
+
+    /// A part formed, filled, bent or cut during the step.
     fn work(&mut self, key: &str, part: u64, v: &Value, t: f64) -> Result<(f64, String)> {
         let back = mat_inverse(&self.now(part)).ok_or_else(|| bad(CMD, "the part's placement"))?;
         let given = |k: &str| match v.get(k) {
@@ -516,14 +549,44 @@ impl Build {
                 Some(x) => x.as_f64().filter(|x| *x > 0.0 && *x <= 1.0).ok_or_else(|| bad(CMD, "`depth` is how far it is drawn: over 0, up to 1"))?,
             };
             WorkKind::Form { way, material: material("spcc"), start, depth, tools: v.get("tools").and_then(Value::as_bool).unwrap_or(false) }
+        } else if key == "bend" || key == "cut" {
+            let (up, back) = (solidcraft_doc::apply_vector(&back, Vec3::Z), solidcraft_doc::apply_vector(&back, Vec3::Y));
+            if key == "cut" {
+                let station = match str_(v, "station").unwrap_or("blank") {
+                    "pierce" => 0,
+                    "blank" => 1,
+                    _ => return Err(bad(CMD, "`station` is pierce or blank")),
+                };
+                WorkKind::Cut { material: material("spcc"), station, up, back }
+            } else {
+                let done = self.works.iter().filter(|w| w.part == part && matches!(w.kind, WorkKind::Bend { .. })).count();
+                let nth = match v.get("nth") {
+                    None | Some(Value::Null) => done,
+                    Some(x) => x.as_u64().and_then(|x| (x as usize).checked_sub(1)).ok_or_else(|| bad(CMD, "`nth` counts the bends from 1"))?,
+                };
+                WorkKind::Bend { material: material("spcc"), nth, up, back }
+            }
         } else {
             WorkKind::Fill { gate: given("gate")?.map(|g| solidcraft_doc::apply_point(&back, g)), material: material("pp") }
         };
         // Worked out now, so a part it can't be done to is refused here and not while it plays.
-        crate::cmd::sim_work::made(&self.at, part, &kind).map_err(|e| bad(CMD, e))?;
-        let time = seconds(v.get("time"), "time")?.unwrap_or(if key == "form" { 1.5 } else { 3.0 }).max(1.0 / RATE);
+        let made = crate::cmd::sim_work::made(&self.at, part, &kind).map_err(|e| bad(CMD, e))?;
+        match (&*made, &kind) {
+            (What::Bend(b), WorkKind::Bend { nth, .. }) if *nth >= b.bends.len() => {
+                return Err(bad(CMD, format!("{} has only {} bends", self.name(part), b.bends.len())));
+            }
+            (What::Cut(c), WorkKind::Cut { station: 0, .. }) if !c.pierces() => return Err(bad(CMD, format!("{} has no holes to pierce", self.name(part)))),
+            _ => {}
+        }
+        let (first, word) = match key {
+            "form" => (1.5, "Form"),
+            "bend" => (4.0, "Bend"),
+            "cut" => (2.0, "Cut"),
+            _ => (3.0, "Fill"),
+        };
+        let time = seconds(v.get("time"), "time")?.unwrap_or(first).max(1.0 / RATE);
         self.works.push(Work { part, from: t, to: t + time, kind, solid: v.get("solid").and_then(Value::as_bool).unwrap_or(false) });
-        Ok((t + time, format!("{} {}", if key == "form" { "Form" } else { "Fill" }, self.name(part))))
+        Ok((t + time, format!("{word} {}", self.name(part))))
     }
 
     fn show(&mut self, part: u64, t: f64, on: bool) {

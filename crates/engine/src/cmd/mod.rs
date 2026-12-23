@@ -48,6 +48,7 @@ pub mod motion_kit;
 pub mod sim_cell;
 pub mod sim_jigs;
 pub mod sim_kit;
+pub mod sim_shop;
 pub mod sim_mover;
 pub mod sim_present;
 pub mod sim_work;
@@ -321,6 +322,7 @@ pub fn command_specs() -> Vec<&'static CommandSpec> {
     v.extend(sim_present::COMMANDS.iter());
     v.extend(sim_work::COMMANDS.iter());
     v.extend(sim_jigs::COMMANDS.iter());
+    v.extend(sim_shop::COMMANDS.iter());
     v.extend(config::COMMANDS.iter());
     v.extend(parts::COMMANDS.iter());
     v.extend(parts_files::COMMANDS.iter());
