@@ -571,6 +571,12 @@ fn build_scene(
             sc.meshes.push(SceneMesh { mesh: Arc::new(mesh), color: p.body, face_colors, opacity: 1.0 });
         }
     }
+    for (a, b, c) in s.work_view.iter().flat_map(|w| &w.sparks) {
+        sc.lines.push(SceneLine { points: vec![*a, *b], color: Rgb(c[0], c[1], c[2]), width: 1.6, on_top: false });
+    }
+    for (a, b, c) in s.work_view.iter().flat_map(|w| &w.seams) {
+        sc.lines.push(SceneLine { points: vec![*a, *b], color: Rgb(c[0], c[1], c[2]), width: 5.0, on_top: false });
+    }
     // Springs, each a coil between its parts where they are now (owner: they were missing from
     // exported animations).
     for sp in s.doc.assembly.springs.iter().take(500) {
