@@ -174,7 +174,9 @@ pub(crate) fn read_ply(bytes: &[u8], name: &str) -> Result<MeshObject> {
                 text = *f == "ascii";
                 little = *f != "binary_big_endian";
             }
-            ["element", n, c] => elements.push((n.to_string(), c.parse().ok().filter(|c| *c <= MAX_ITEMS).ok_or_else(|| bad("bad PLY count"))?, Vec::new())),
+            ["element", n, c] => {
+                elements.push((n.to_string(), c.parse().ok().filter(|c| *c <= MAX_ITEMS).ok_or_else(|| bad("bad PLY count"))?, Vec::new()))
+            }
             ["property", rest @ ..] => {
                 let p = match rest {
                     ["list", c, t, n] => Ty::named(c).zip(Ty::named(t)).map(|(c, t)| Prop { name: n.to_string(), ty: t, list: Some(c) }),
@@ -380,7 +382,14 @@ mod tests {
 
     #[test]
     fn broken_files_are_refused() {
-        for (s, f) in [("", "a.ply"), ("ply\nend_header\n", "a.ply"), ("OFF\n9 9 9\n", "a.off"), ("OFF\n1 1 0\n0 0 0\n3 0 1 2\n", "a.off"), ("<amf>", "a.amf"), ("", "a.amf")] {
+        for (s, f) in [
+            ("", "a.ply"),
+            ("ply\nend_header\n", "a.ply"),
+            ("OFF\n9 9 9\n", "a.off"),
+            ("OFF\n1 1 0\n0 0 0\n3 0 1 2\n", "a.off"),
+            ("<amf>", "a.amf"),
+            ("", "a.amf"),
+        ] {
             assert!(mesh_import_feature(s.as_bytes(), f).is_err(), "{f}: {s}");
         }
         for n in 0..OFF.len() {

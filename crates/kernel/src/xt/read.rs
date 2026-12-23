@@ -206,10 +206,16 @@ impl Net {
     fn clamped_u(self) -> Net {
         let w = self.rows.first().map_or(0, Vec::len);
         let cols: Vec<Spl> = (0..w)
-            .map(|j| Spl { deg: self.deg[0], knots: self.knots[0].clone(), ctrl: self.rows.iter().filter_map(|r| r.get(j).copied()).collect() }.clamped())
+            .map(|j| {
+                Spl { deg: self.deg[0], knots: self.knots[0].clone(), ctrl: self.rows.iter().filter_map(|r| r.get(j).copied()).collect() }.clamped()
+            })
             .collect();
         let (Some(k), Some(n)) = (cols.first().map(|c| c.knots.clone()), cols.first().map(|c| c.ctrl.len())) else { return self };
-        Net { deg: self.deg, knots: [k, self.knots[1].clone()], rows: (0..n).map(|i| cols.iter().filter_map(|c| c.ctrl.get(i).copied()).collect()).collect() }
+        Net {
+            deg: self.deg,
+            knots: [k, self.knots[1].clone()],
+            rows: (0..n).map(|i| cols.iter().filter_map(|c| c.ctrl.get(i).copied()).collect()).collect(),
+        }
     }
     fn clamped(self) -> Net {
         self.clamped_u().flipped().clamped_u().flipped()
@@ -311,7 +317,11 @@ impl Cv {
                 if a == b { o.add(format!("CIRCLE('',#{f},{})", r(*a))) } else { o.add(format!("ELLIPSE('',#{f},{},{})", r(*a), r(*b))) }
             }
             Cv::Spline(s) => {
-                let pts: Vec<String> = s.ctrl.iter().map(|c| format!("#{}", o.point(if c[3].abs() > 1e-300 { [c[0] / c[3], c[1] / c[3], c[2] / c[3]] } else { [c[0], c[1], c[2]] }))).collect();
+                let pts: Vec<String> = s
+                    .ctrl
+                    .iter()
+                    .map(|c| format!("#{}", o.point(if c[3].abs() > 1e-300 { [c[0] / c[3], c[1] / c[3], c[2] / c[3]] } else { [c[0], c[1], c[2]] })))
+                    .collect();
                 let (m, k) = knot_text(&s.knots);
                 let w: Vec<f64> = s.ctrl.iter().map(|c| c[3]).collect();
                 if even(&w) {
@@ -589,7 +599,8 @@ impl<'a> Tr<'a> {
         let n = self.need(nurbs, "B-spline")?;
         let deg = n.f("degree").filter(|d| (1.0..=64.0).contains(d)).ok_or("bad B-spline degree")? as usize;
         let dim = n.f("vertex_dim").filter(|d| (2.0..=4.0).contains(d)).ok_or("bad B-spline dimension")? as usize;
-        let ctrl: Option<Vec<[f64; 4]>> = self.need(n.ptr("bspline_vertices"), "B-spline vertices")?.all("vertices").chunks_exact(dim).map(data).collect();
+        let ctrl: Option<Vec<[f64; 4]>> =
+            self.need(n.ptr("bspline_vertices"), "B-spline vertices")?.all("vertices").chunks_exact(dim).map(data).collect();
         let ctrl = ctrl.ok_or("bad B-spline vertices")?;
         let knots = self.knots(n.ptr("knots"), n.ptr("knot_mult"))?;
         if ctrl.len() <= deg || knots.len() != ctrl.len() + deg + 1 || ctrl.iter().flatten().any(|x| !x.is_finite()) {
@@ -770,7 +781,13 @@ impl<'a> Tr<'a> {
                 let dim = int("vertex_dim", 4.0)?;
                 let pts = self.need(b.ptr("bspline_vertices"), "B-surface vertices")?.all("vertices");
                 let (ku, kv) = (self.knots(b.ptr("u_knots"), b.ptr("u_knot_mult"))?, self.knots(b.ptr("v_knots"), b.ptr("v_knot_mult"))?);
-                if dim < 3 || nu.checked_mul(nv).and_then(|k| k.checked_mul(dim)) != Some(pts.len()) || ku.len() != nu + du + 1 || kv.len() != nv + dv + 1 || nu <= du || nv <= dv {
+                if dim < 3
+                    || nu.checked_mul(nv).and_then(|k| k.checked_mul(dim)) != Some(pts.len())
+                    || ku.len() != nu + du + 1
+                    || kv.len() != nv + dv + 1
+                    || nu <= du
+                    || nv <= dv
+                {
                     return Err("B-surface whose knots and vertices do not match".into());
                 }
                 let mut rows = Vec::with_capacity(nu);
@@ -946,7 +963,9 @@ impl<'a> Tr<'a> {
         let fins: Vec<&Node> = self.chain(n.ptr("halfedge"), "other").into_iter().filter_map(|f| self.n(f)).collect();
         // A fin ends at its vertex: the forward one at the edge's end, the backward one at its start.
         let end = |plus: bool| fins.iter().filter(|f| f.plus() == plus).map(|f| f.ptr("vertex")).find(|v| *v != 0);
-        let back = |plus: bool| fins.iter().filter(|f| f.plus() == plus).filter_map(|f| self.n(f.ptr("backward"))).map(|f| f.ptr("vertex")).find(|v| *v != 0);
+        let back = |plus: bool| {
+            fins.iter().filter(|f| f.plus() == plus).filter_map(|f| self.n(f.ptr("backward"))).map(|f| f.ptr("vertex")).find(|v| *v != 0)
+        };
         let (start, stop) = (end(false).or_else(|| back(true)), end(true).or_else(|| back(false)));
         // A tolerant edge has no curve of its own; its fins do.
         let mut from_fin = None;
@@ -1030,7 +1049,10 @@ impl<'a> Tr<'a> {
         let id = self.write_surface(&s, &extent)?;
         let mut bounds = Vec::new();
         for l in &loops {
-            let oes: Vec<String> = l.iter().map(|(e, d)| format!("#{}", self.o.add(format!("ORIENTED_EDGE('',*,*,#{},{})", e.id, if *d { ".T." } else { ".F." })))).collect();
+            let oes: Vec<String> = l
+                .iter()
+                .map(|(e, d)| format!("#{}", self.o.add(format!("ORIENTED_EDGE('',*,*,#{},{})", e.id, if *d { ".T." } else { ".F." }))))
+                .collect();
             bounds.push(self.bound(&oes, back));
         }
         if bounds.is_empty() {
@@ -1278,7 +1300,8 @@ fn write_net(o: &mut Out, n: &Net) -> u64 {
     let [du, dv] = n.deg;
     let rows = rows.join(",");
     if even(&w) {
-        return o.add(format!("B_SPLINE_SURFACE_WITH_KNOTS('',{du},{dv},({rows}),.UNSPECIFIED.,.F.,.F.,.F.,({mu}),({mv}),({ku}),({kv}),.UNSPECIFIED.)"));
+        return o
+            .add(format!("B_SPLINE_SURFACE_WITH_KNOTS('',{du},{dv},({rows}),.UNSPECIFIED.,.F.,.F.,.F.,({mu}),({mv}),({ku}),({kv}),.UNSPECIFIED.)"));
     }
     let w: Vec<String> = n.rows.iter().map(|row| format!("({})", row.iter().map(|c| r(c[3])).collect::<Vec<_>>().join(","))).collect();
     o.add(format!(

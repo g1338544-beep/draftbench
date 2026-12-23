@@ -906,5 +906,5 @@ mod msaa_tests {
 fn all_files() -> Vec<String> {
     let designs = [io::DESIGN_EXT, io::SOLIDCRAFT_DESIGN_EXT, io::LEGACY_DESIGN_EXT, "json"].map(str::to_string);
     let cad = io::CAD_FILE_EXTS.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]);
-    designs.into_iter().chain(cad).chain(["FCStd".to_string(), "CATPart".to_string()]).collect()
+    designs.into_iter().chain(cad).collect()
 }

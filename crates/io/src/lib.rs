@@ -257,10 +257,11 @@ pub fn step_import_feature_named(bytes: &[u8], file: &str, names: StepNames) -> 
     })
 }
 
-/// Every CAD and mesh file extension that opens (lower case), the common ones first.
-pub const CAD_FILE_EXTS: [&str; 25] = [
+/// Every CAD and mesh file extension that opens, the common ones first; last the mixed-case
+/// spellings two programs use (Linux file dialogs match case).
+pub const CAD_FILE_EXTS: [&str; 27] = [
     "step", "stp", "igs", "iges", "x_t", "x_b", "xmt_txt", "xmt_bin", "sldprt", "prt", "ipt", "f3d", "catpart", "sat", "sab", "fcstd", "3dm", "3mf", "stl", "obj", "glb",
-    "gltf", "ply", "off", "amf",
+    "gltf", "ply", "off", "amf", "FCStd", "CATPart",
 ];
 
 /// Is this a mesh file we import (`.3mf`, `.stl`, `.obj`, `.glb`, `.gltf`, `.ply`, `.off`, `.amf`,

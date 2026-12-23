@@ -243,7 +243,9 @@ fn as_spline(s: &S, id: u64) -> Result<Bar> {
         _ => {
             let sp = spline(s, e, false)?;
             match (sp.pts.first(), sp.knots.first(), sp.deg.first()) {
-                (Some(pts), Some(k), Some(d)) => Ok(Bar { deg: *d, knots: k.clone(), pts: weighted(pts, sp.weights.as_ref().and_then(|w| w.first())) }),
+                (Some(pts), Some(k), Some(d)) => {
+                    Ok(Bar { deg: *d, knots: k.clone(), pts: weighted(pts, sp.weights.as_ref().and_then(|w| w.first())) })
+                }
                 _ => Err(fail("empty curve")),
             }
         }
@@ -506,7 +508,9 @@ fn faces(s: &S, shell: u64, edges: &mut HashMap<u64, Ends>) -> Result<Vec<Face>>
                     ends.push(v);
                 }
             }
-            near.extend(as_spline(s, ed.curve).ok().filter(|_| s.e(ed.curve).is_ok_and(|c| c.name() != "LINE")).into_iter().flat_map(|b| b.pts).map(|p| p.0));
+            near.extend(
+                as_spline(s, ed.curve).ok().filter(|_| s.e(ed.curve).is_ok_and(|c| c.name() != "LINE")).into_iter().flat_map(|b| b.pts).map(|p| p.0),
+            );
         }
         let mut tips = Vec::new();
         if seamless(s, surface) {
@@ -526,7 +530,16 @@ fn faces(s: &S, shell: u64, edges: &mut HashMap<u64, Ends>) -> Result<Vec<Face>>
 }
 
 /// One body: `shells` of a solid (the outer one first), or of a surface body.
-fn body(w: &mut W, s: &S, b: usize, name: &str, shells: &[u64], solid: bool, colors: &HashMap<u64, [f32; 3]>, colour: Option<[f32; 3]>) -> Result<()> {
+fn body(
+    w: &mut W,
+    s: &S,
+    b: usize,
+    name: &str,
+    shells: &[u64],
+    solid: bool,
+    colors: &HashMap<u64, [f32; 3]>,
+    colour: Option<[f32; 3]>,
+) -> Result<()> {
     w.set(b, "res_size", &[1000.0]);
     w.set(b, "res_linear", &[1e-8]);
     w.set(b, "state", &[1.0]);
@@ -570,7 +583,9 @@ fn body(w: &mut W, s: &S, b: usize, name: &str, shells: &[u64], solid: bool, col
         let back = if solid { w.node(13, 0)? } else { front };
         w.ptr(back, "body", b);
         if solid {
-            let r = if k == 0 { regions[0] } else {
+            let r = if k == 0 {
+                regions[0]
+            } else {
                 let r = void(w, b'V')?;
                 regions.push(r);
                 r

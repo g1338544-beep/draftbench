@@ -155,7 +155,13 @@ impl Rd<'_> {
     fn take<const N: usize>(&mut self) -> R<[u8; N]> {
         let s = self.b.get(self.at..self.at + N).and_then(|s| <[u8; N]>::try_from(s).ok()).ok_or(SHORT)?;
         self.at += N;
-        Ok(if self.enc == Enc::Little { let mut s = s; s.reverse(); s } else { s })
+        Ok(if self.enc == Enc::Little {
+            let mut s = s;
+            s.reverse();
+            s
+        } else {
+            s
+        })
     }
     fn left(&self) -> usize {
         self.b.len().saturating_sub(self.at)
@@ -177,9 +183,9 @@ impl Rd<'_> {
             self.at += 1;
         }
         let s = self.b.get(a..self.at).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or("");
-        let x = s.parse::<f64>().map_err(|_| {
-            if self.at >= self.b.len() { SHORT.to_string() } else { format!("unreadable number in the Parasolid file at byte {a}") }
-        })?;
+        let x = s
+            .parse::<f64>()
+            .map_err(|_| if self.at >= self.b.len() { SHORT.to_string() } else { format!("unreadable number in the Parasolid file at byte {a}") })?;
         if self.peek() == Some(b' ') {
             self.at += 1;
         }
@@ -273,7 +279,13 @@ impl Rd<'_> {
             b'n' | b'w' if text => out.push(self.num()?),
             b'n' | b'w' => {
                 let x = self.short()?;
-                out.push(if ty == b'n' && x == NULL_INT { f64::NAN } else if ty == b'w' { f64::from(x as u16) } else { f64::from(x) });
+                out.push(if ty == b'n' && x == NULL_INT {
+                    f64::NAN
+                } else if ty == b'w' {
+                    f64::from(x as u16)
+                } else {
+                    f64::from(x)
+                });
             }
             b'd' | b't' if text => out.push(self.num()?),
             b'd' | b't' => {
