@@ -374,6 +374,7 @@ pub(super) fn clone_assembly(
             // The copy keeps the joints' motion; the parts carried in the original are not in it.
             item.carries.clear();
             item.shown.clear();
+            item.works.clear();
             item.program.clear();
             for key in &mut item.keys {
                 key.joint = *joints.get(&key.joint).ok_or_else(|| invalid("missing copied study joint"))?;

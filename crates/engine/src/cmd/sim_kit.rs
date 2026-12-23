@@ -26,7 +26,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("sim.press", "Stamping Press", press).at("SOLID", "SIM").icon("sim_press").params(
         "at?: [x,y,z] (middle of the die's top face; default the origin); length?, width?: mm (the blank, default 120 × 90); depth?: mm (how deep the cup is \
          drawn, default 25); thickness?: mm (default 2); name?; program?: bool (default true: also its working cycle). Makes the bed, the \
-         die, the ram with its punch, the ejector pad, the blank and the drawn part. → ram, pad (joints), blank, formed, study",
+         die, the ram with its punch, the ejector pad and the sheet part it draws. → ram, pad (joints), formed, study",
     ),
     CommandSpec::new("sim.mold", "Injection Mold Cycle", mold).at("SOLID", "SIM").icon("sim_mold").params(
         "at?: [x,y,z] (middle of the parting face; default the origin); diameter?: mm (the cup, default 60); depth?: mm (default 40); wall?: mm (default \
@@ -395,7 +395,6 @@ fn press_steps(s: &mut Session, p: &Value) -> Result<Value> {
             Part::rod(q(0.0, 0.0, -die - 55.0), Vec3::Z, 20.0, 55.0 + die - depth - t - 12.0, STEEL),
         ],
     )?;
-    make(s, &c("Blank"), &[boxed(l / 2.0, w / 2.0, 0.0, t, "#d9dee5")])?;
     make(s, &c("Formed"), &[boxed(l / 2.0, w / 2.0, 0.0, t, "#8fd0ff"), boxed(cx, cy, -depth, 0.0, "#8fd0ff")])?;
     // The cup is one hollow piece.
     s.execute("component.activate", &json!({"component": c("Formed")}))?;
@@ -413,19 +412,21 @@ fn press_steps(s: &mut Session, p: &Value) -> Result<Value> {
     let (jr, jp) = (c("Ram stroke"), c("Ejector"));
     slider(s, &jr, &c("Bed"), &c("Ram"), q(0.0, 0.0, up), -Vec3::Z, stroke)?;
     slider(s, &jp, &c("Bed"), &c("Pad"), q(0.0, 0.0, -depth), Vec3::Z, depth + 3.0)?;
-    let mut out = json!({"name": name, "ram": jr, "pad": jp, "blank": c("Blank"), "formed": c("Formed"), "stroke": stroke});
+    let mut out = json!({"name": name, "ram": jr, "pad": jp, "formed": c("Formed"), "stroke": stroke});
     if p.get("program").and_then(Value::as_bool).unwrap_or(true) {
         // The blank waits beside the die: it is brought in from there.
         let away = bx + l / 2.0 + 60.0;
-        let id = s.doc.find_component(&c("Blank")).and_then(|x| s.doc.occurrence_of(x)).map(|o| o.id);
+        let id = s.doc.find_component(&c("Formed")).and_then(|x| s.doc.occurrence_of(x)).map(|o| o.id);
         if let Some(o) = s.doc_mut().occurrences.iter_mut().find(|o| Some(o.id) == id) {
             o.transform[3][0] -= away;
         }
         let steps = json!([
-            {"name": "Feed the blank", "convey": c("Blank"), "along": [1, 0, 0], "distance": away, "time": 1.2},
+            {"name": "Feed the blank", "convey": c("Formed"), "along": [1, 0, 0], "distance": away, "time": 1.2},
             {"name": "Ram down to the sheet", "move": jr, "to": open, "time": 0.7},
-            {"name": "Draw the cup", "swap": [c("Blank"), c("Formed")]},
-            {"name": "Press to the bottom", "move": jr, "to": stroke, "time": 0.8},
+            {"name": "Draw the cup", "together": [
+                {"move": jr, "to": stroke, "time": 1.8},
+                {"form": c("Formed"), "punch": [0, 0, -1], "time": 1.8},
+            ]},
             {"name": "Hold the pressure", "wait": 0.4},
             {"name": "Ram up", "move": jr, "to": 0, "time": 0.9},
             {"name": "Ejector takes the part", "pick": c("Formed"), "by": c("Pad")},
@@ -536,13 +537,13 @@ fn mold_steps(s: &mut Session, p: &Value) -> Result<Value> {
     slider(s, &js, &c("Cavity"), &c("Slide"), q(mid, 0.0, half), Vec3::Z, lift)?;
     let mut out = json!({"name": name, "clamp": jc, "ejector": je, "slide": js, "part": c("Part"), "open": open});
     if p.get("program").and_then(Value::as_bool).unwrap_or(true) {
+        let gate = q(depth, 0.0, 0.0);
         let steps = json!([
             {"name": "Open, ready", "together": [{"move": jc, "to": open, "time": 0.1}, {"move": js, "to": lift, "time": 0.1}]},
             {"name": "Close the mold", "move": jc, "to": 0, "time": 1.4},
             {"name": "Slide in", "move": js, "to": 0, "time": 0.5},
-            {"name": "Inject the plastic", "wait": 0.8},
-            {"name": "The part fills", "show": c("Part")},
-            {"name": "Cool down", "wait": 1.0},
+            {"name": "Inject the plastic", "fill": c("Part"), "gate": [gate.x, gate.y, gate.z], "time": 2.5},
+            {"name": "Cool down", "wait": 1.6},
             {"name": "Slide out", "move": js, "to": lift, "time": 0.5},
             {"name": "The part stays on the core", "pick": c("Part"), "by": c("Core")},
             {"name": "Open the mold", "move": jc, "to": open, "time": 1.4},
@@ -802,15 +803,13 @@ mod tests {
             assert_eq!(rep["clear"], true, "{kind}: {rep}");
             assert!(rep["seconds"].as_f64().unwrap() > 4.0);
         }
-        // Blank before the draw, cup after it.
+        // One sheet, drawn while the ram goes down.
         let mut s = Session::default();
         let r = run(&mut s, "sim.press", json!({}));
         let m = s.doc.assembly.studies[0].clone();
-        let occ = |n: &str| s.doc.occurrence_of(s.doc.find_component(r[n].as_str().unwrap()).unwrap()).unwrap().id;
-        use crate::cmd::motion::sim::is_shown;
-        assert!(is_shown(&m, occ("blank"), 0.0) && !is_shown(&m, occ("formed"), 0.0));
-        let end = f64::from(m.steps);
-        assert!(!is_shown(&m, occ("blank"), end) && is_shown(&m, occ("formed"), end));
+        let part = s.doc.occurrence_of(s.doc.find_component(r["formed"].as_str().unwrap()).unwrap()).unwrap().id;
+        assert_eq!(m.works.len(), 1);
+        assert_eq!(m.works[0].part, part);
     }
 
     #[test]

@@ -693,6 +693,7 @@ fn play(s: &mut Session, p: &Value) -> Result<Value> {
     let before = positions(s);
     let (mut out, sol) = drive_with_contact(s, &want, &keyed(&m))?;
     sim::place_carried(s, &m, step.clamp(0.0, f64::from(m.steps)));
+    super::sim_work::show(s, &m, step.clamp(0.0, f64::from(m.steps)));
     let after = positions(s);
     let moved: Vec<&(String, Mat)> = moved(&before, &after).collect();
     out["moved"] = json!(!moved.is_empty());

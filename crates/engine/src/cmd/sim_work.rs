@@ -1,0 +1,545 @@
+//! What a study shows happening to a part itself (owner: "I want to see the steel being drawn, the
+//! plastic flowing"): a sheet formed by its press, a mold filling. The shapes and numbers come
+//! from [`solidcraft_doc::sheet_forming`]; here they are put where the part is, coloured, and
+//! given a legend, for the viewport, the video and the pictures alike.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use solidcraft_doc::motion::{MotionStudy, Work, WorkKind};
+use solidcraft_doc::sheet_forming::{Filling, Forming, Shown};
+use solidcraft_doc::{Mat, apply_point, apply_vector, joints, mold};
+use solidcraft_geom::{Aabb3, Mesh, Vec3};
+
+use super::CommandSpec;
+use super::sim_kit::{num, whole};
+use crate::params::{bad, str_};
+use crate::{Result, Session};
+
+pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("sim.forming", "Sheet Forming", forming).at("SOLID", "SIM").icon("sim_forming").params(
+        "body? (name) or component?: the finished sheet part; punch?: [x,y,z] or X|-X|Y|-Y|Z|-Z (the way the punch goes, default found from the \
+         part); material?: spcc|sphc|secc|spfh590|sus304|sus430|al1100|al5052|brass|copper (default spcc); time?: s (default 3). Makes a simulation \
+         of the flat blank being drawn into the part, coloured by how much it thins (an estimate, not a finite element forming analysis). → study, \
+         thickness, depth, blank: [mm, mm], ratio, ratio_limit, thinning (%), thinning_at, thinning_limit, force (kN), risk: 0|1|2",
+    ),
+    CommandSpec::new("sim.filling", "Plastic Filling", filling).at("SOLID", "SIM").icon("sim_filling").params(
+        "body? (name) or component?: the molded part; gate?: [x,y,z] (default the best place); material?: see mold.materials (default pp); time?: s \
+         shown (default 5). Makes a simulation of the plastic filling the part from its gate, with weld lines and air traps (an estimate, not a \
+         mold-filling analysis). → study, fill_time (s), pressure (MPa), flow_length, volume (cm³), gate, welds, air, last",
+    ),
+];
+
+/// A forming or filling worked out for a part's meshes.
+#[derive(Clone)]
+pub struct Made {
+    meshes: Vec<Arc<Mesh>>,
+    kind: WorkKind,
+    what: std::result::Result<Arc<What>, String>,
+}
+
+pub enum What {
+    Form(Forming),
+    Fill(Filling),
+}
+
+/// Most of them kept.
+const KEPT: usize = 12;
+
+/// A part as it is at the step shown, in the world.
+pub struct WorkPart {
+    pub mesh: Mesh,
+    /// Per corner.
+    pub colours: Vec<[u8; 3]>,
+}
+
+impl WorkPart {
+    /// For a renderer that colours whole faces: triangles of about one colour made one face.
+    pub fn by_colour(&self) -> (Mesh, Vec<(u32, crate::render::Rgb)>) {
+        let mut mesh = self.mesh.clone();
+        let mut colours: Vec<(u32, crate::render::Rgb)> = Vec::new();
+        let mut known = std::collections::HashMap::new();
+        mesh.tri_face = mesh
+            .triangles
+            .iter()
+            .map(|t| {
+                let c = t.map(|i| self.colours.get(i as usize).copied().unwrap_or([200; 3]));
+                let mid = [0, 1, 2].map(|k| ((c.iter().map(|x| u32::from(x[k])).sum::<u32>() / 3) as u8) & 0xF8 | 4);
+                *known.entry(mid).or_insert_with(|| {
+                    let f = colours.len() as u32;
+                    colours.push((f, crate::render::Rgb(mid[0], mid[1], mid[2])));
+                    f
+                })
+            })
+            .collect();
+        (mesh, colours)
+    }
+}
+
+/// A place worth pointing at.
+#[derive(Clone, Debug)]
+pub struct Spot {
+    pub at: Vec3,
+    pub colour: [u8; 3],
+    /// What it is (English, translated where shown) and its number; empty: only a dot.
+    pub label: &'static str,
+    pub value: String,
+}
+
+/// What the colours mean, and the numbers of the moment.
+#[derive(Clone, Debug, Default)]
+pub struct Legend {
+    pub title: &'static str,
+    /// From the low end to the high end.
+    pub ramp: Vec<[u8; 3]>,
+    pub low: String,
+    pub high: String,
+    pub rows: Vec<(&'static str, String)>,
+    /// 0 good, 1 near a limit, 2 past it; and what to say.
+    pub verdict: Option<(u8, &'static str)>,
+    /// Dots of the picture explained.
+    pub dots: Vec<([u8; 3], &'static str)>,
+}
+
+#[derive(Default)]
+pub struct WorkView {
+    pub parts: Vec<WorkPart>,
+    /// Bodies seen through, and how solid they are left.
+    pub glass: Vec<(String, f32)>,
+    pub spots: Vec<Spot>,
+    pub legend: Option<Legend>,
+}
+
+impl WorkView {
+    pub fn opacity(&self, body: &str) -> f32 {
+        self.glass.iter().find(|g| g.0 == body).map_or(1.0, |g| g.1)
+    }
+}
+
+/// Blue, cyan, green, yellow, red.
+pub fn ramp(t: f32) -> [u8; 3] {
+    let stops = [[40.0, 70.0, 220.0], [40.0, 200.0, 220.0], [70.0, 200.0, 80.0], [240.0, 210.0, 40.0], [225.0, 50.0, 40.0f32]];
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) * 4.0 } else { 0.0 };
+    let i = (t as usize).min(3);
+    let f = t - i as f32;
+    [0, 1, 2].map(|k| (stops[i][k] + (stops[i + 1][k] - stops[i][k]) * f) as u8)
+}
+
+/// Where a change of thickness is on the ramp: as it was in the middle, at its limit red.
+fn thinned(v: f32, limit: f32) -> f32 {
+    if v < 0.0 { 0.5 - 0.5 * v / limit.max(1e-3) } else { 0.5 - 0.5 * v / 0.2 }
+}
+
+fn mixed(a: [u8; 3], b: [u8; 3], f: f32) -> [u8; 3] {
+    [0, 1, 2].map(|k| (f32::from(a[k]) + (f32::from(b[k]) - f32::from(a[k])) * f.clamp(0.0, 1.0)) as u8)
+}
+
+fn meshes(s: &Session, part: u64) -> Vec<Arc<Mesh>> {
+    let Some(comp) = s.doc.occurrences.iter().find(|o| o.id == part).map(|o| o.component) else { return Vec::new() };
+    s.model.state().bodies.iter().filter(|b| s.doc.model_body_component(b) == comp).map(|b| b.mesh()).collect()
+}
+
+/// The work on a part, worked out once and kept.
+pub fn made(s: &Session, part: u64, kind: &WorkKind) -> std::result::Result<Arc<What>, String> {
+    let meshes = meshes(s, part);
+    // How far one step draws changes nothing of the draw itself.
+    let kind = match kind.clone() {
+        WorkKind::Form { way, material, .. } => WorkKind::Form { way, material, start: 0.0, depth: 1.0 },
+        k => k,
+    };
+    let same = |m: &Made| m.kind == kind && m.meshes.len() == meshes.len() && m.meshes.iter().zip(&meshes).all(|(a, b)| Arc::ptr_eq(a, b));
+    if let Some(m) = s.work_cache.lock().ok().and_then(|c| c.iter().find(|m| same(m)).cloned()) {
+        return m.what;
+    }
+    let mut whole = Mesh::default();
+    for m in &meshes {
+        let (at, face) = (whole.positions.len() as u32, whole.tri_face.iter().max().map_or(0, |f| f + 1));
+        whole.positions.extend(&m.positions);
+        whole.normals.extend(&m.normals);
+        whole.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + at)));
+        whole.tri_face.extend((0..m.triangles.len()).map(|i| m.tri_face.get(i).copied().unwrap_or(0) + face));
+    }
+    let what = if whole.triangles.is_empty() {
+        Err("the part has no solid of its own".to_string())
+    } else {
+        match &kind {
+            WorkKind::Form { way, material, .. } => mold::sheet_material(material)
+                .ok_or_else(|| format!("unknown sheet material `{material}`"))
+                .and_then(|m| Forming::new(&whole, *way, m))
+                .map(What::Form),
+            WorkKind::Fill { gate, material } => mold::mold_material(material)
+                .ok_or_else(|| format!("unknown material `{material}` (see mold.materials)"))
+                .and_then(|m| Filling::new(&whole, *gate, m))
+                .map(What::Fill),
+        }
+        .map(Arc::new)
+    };
+    if let Ok(mut c) = s.work_cache.lock() {
+        if c.len() >= KEPT {
+            c.remove(0);
+        }
+        c.push(Made { meshes, kind, what: what.clone() });
+    }
+    what
+}
+
+const WELD: [u8; 3] = [190, 60, 230];
+const AIR: [u8; 3] = [255, 70, 50];
+const GATE: [u8; 3] = [255, 255, 255];
+const LAST: [u8; 3] = [255, 170, 30];
+
+/// Shows the parts study `m` works on as they are at `step` (its joints and carried parts already
+/// there): their finished bodies are hidden while something else stands for them.
+pub fn show(s: &mut Session, m: &MotionStudy, step: f64) {
+    if m.works.is_empty() {
+        s.work_view = None;
+        return;
+    }
+    let rate = if m.rate > 0.0 { m.rate } else { 24.0 };
+    let mut view = WorkView::default();
+    let mut parts: Vec<u64> = m.works.iter().map(|w| w.part).collect();
+    parts.sort_unstable();
+    parts.dedup();
+    let mut hide = Vec::new();
+    for part in parts {
+        if !super::motion::sim::is_shown(m, part, step) {
+            continue;
+        }
+        let mine: Vec<&Work> = m.works.iter().filter(|w| w.part == part).collect();
+        // The work begun last, else the one to come.
+        let Some(w) = mine.iter().rev().find(|w| w.from <= step).or(mine.first()) else { continue };
+        let Ok(what) = made(s, part, &w.kind) else { continue };
+        let pose = joints::occurrence_world(&s.doc, part);
+        let done = ((step - w.from) / (w.to - w.from).max(1e-9)).clamp(0.0, 1.0);
+        // Seconds since it ended.
+        let since = ((step - w.to) / rate).max(0.0) as f32;
+        let own = own_colour(s, part);
+        let mut box_ = Aabb3::EMPTY;
+        match (&*what, &w.kind) {
+            (What::Form(f), WorkKind::Form { start, depth, .. }) => {
+                let p = start + (depth - start) * done;
+                let limit = f.draw.thinning_limit as f32 / 100.0;
+                let shown = f.at(p);
+                let most = shown.values.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)).map(|(i, v)| (i, *v));
+                let on = ((p * 8.0) as f32).min(1.0);
+                let colours: Vec<[u8; 3]> = shown.values.iter().map(|v| mixed(own, ramp(thinned(*v, limit)), on)).collect();
+                box_ = place(&mut view, shown, colours, &pose);
+                hide.push(part);
+                if step >= w.from && since < 2.5 {
+                    let thinnest = most.map_or(0.0, |x| f64::from(-x.1) * 100.0).max(0.0);
+                    let d = &f.draw;
+                    if let Some(at) = most.and_then(|x| view.parts.last()?.mesh.positions.get(x.0).copied()).filter(|_| p > 0.3) {
+                        let colour = [[70, 200, 90], [240, 190, 40], [230, 50, 40]][usize::from((thinnest / d.thinning_limit * 2.0 - 0.7).clamp(0.0, 2.0) as u8)];
+                        let label = if d.risk >= 2 && thinnest >= d.thinning * 0.99 { "It may crack here" } else { "Thinnest here" };
+                        view.spots.push(Spot { at, colour, label, value: format!("-{thinnest:.0} %") });
+                    }
+                    view.legend = Some(Legend {
+                        title: "Change of thickness",
+                        ramp: (0..=8).map(|i| ramp(i as f32 / 8.0)).collect(),
+                        low: "+20 %".into(),
+                        high: format!("-{:.0} %", d.thinning_limit),
+                        rows: vec![
+                            ("Drawn", format!("{:.1} / {:.1} mm", d.depth * p, d.depth)),
+                            ("Flat blank", format!("{:.0} × {:.0} × {:.1} mm", d.blank[0], d.blank[1], d.thickness)),
+                            ("Draw ratio", format!("{:.2} (≤ {:.2})", d.ratio, d.ratio_limit)),
+                            ("Thins by", format!("{thinnest:.0} % (≤ {:.0} %)", d.thinning_limit)),
+                            ("Punch force", format!("{:.0} kN", d.force)),
+                        ],
+                        verdict: Some((
+                            d.risk,
+                            ["Draws well (estimate)", "Close to its limit (estimate)", "Likely to crack: more draws or bigger radii (estimate)"]
+                                [usize::from(d.risk.min(2))],
+                        )),
+                        dots: Vec::new(),
+                    });
+                }
+            }
+            (What::Fill(f), WorkKind::Fill { .. }) => {
+                if step < w.from {
+                    // Not there yet.
+                    hide.push(part);
+                    continue;
+                }
+                let cool = ((since - 0.4) / 1.0).clamp(0.0, 1.0);
+                if cool < 1.0 {
+                    let shown = f.at(done);
+                    let front = done as f32;
+                    let colours = shown
+                        .values
+                        .iter()
+                        .map(|v| {
+                            // The front itself glows.
+                            let c = ramp(*v);
+                            let c = if done < 1.0 && front - v < 0.025 { mixed(c, [255, 255, 255], 0.55) } else { c };
+                            mixed(c, own, cool)
+                        })
+                        .collect();
+                    box_ = place(&mut view, shown, colours, &pose);
+                    hide.push(part);
+                    let n = &f.numbers;
+                    let now = |list: &[([f64; 3], f32)]| -> Vec<Vec3> {
+                        list.iter().filter(|x| f64::from(x.1) <= done).map(|x| apply_point(&pose, Vec3::new(x.0[0], x.0[1], x.0[2]))).collect()
+                    };
+                    // One dot for a run of them close together.
+                    let apart = (box_.max - box_.min).len() * 0.05;
+                    let thin = |list: Vec<Vec3>| {
+                        list.into_iter().fold(Vec::<Vec3>::new(), |mut a, p| {
+                            if a.iter().all(|q| q.dist(p) > apart) {
+                                a.push(p);
+                            }
+                            a
+                        })
+                    };
+                    let (welds, air) = (thin(now(&n.welds)), thin(now(&n.air)));
+                    let dot = |at: &Vec3, colour| Spot { at: *at, colour, label: "", value: String::new() };
+                    let at = |p: [f64; 3]| apply_point(&pose, Vec3::new(p[0], p[1], p[2]));
+                    view.spots.push(Spot { at: at(n.gate), colour: GATE, label: "Gate", value: String::new() });
+                    view.spots.extend(welds.iter().take(60).map(|p| dot(p, WELD)));
+                    view.spots.extend(air.iter().take(30).map(|p| dot(p, AIR)));
+                    if done >= 1.0 {
+                        view.spots.push(Spot { at: at(n.last), colour: LAST, label: "Fills last", value: String::new() });
+                    }
+                    let mut dots = Vec::new();
+                    if !welds.is_empty() {
+                        dots.push((WELD, "Weld line: two fronts meet"));
+                    }
+                    if !air.is_empty() {
+                        dots.push((AIR, "Air is trapped: vent here"));
+                    }
+                    view.legend = Some(Legend {
+                        title: "When the plastic arrives",
+                        ramp: (0..=8).map(|i| ramp(i as f32 / 8.0)).collect(),
+                        low: "0 s".into(),
+                        high: format!("{:.2} s", n.fill_time),
+                        rows: vec![
+                            ("Filled", format!("{:.0} %", done * 100.0)),
+                            ("Time in the machine", format!("{:.2} / {:.2} s", n.fill_time * done, n.fill_time)),
+                            ("Injection pressure", format!("{:.0} MPa", n.pressure)),
+                            ("Flow length", format!("{:.0} mm", n.flow_length)),
+                            ("Plastic", format!("{:.1} cm³", n.volume)),
+                        ],
+                        verdict: (done >= 1.0).then_some(if n.frozen.is_empty() {
+                            (0, "It fills (estimate)")
+                        } else {
+                            (2, "It freezes before it is full: thicker walls or more gates (estimate)")
+                        }),
+                        dots,
+                    });
+                }
+            }
+            _ => {}
+        }
+        // The tools in front of it are seen through from a little before to a little after.
+        let early = ((w.from - step) / rate) as f32;
+        let see = (1.0 - (early.max(0.0) / 0.4)).min(1.0 - (since - 1.0).max(0.0) / 0.5).clamp(0.0, 1.0);
+        if !w.solid && see > 0.0 && !box_.is_empty() {
+            // Whatever stands close enough to hide it from any side: the ram over a sheet and the
+            // platens of a mold as much as the die itself.
+            let d = (box_.max - box_.min).len();
+            let grown = Aabb3 { min: box_.min - Vec3::new(d, d, d), max: box_.max + Vec3::new(d, d, d) };
+            for b in &s.world_state().bodies {
+                let of = s.doc.occurrence_of(s.doc.model_body_component(b)).map(|o| o.id);
+                let o = b.mesh().bounds();
+                let near = o.min.x < grown.max.x && o.max.x > grown.min.x && o.min.y < grown.max.y && o.max.y > grown.min.y && o.min.z < grown.max.z && o.max.z > grown.min.z;
+                if of != Some(part) && near && !view.glass.iter().any(|g| g.0 == b.name) {
+                    view.glass.push((b.name.clone(), 1.0 - 0.92 * see));
+                }
+            }
+        }
+    }
+    for part in hide {
+        if !s.visibility.hidden_occurrences.iter().any(|p| p.as_slice() == [part]) {
+            s.visibility.hidden_occurrences.push(vec![part]);
+        }
+    }
+    s.work_view = Some(Arc::new(view));
+    s.revision += 1;
+}
+
+/// Puts a part's surface into the view at its pose; the box it takes.
+fn place(view: &mut WorkView, shown: Shown, colours: Vec<[u8; 3]>, pose: &Mat) -> Aabb3 {
+    let mut mesh = Mesh { triangles: shown.triangles, ..Default::default() };
+    mesh.positions = shown.positions.iter().map(|p| apply_point(pose, *p)).collect();
+    mesh.normals = shown.normals.iter().map(|n| apply_vector(pose, *n)).collect();
+    // Only what is drawn counts: a mold not yet filled has corners no triangle uses.
+    let mut out = Aabb3::EMPTY;
+    for p in mesh.triangles.iter().flatten().filter_map(|i| mesh.positions.get(*i as usize)) {
+        out = out.union(&Aabb3 { min: *p, max: *p });
+    }
+    view.parts.push(WorkPart { mesh, colours });
+    out
+}
+
+/// The part's own colour, as its first body shows it.
+fn own_colour(s: &Session, part: u64) -> [u8; 3] {
+    let comp = s.doc.occurrences.iter().find(|o| o.id == part).map(|o| o.component);
+    let st = s.model.state();
+    let body = st.bodies.iter().find(|b| Some(s.doc.model_body_component(b)) == comp);
+    body.and_then(|b| s.doc.body_color(b)).map_or([190, 200, 212], |c| c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
+/// The part named, as a component of its own placed in the design.
+fn part_of(s: &mut Session, p: &Value, cmd: &str) -> Result<u64> {
+    if let Some(c) = p.get("component").filter(|v| !v.is_null()) {
+        let id = super::joints::occurrence_id(s, Some(c), cmd)?;
+        if s.doc.occurrences.iter().any(|o| o.id == id && o.parent == 0) && !meshes(s, id).is_empty() {
+            return Ok(id);
+        }
+        return Err(bad(cmd, "pick the part itself: a component placed in the design with a solid in it"));
+    }
+    let body = str_(p, "body").ok_or_else(|| bad(cmd, "pick the part first"))?.to_string();
+    let st = s.model.state();
+    let b = st.body(&body).ok_or_else(|| bad(cmd, format!("no body `{body}`")))?;
+    let comp = s.doc.model_body_component(b);
+    let alone = st.bodies.iter().filter(|x| s.doc.model_body_component(x) == comp).count() == 1;
+    if comp != 0
+        && alone
+        && let Some(o) = s.doc.occurrences.iter().find(|o| o.component == comp && o.parent == 0)
+    {
+        return Ok(o.id);
+    }
+    let r = s.execute("sim.mover", &json!({"bodies": [body], "kind": "part"}))?;
+    r["occurrence"].as_u64().ok_or_else(|| bad(cmd, "the part could not be taken on its own"))
+}
+
+fn study(s: &mut Session, p: &Value, cmd: &str, key: &str, first: Value, wait: f64) -> Result<(u64, Value)> {
+    let part = part_of(s, p, cmd)?;
+    let name = s.doc.occurrences.iter().find(|o| o.id == part).map_or("", |o| o.name.trim_end_matches(":1")).to_string();
+    let mut step = first;
+    step[key] = json!(part);
+    let words = if key == "form" { "Draw the sheet" } else { "Fill the mold" };
+    step["name"] = json!(words);
+    let before = if key == "form" { "The flat blank" } else { "The empty mold" };
+    let after = if key == "form" { "The formed part" } else { "Full: pack and cool" };
+    let steps = json!([{"name": before, "wait": 0.8}, step, {"name": after, "wait": wait}]);
+    let r = s.execute("sim.program", &json!({"name": format!("{name} {}", if key == "form" { "forming" } else { "filling" }), "steps": steps}))?;
+    Ok((part, r))
+}
+
+fn direction(p: &Value, cmd: &str) -> Result<Value> {
+    Ok(match p.get("punch") {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::String(t)) => match t.as_str() {
+            "auto" | "" => Value::Null,
+            "X" => json!([1, 0, 0]),
+            "-X" => json!([-1, 0, 0]),
+            "Y" => json!([0, 1, 0]),
+            "-Y" => json!([0, -1, 0]),
+            "Z" => json!([0, 0, 1]),
+            "-Z" => json!([0, 0, -1]),
+            _ => return Err(bad(cmd, "`punch` is X, -X, Y, -Y, Z, -Z or [x, y, z]")),
+        },
+        Some(v) => v.clone(),
+    })
+}
+
+fn forming(s: &mut Session, p: &Value) -> Result<Value> {
+    whole(s, p, |s, p| {
+        let cmd = "sim.forming";
+        let time = num(p, "time", 3.0, 0.1..=120.0, cmd)?;
+        let material = str_(p, "material").unwrap_or("spcc");
+        let (part, r) = study(s, p, cmd, "form", json!({"punch": direction(p, cmd)?, "material": material, "time": time}), 2.5)?;
+        let kind = s.doc.assembly.studies.iter().find(|m| Some(m.id) == r["study"].as_u64()).and_then(|m| m.works.first()).map(|w| w.kind.clone());
+        let mut out = r;
+        if let Some(What::Form(f)) = kind.and_then(|k| made(s, part, &k).ok()).as_deref()
+            && let (Some(o), Ok(Value::Object(d))) = (out.as_object_mut(), serde_json::to_value(&f.draw))
+        {
+            o.extend(d);
+        }
+        Ok(out)
+    })
+}
+
+fn filling(s: &mut Session, p: &Value) -> Result<Value> {
+    whole(s, p, |s, p| {
+        let cmd = "sim.filling";
+        let time = num(p, "time", 5.0, 0.1..=120.0, cmd)?;
+        let material = str_(p, "material").unwrap_or("pp");
+        let (part, r) = study(s, p, cmd, "fill", json!({"gate": p.get("gate"), "material": material, "time": time}), 2.5)?;
+        let kind = s.doc.assembly.studies.iter().find(|m| Some(m.id) == r["study"].as_u64()).and_then(|m| m.works.first()).map(|w| w.kind.clone());
+        let mut out = r;
+        if let Some(What::Fill(f)) = kind.and_then(|k| made(s, part, &k).ok()).as_deref()
+            && let (Some(o), Ok(Value::Object(d))) = (out.as_object_mut(), serde_json::to_value(&f.numbers))
+        {
+            o.extend(d);
+        }
+        Ok(out)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(s: &mut Session, id: &str, p: Value) -> Value {
+        s.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    fn height(v: &WorkView) -> f64 {
+        let b = v.parts[0].mesh.bounds();
+        b.max.z - b.min.z
+    }
+
+    /// The press's own blank is drawn by its punch: flat before, in its shape after, the tools
+    /// seen through meanwhile, and the finished body never shown on top.
+    #[test]
+    fn a_press_draws_its_sheet() {
+        let mut s = Session::default();
+        let r = run(&mut s, "sim.example", json!({"kind": "press"}));
+        let m = s.doc.assembly.studies.iter().find(|m| Some(m.id) == r["study"].as_u64()).unwrap().clone();
+        let w = m.works[0].clone();
+        let at = |step: f64| {
+            let mut t = s.scratch();
+            run(&mut t, "motion.play", json!({"study": m.id, "step": step}));
+            assert!(t.visibility.hidden_occurrences.contains(&vec![w.part]));
+            t.work_view.clone().unwrap()
+        };
+        let (flat, half, end) = (at(0.0), at(0.5 * (w.from + w.to)), at(w.to));
+        assert!(height(&flat) < 3.0, "{}", height(&flat));
+        assert!(height(&half) > 10.0 && height(&half) < height(&end) - 5.0);
+        assert!(flat.glass.is_empty() && !half.glass.is_empty() && half.legend.is_some());
+        assert_eq!(end.legend.as_ref().unwrap().rows.len(), 5);
+        // The punch and the sheet go down together: half way the ram is half way in.
+        assert!(run(&mut s, "sim.report", json!({"study": m.id}))["clear"].as_bool().unwrap());
+        // Undone and saved like any other study.
+        let text = serde_json::to_string(&s.doc.assembly.studies).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<MotionStudy>>(&text).unwrap(), s.doc.assembly.studies);
+    }
+
+    /// A mold's part is not there until it is injected; it grows from the gate; once cool it is
+    /// the part's own body again.
+    #[test]
+    fn a_mold_fills_its_part() {
+        let mut s = Session::default();
+        let r = run(&mut s, "sim.example", json!({"kind": "mold"}));
+        let m = s.doc.assembly.studies.iter().find(|m| Some(m.id) == r["study"].as_u64()).unwrap().clone();
+        let w = m.works[0].clone();
+        let mut t = s.scratch();
+        let mut at = |step: f64| {
+            t.visibility.hidden_occurrences.clear();
+            run(&mut t, "motion.play", json!({"study": m.id, "step": step}));
+            let v = t.work_view.clone().unwrap();
+            (t.visibility.hidden_occurrences.contains(&vec![w.part]), v.parts.first().map_or(0, |p| p.mesh.triangles.len()))
+        };
+        assert_eq!(at(0.0), (true, 0));
+        let (a, b, c) = (at(w.from + 0.2 * (w.to - w.from)), at(w.from + 0.6 * (w.to - w.from)), at(w.to));
+        assert!(a.0 && a.1 > 0 && a.1 < b.1 && b.1 < c.1, "{a:?} {b:?} {c:?}");
+        assert_eq!(at(f64::from(m.steps)), (false, 0));
+    }
+
+    /// A part alone is enough; a block is refused with a reason, and nothing is left behind.
+    #[test]
+    fn a_part_alone_can_be_formed_or_filled() {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 60, "width": 40, "height": 3, "body_name": "Plate"}));
+        let before = serde_json::to_string(&*s.doc).unwrap();
+        let e = s.execute("sim.forming", &json!({"body": "Plate"})).unwrap_err().to_string();
+        assert!(e.contains("nothing is drawn"), "{e}");
+        assert!(s.execute("sim.filling", &json!({"body": "Nobody"})).is_err());
+        assert_eq!(serde_json::to_string(&*s.doc).unwrap(), before);
+        let r = run(&mut s, "sim.filling", json!({"body": "Plate", "gate": [0, 20, 1.5]}));
+        assert!(r["fill_time"].as_f64().unwrap() > 0.0 && r["last"][0].as_f64().unwrap() > 30.0, "{r}");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(serde_json::to_string(&*s.doc).unwrap(), before);
+    }
+}

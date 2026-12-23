@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use solidcraft_doc::motion::{Carry, CarryBy, MotionStudy, Shown, SimSensor, StudyKey, StudyMark};
+use solidcraft_doc::motion::{Carry, CarryBy, MotionStudy, Shown, SimSensor, StudyKey, StudyMark, Work, WorkKind};
 use solidcraft_doc::{IDENTITY, Mat, joints, mat_inverse, mat_mul};
 use solidcraft_geom::{Mesh, Vec3};
 
@@ -42,6 +42,11 @@ pub static COMMANDS: &[CommandSpec] = &[
          it does), tip?: [x,y,z] (the tool's point, in the hand's own coordinates; default between its fingers), time?: s} | \
          {pick: part|[parts], by: occurrence (the part moves with it from here on)} | {release: part|[parts]} | \
          {swap: [from, to]} (one part becomes another where it stands: a blank becomes the formed part) | {show: part} | {hide: part} | \
+         {form: part (the finished sheet part: shown flat until then, drawn into its shape during this step), punch?: [x,y,z] (the way the punch \
+         goes; default found from the part), depth?: 0…1 (how far it is drawn, default 1), material?: a sheet of mold.materials (default spcc), \
+         time?: s (default 1.5), solid?: bool (the tools stay solid)} | \
+         {fill: part (the molded part: not there until then, filled during this step), gate?: [x,y,z] (default the best place), material?: see \
+         mold.materials (default pp), time?: s (default 3), solid?} | \
          {wait: s} | {together: [steps]} (start at the same time) | {sequence: [steps]} (one after another, inside a together); name?; study?: id|name (replace that one); rate?: steps per second \
          (default 20). → study, steps, seconds, marks: [{name, from, to}] (seconds)",
     ),
@@ -169,6 +174,7 @@ struct Build {
     /// When parts are shown: (part, shown at the start, changes).
     shows: BTreeMap<u64, (bool, Vec<(f64, bool)>)>,
     marks: Vec<StudyMark>,
+    works: Vec<Work>,
     count: usize,
 }
 
@@ -309,7 +315,40 @@ impl Build {
                 return Ok((t, format!("{} {}", if on { "Show" } else { "Hide" }, self.name(parts[0]))));
             }
         }
-        Err(bad(CMD, "a step is one of move, reach, convey, pick, release, swap, show, hide, wait, together or sequence"))
+        for key in ["form", "fill"] {
+            if let Some(p) = v.get(key) {
+                let parts = self.parts(p)?;
+                let [part] = parts[..] else { return Err(bad(CMD, format!("`{key}` takes one part"))) };
+                return self.work(key, part, v, t);
+            }
+        }
+        Err(bad(CMD, "a step is one of move, reach, convey, pick, release, swap, show, hide, form, fill, wait, together or sequence"))
+    }
+
+    /// A part formed or filled during the step.
+    fn work(&mut self, key: &str, part: u64, v: &Value, t: f64) -> Result<(f64, String)> {
+        let back = mat_inverse(&self.now(part)).ok_or_else(|| bad(CMD, "the part's placement"))?;
+        let given = |k: &str| match v.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(x) => vec3(x).filter(|x| x.len() < 1e6).map(Some).ok_or_else(|| bad(CMD, format!("`{k}` must be [x, y, z]"))),
+        };
+        let material = |d: &str| str_(v, "material").unwrap_or(d).to_string();
+        let kind = if key == "form" {
+            let way = given("punch")?.map(|w| solidcraft_doc::apply_vector(&back, w));
+            let start = self.works.iter().rev().find(|w| w.part == part).map_or(0.0, |w| if let WorkKind::Form { depth, .. } = w.kind { depth } else { 0.0 });
+            let depth = match v.get("depth") {
+                None | Some(Value::Null) => 1.0,
+                Some(x) => x.as_f64().filter(|x| *x > 0.0 && *x <= 1.0).ok_or_else(|| bad(CMD, "`depth` is how far it is drawn: over 0, up to 1"))?,
+            };
+            WorkKind::Form { way, material: material("spcc"), start, depth }
+        } else {
+            WorkKind::Fill { gate: given("gate")?.map(|g| solidcraft_doc::apply_point(&back, g)), material: material("pp") }
+        };
+        // Worked out now, so a part it can't be done to is refused here and not while it plays.
+        crate::cmd::sim_work::made(&self.at, part, &kind).map_err(|e| bad(CMD, e))?;
+        let time = seconds(v.get("time"), "time")?.unwrap_or(if key == "form" { 1.5 } else { 3.0 }).max(1.0 / RATE);
+        self.works.push(Work { part, from: t, to: t + time, kind, solid: v.get("solid").and_then(Value::as_bool).unwrap_or(false) });
+        Ok((t + time, format!("{} {}", if key == "form" { "Form" } else { "Fill" }, self.name(part))))
     }
 
     fn show(&mut self, part: u64, t: f64, on: bool) {
@@ -556,6 +595,7 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
         pose: BTreeMap::new(),
         shows: BTreeMap::new(),
         marks: Vec::new(),
+        works: Vec::new(),
         count: 0,
     };
     let mut t = 0.0;
@@ -606,6 +646,7 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
             })
             .collect(),
         marks: b.marks.iter().map(|m| StudyMark { from: m.from * rate, to: m.to * rate, ..m.clone() }).collect(),
+        works: b.works.iter().map(|w| Work { from: w.from * rate, to: w.to * rate, ..w.clone() }).collect(),
         program: serde_json::to_string(list).unwrap_or_default(),
         ..Default::default()
     };

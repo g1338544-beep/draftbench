@@ -400,6 +400,10 @@ pub(super) fn interference_of(s: &Session, m: &MotionStudy, n: usize, geometry: 
             if m.shown.iter().any(|x| (x.occurrence == a || x.occurrence == b) && !super::sim::is_shown(m, x.occurrence, step_of(m, k, n))) {
                 continue;
             }
+            // Nor does a part that is still being made: the shape checked is the finished one.
+            if m.works.iter().any(|w| (w.part == a || w.part == b) && step_of(m, k, n) < w.to + 1e-9) {
+                continue;
+            }
             // Each pair once, the older occurrence (the lower id) first.
             let ((a, an), (b, bn)) = if a <= b { ((a, an), (b, bn)) } else { ((b, bn), (a, an)) };
             let c = found.entry((a, b)).or_insert_with(|| Collision {

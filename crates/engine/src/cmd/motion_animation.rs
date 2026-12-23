@@ -126,7 +126,9 @@ pub(super) fn export_with(s: &Session, p: &Value, renderer: Option<&Renderer>) -
             let want = plan(&t, k, n);
             let (r, _) = drive_with_contact(&mut t, &want, &given)?;
             if let Some(m) = &study {
-                super::sim::place_carried(&mut t, m, f64::from(m.steps) * k as f64 / (n - 1).max(1) as f64);
+                let step = f64::from(m.steps) * k as f64 / (n - 1).max(1) as f64;
+                super::sim::place_carried(&mut t, m, step);
+                super::super::sim_work::show(&mut t, m, step);
             }
             if stop.0.is_null() && (r["stopped_by_loop"].is_object() || r["stopped_by_contact"].is_object()) {
                 stop = (json!(k), r["stopped_by_loop"].clone(), r["stopped_by_contact"].clone());

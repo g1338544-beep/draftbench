@@ -265,6 +265,35 @@ fn face_slot(b: &solidcraft_doc::ModelBody, m: &Mesh, shape: &Shape, pts: &[Vec3
     super::measure_shape::slot_from_faces(shape, pts, &surfaces)
 }
 
+/// An edge found on a mesh body ([`super::measure_facets`]).
+fn facet_edge(pts: &[Vec3], size: f64) -> Item {
+    let len = polyline_len(pts);
+    let mut json = json!({"type": "edge", "length_mm": len});
+    let shape = match pts {
+        [a, b] => Shape::Line { a: *a, b: *b },
+        _ => match fit_circle(pts, (size * 1e-5).max(len * 1e-3)) {
+            Some((center, axis, radius)) => {
+                let closed = pts.first().zip(pts.last()).is_some_and(|(a, b)| a.dist(*b) < len * 1e-6);
+                let angle = if closed { std::f64::consts::TAU } else { len / radius };
+                Shape::Round { center, axis, radius, angle, planar: true, lo: 0.0, hi: 0.0 }
+            }
+            None => Shape::Other,
+        },
+    };
+    add_round(&mut json, &shape);
+    let dir = if let Shape::Line { a, b } = shape { (b - a).normalized() } else { None };
+    Item { geo: Geo::Points(densify(pts)), dir, json, shape, slot: None }
+}
+
+/// A flat face found on a mesh body.
+fn facet_face(tris: Vec<[Vec3; 3]>) -> Option<Item> {
+    let whole = tris.iter().fold(Vec3::ZERO, |a, [x, y, z]| a + (*y - *x).cross(*z - *x) * 0.5);
+    let normal = whole.unit()?;
+    let point = tris.first()?.first().copied()?;
+    let json = json!({"type": "face", "area_mm2": whole.len(), "planar": true});
+    Some(Item { geo: Geo::Tris(tris), dir: Some(Vec3::from(normal)), json, shape: Shape::Plane { point, normal }, slot: None })
+}
+
 fn describe(s: &Session, sel: &Sel) -> Option<Item> {
     let st = s.world_state();
     let plain = |geo, dir, json| Some(Item { geo, dir, json, shape: Shape::Other, slot: None });
@@ -279,6 +308,9 @@ fn describe(s: &Session, sel: &Sel) -> Option<Item> {
         Sel::Edge { body, index, point } => {
             let b = st.body(body)?;
             let m = b.mesh();
+            if let Some(e) = super::measure_facets::facets(&m).and_then(|f| f.edges.get(*index).cloned()) {
+                return Some(facet_edge(&e, m.bounds().diagonal()));
+            }
             let index = edge_index(&m, *index, *point)?;
             let pts = m.edges.get(index)?;
             let rim = m.circular_rim(index);
@@ -305,6 +337,9 @@ fn describe(s: &Session, sel: &Sel) -> Option<Item> {
         Sel::Face { body, index, .. } => {
             let b = st.body(body)?;
             let m = b.mesh();
+            if let Some(f) = super::measure_facets::facets(&m).filter(|_| *index > 0) {
+                return facet_face(f.triangles(&m, (*index - 1) as u32).collect());
+            }
             let patch = m.surface_patch(*index);
             let tris = patch.iter().flat_map(|f| face_tris(&m, *f)).collect::<Vec<_>>();
             let area: f64 = tris.iter().map(|[a, b, c]| (*b - *a).cross(*c - *a).len() * 0.5).sum();
@@ -426,13 +461,20 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
             Sel::Edge { body, index, point } => {
                 if let Some(b) = st.body(body) {
                     let m = b.mesh();
+                    if m.edges.is_empty() {
+                        sels.push(sel);
+                        continue;
+                    }
                     let resolved = edge_index(&m, *index, *point).unwrap_or(*index);
                     *index = m.circular_rim(resolved).first().copied().unwrap_or(resolved);
                 }
             }
             Sel::Face { body, index, .. } => {
                 if let Some(b) = st.body(body) {
-                    *index = b.mesh().surface_patch(*index).first().copied().unwrap_or(*index);
+                    let m = b.mesh();
+                    if !m.edges.is_empty() {
+                        *index = m.surface_patch(*index).first().copied().unwrap_or(*index);
+                    }
                 }
             }
             _ => {}
@@ -448,6 +490,9 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
         if sels.len() > 2 {
             return Err(bad(cmd, "measure one or two items"));
         }
+    }
+    if sels.len() > 2 {
+        return Err(bad(cmd, "measure one or two items"));
     }
     let mut described = Vec::new();
     for x in &sels {
@@ -507,6 +552,13 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
             out["center_delta"] = json!(c.to - c.from);
         }
         out["measure"] = json!(if c.is_some() { "center" } else { "min" });
+        // Two flat faces or straight edges side by side: how far apart they run, whatever part of
+        // each lies opposite the other.
+        if let Some((d, p, q)) = square_apart(a, b).filter(|x| min.is_some_and(|m| (m - x.0).abs() > 1e-6)) {
+            out["square_distance"] = json!(d);
+            out["square_from"] = json!(p);
+            out["square_to"] = json!(q);
+        }
         if let (Some(da), Some(db)) = (a.dir, b.dir) {
             let both_faces = matches!(sels.as_slice(), [Sel::Face { .. }, Sel::Face { .. }]);
             let cos = da.dot(db).clamp(-1.0, 1.0);
@@ -515,6 +567,20 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
         }
     }
     Ok(out)
+}
+
+/// The distance between two parallel planes, lines, or a line and a plane, square to them.
+fn square_apart(a: &Item, b: &Item) -> Option<(f64, Vec3, Vec3)> {
+    let (da, db) = (a.dir?, b.dir?);
+    let c = da.dot(db).abs();
+    let (p, q) = match (&a.shape, &b.shape) {
+        (Shape::Plane { point: p, .. }, Shape::Plane { point: q, .. }) if c > 1.0 - 1e-8 => (*q + da * (*p - *q).dot(da), *q),
+        (Shape::Line { a: p, .. }, Shape::Line { a: q, .. }) if c > 1.0 - 1e-8 => (*p, *q + db * (*p - *q).dot(db)),
+        (Shape::Line { a: p, .. }, Shape::Plane { point: q, .. }) if c < 1e-4 => (*p, *p - db * (*p - *q).dot(db)),
+        (Shape::Plane { point: p, .. }, Shape::Line { a: q, .. }) if c < 1e-4 => (*q - da * (*q - *p).dot(da), *q),
+        _ => return None,
+    };
+    Some((p.dist(q), p, q))
 }
 
 /// Farthest pair of points between two pieces of geometry (on their samples and vertices).
