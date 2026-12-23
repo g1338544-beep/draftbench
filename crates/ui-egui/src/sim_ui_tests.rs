@@ -177,8 +177,9 @@ fn a_video_films_the_job_played_once() {
     start_video(&mut h.app);
     h.frames(6);
     assert_eq!(*calls.borrow(), [format!("start {name}")]);
-    // To the end of the job, whatever a frame's time is here.
-    for _ in 0..4000 {
+    // On to the end of the job, whatever a frame's time is here.
+    h.app.sim.step = f64::from(current(&h.app).unwrap().steps) - 1.0;
+    for _ in 0..1000 {
         if h.app.sim.video.is_none() {
             break;
         }
