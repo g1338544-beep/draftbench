@@ -579,7 +579,7 @@ fn build_scene(
     }
     // Springs, each a coil between its parts where they are now (owner: they were missing from
     // exported animations).
-    for sp in s.doc.assembly.springs.iter().take(500) {
+    for sp in s.doc.assembly.springs.iter().filter(|sp| s.work_view.as_ref().is_none_or(|w| !w.coils.contains(&sp.id))).take(500) {
         let (a, b) = crate::cmd::motion_kit::spring_ends(&s.doc, sp);
         let pts = sp.coil(a, b, 16);
         if pts.len() > 1 {
