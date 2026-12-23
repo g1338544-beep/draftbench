@@ -186,6 +186,8 @@ struct Net {
     deg: [usize; 2],
     knots: [Vec<f64>; 2],
     rows: Vec<Vec<[f64; 4]>>,
+    /// Points of a coarse grid with their parameters, to start searches from.
+    grid: std::cell::OnceCell<Vec<([f64; 2], V3)>>,
 }
 
 impl Net {
@@ -201,7 +203,7 @@ impl Net {
     fn flipped(&self) -> Net {
         let w = self.rows.first().map_or(0, Vec::len);
         let rows = (0..w).map(|j| self.rows.iter().filter_map(|r| r.get(j).copied()).collect()).collect();
-        Net { deg: [self.deg[1], self.deg[0]], knots: [self.knots[1].clone(), self.knots[0].clone()], rows }
+        Net { deg: [self.deg[1], self.deg[0]], knots: [self.knots[1].clone(), self.knots[0].clone()], rows, grid: Default::default() }
     }
     fn clamped_u(self) -> Net {
         let w = self.rows.first().map_or(0, Vec::len);
@@ -215,6 +217,7 @@ impl Net {
             deg: self.deg,
             knots: [k, self.knots[1].clone()],
             rows: (0..n).map(|i| cols.iter().filter_map(|c| c.ctrl.get(i).copied()).collect()).collect(),
+            grid: Default::default(),
         }
     }
     fn clamped(self) -> Net {
@@ -243,7 +246,12 @@ impl Net {
             cols.push(c);
         }
         let n = cols.first()?.len();
-        Some(Net { deg: [3, deg_v], knots: [ku, kv], rows: (0..n).map(|i| cols.iter().filter_map(|c| c.get(i).copied()).collect()).collect() })
+        Some(Net {
+            deg: [3, deg_v],
+            knots: [ku, kv],
+            rows: (0..n).map(|i| cols.iter().filter_map(|c| c.get(i).copied()).collect()).collect(),
+            grid: Default::default(),
+        })
     }
 }
 
@@ -370,7 +378,7 @@ enum Sf {
     Cone(V3, V3, V3, f64, f64),
     Sphere(V3, V3, V3, f64),
     Torus(V3, V3, V3, f64, f64),
-    Net(Box<Net>),
+    Net(std::rc::Rc<Net>),
     /// Section swept along a direction.
     Swept(Cv, V3),
     /// Profile, axis point, axis.
@@ -446,14 +454,21 @@ impl Sf {
             Sf::Net(n) => {
                 let [(u0, u1), (v0, v1)] = n.range();
                 let g = 24;
+                let grid = n.grid.get_or_init(|| {
+                    (0..=g * g + 2 * g)
+                        .map(|k| (k / (g + 1), k % (g + 1)))
+                        .filter_map(|(i, j)| {
+                            let (u, v) = (u0 + (u1 - u0) * i as f64 / g as f64, v0 + (v1 - v0) * j as f64 / g as f64);
+                            Some(([u, v], n.at(u, v)?))
+                        })
+                        .collect()
+                });
                 let mut best = (f64::INFINITY, u0, v0);
-                for i in 0..=g {
-                    for j in 0..=g {
-                        let (u, v) = (u0 + (u1 - u0) * i as f64 / g as f64, v0 + (v1 - v0) * j as f64 / g as f64);
-                        let d = norm(sub(n.at(u, v)?, p));
-                        if d < best.0 {
-                            best = (d, u, v);
-                        }
+                for (uv, q) in grid {
+                    let e = sub(*q, p);
+                    let d = dot(e, e);
+                    if d < best.0 {
+                        best = (d, uv[0], uv[1]);
                     }
                 }
                 let (mut u, mut v) = (best.1, best.2);
@@ -548,8 +563,13 @@ fn nearest(f: impl Fn(f64) -> Option<V3>, (a, b): (f64, f64), p: V3) -> Option<f
     Some((lo + hi) * 0.5)
 }
 
+type Known = HashMap<(u32, [u64; 12]), (Sf, bool)>;
+
 struct Tr<'a> {
     f: &'a File,
+    /// Surfaces read already in this file, by node and place: every edge where two of them meet
+    /// asks for both.
+    known: std::cell::RefCell<Known>,
     o: Out,
     warnings: Vec<String>,
 }
@@ -610,7 +630,8 @@ impl<'a> Tr<'a> {
     fn knots(&self, set: u32, mult: u32) -> R<Vec<f64>> {
         let (k, m) = (self.need(set, "knots")?.all("knots"), self.need(mult, "knot multiplicities")?.all("mult"));
         let mut out = Vec::new();
-        for (k, m) in k.iter().zip(m) {
+        // Entries past the knots in use have no value and no multiplicity.
+        for (k, m) in k.iter().zip(m).filter(|(_, m)| **m != 0.0) {
             if !k.is_finite() || !(0.0..=65.0).contains(m) || out.last().is_some_and(|l| l > k) {
                 return Err("bad knots".into());
             }
@@ -698,47 +719,38 @@ impl<'a> Tr<'a> {
         })
     }
 
-    /// An intersection curve's chart with a point more in the middle of each step, brought onto
-    /// both surfaces.
+    /// An intersection curve's chart with points between its own where it bends, on both surfaces.
     fn dense(&self, pts: &[V3], n: &Node, x: &Place, depth: usize) -> Vec<V3> {
         let two: Vec<Sf> = n.ptrs("surface").iter().filter_map(|s| self.surface(*s, x, depth + 1).ok().map(|s| s.0)).collect();
-        let ([a, b], Some(c)) = (two.as_slice(), through(pts)) else { return pts.to_vec() };
-        if pts.len() > 2000 {
-            return pts.to_vec();
-        }
-        let mut out = Vec::with_capacity(pts.len() * 2);
+        let [a, b] = two.as_slice() else { return pts.to_vec() };
+        let mut out: Vec<V3> = pts.first().copied().into_iter().collect();
         for w in pts.windows(2) {
-            out.push(w[0]);
-            let chord = norm(sub(w[1], w[0]));
-            let mid = {
-                let t = (c.param_of(w[0]) + c.param_of(w[1])) * 0.5;
-                c.at(t)
-            };
-            let Some(mut p) = mid else { continue };
-            for _ in 0..12 {
-                let (Some((pa, na)), Some((pb, nb))) = (a.foot(p), b.foot(p)) else { break };
-                // The point on both tangent planes nearest to p.
-                let (da, db, m) = (dot(sub(pa, p), na), dot(sub(pb, p), nb), dot(na, nb));
-                let det = 1.0 - m * m;
-                if det < 1e-9 {
-                    break;
-                }
-                let step = add(mul(na, (da - m * db) / det), mul(nb, (db - m * da) / det));
-                p = add(p, step);
-                if norm(step) < 1e-10 {
-                    break;
-                }
+            // A step that cannot be followed stays as it is.
+            let had = out.len();
+            if out.len() > 20_000 || !track(a, b, w[0], w[1], 0, &mut out) {
+                out.truncate(had);
             }
-            if mid.is_some_and(|m| norm(sub(m, p)) < chord * 0.2) {
-                out.push(p);
-            }
+            out.push(w[1]);
         }
-        out.extend(pts.last());
         out
     }
 
     /// A surface and whether its sense is `+`.
     fn surface(&self, i: u32, x: &Place, depth: usize) -> R<(Sf, bool)> {
+        let ([a, b, c], d) = (x.0, x.1);
+        let place = [a, b, c, d].map(|v| v.map(f64::to_bits));
+        let mut key = [0; 12];
+        for (k, v) in key.iter_mut().zip(place.iter().flatten()) {
+            *k = *v;
+        }
+        if let Some(s) = self.known.borrow().get(&(i, key)) {
+            return Ok(s.clone());
+        }
+        let s = self.surface_new(i, x, depth)?;
+        self.known.borrow_mut().insert((i, key), s.clone());
+        Ok(s)
+    }
+    fn surface_new(&self, i: u32, x: &Place, depth: usize) -> R<(Sf, bool)> {
         if depth > MAX_DEPTH {
             return Err("surfaces nested too deeply".into());
         }
@@ -758,6 +770,8 @@ impl<'a> Tr<'a> {
                 Sf::Cone(x.point(v("pvec")?), axis, dir("x_axis")?, len("radius")?.abs(), half)
             }
             53 => Sf::Sphere(x.point(v("centre")?), dir("axis")?, dir("x_axis")?, len("radius")?.abs()),
+            // A lemon: the inner side of a torus that crosses its axis.
+            54 if n.f("major_radius").is_some_and(|r| r < 0.0) => return Err("a torus that crosses its axis is not supported".into()),
             54 => Sf::Torus(x.point(v("centre")?), dir("axis")?, dir("x_axis")?, len("major_radius")?, len("minor_radius")?.abs()),
             60 => {
                 let (s, plus) = self.surface(n.ptr("surface"), x, depth + 1)?;
@@ -801,9 +815,9 @@ impl<'a> Tr<'a> {
                         .collect();
                     rows.push(row.filter(|r| r.iter().flatten().all(|x| x.is_finite())).ok_or("bad B-surface vertices")?);
                 }
-                Sf::Net(Box::new(Net { deg: [du, dv], knots: [ku, kv], rows }.clamped()))
+                Sf::Net(std::rc::Rc::new(Net { deg: [du, dv], knots: [ku, kv], rows, grid: Default::default() }.clamped()))
             }
-            56 => Sf::Net(Box::new(self.blend(n, x, depth)?)),
+            56 => Sf::Net(std::rc::Rc::new(self.blend(n, x, depth)?)),
             k => return Err(format!("surface type {k} is not supported")),
         };
         Ok((s, n.plus()))
@@ -882,12 +896,7 @@ impl<'a> Tr<'a> {
             }
             Sf::Torus(p, z, x, big, small) => {
                 let f = o.placement(*p, *z, *x);
-                if *big >= 0.0 {
-                    o.add(format!("TOROIDAL_SURFACE('',#{f},{},{})", r(*big), r(*small)))
-                } else {
-                    // A lemon: the inner side of a torus that crosses its axis.
-                    o.add(format!("DEGENERATE_TOROIDAL_SURFACE('',#{f},{},{},.F.)", r(big.abs()), r(*small)))
-                }
+                o.add(format!("TOROIDAL_SURFACE('',#{f},{},{})", r(*big), r(*small)))
             }
             Sf::Net(n) => write_net(o, n),
             Sf::Swept(c, d) => {
@@ -978,10 +987,18 @@ impl<'a> Tr<'a> {
         };
         let cn = self.need(ci, "curve")?;
         let mut same = cn.plus();
+        // A trimmed curve runs from its first point to its second, against the curve under it when
+        // that one has the opposite sense (its parameters then fall).
+        if cn.kind == 133
+            && let (Some(p), Some(q)) = (cn.f("parm_1"), cn.f("parm_2"))
+            && q < p
+        {
+            same = !same;
+        }
         if from_fin == Some(false) {
             same = !same;
         }
-        let c = self.curve(ci, x, 0)?;
+        let mut c = self.curve(ci, x, 0)?;
         let (a, b) = match (start, stop) {
             (Some(a), Some(b)) => (self.vertex(a, x, sh)?, self.vertex(b, x, sh)?),
             (None, None) => {
@@ -995,6 +1012,50 @@ impl<'a> Tr<'a> {
                 (v, v)
             }
         };
+        // A curve that misses the edge's own ends (one drawn in a surface's parameters, on a
+        // surface rebuilt here with others) gives way to the line where the edge's faces meet.
+        let mut lost = false;
+        let miss = |p: V3| c.at(c.param(p)).map_or(f64::INFINITY, |q| norm(sub(p, q)));
+        if matches!(c, Cv::Spline(_)) && start != stop && miss(a.1).max(miss(b.1)) > 5e-3 {
+            let sides: Vec<Sf> = fins
+                .iter()
+                .filter_map(|f| self.n(self.n(f.ptr("loop"))?.ptr("face")))
+                .filter_map(|f| self.surface(f.ptr("surface"), x, 0).ok())
+                .map(|s| s.0)
+                .collect();
+            let mut pts = vec![a.1];
+            let met = matches!(sides.as_slice(), [p, q] if track(p, q, a.1, b.1, 0, &mut pts));
+            pts.push(b.1);
+            // The curve of the face on the other side of a tolerant edge.
+            let other = || {
+                fins.iter().filter(|f| f.ptr("curve") != 0 && f.ptr("curve") != ci).find_map(|f| {
+                    let k = self.curve(f.ptr("curve"), x, 0).ok()?;
+                    let miss = |p: V3| k.at(k.param(p)).map_or(f64::INFINITY, |q| norm(sub(p, q)));
+                    (miss(a.1).max(miss(b.1)) < 5e-2).then_some(k)
+                })
+            };
+            if met && let Some(s) = through(&pts) {
+                c = Cv::Spline(s);
+                same = true;
+            } else if miss(a.1).max(miss(b.1)) > 5e-2 {
+                if let Some(k) = other() {
+                    let along = k.between(a.1, b.1, 24);
+                    let back: Vec<V3> = k.between(b.1, a.1, 24).into_iter().rev().collect();
+                    let len = |p: &[V3]| p.windows(2).map(|w| norm(sub(w[1], w[0]))).sum::<f64>();
+                    if let Some(s) = through(if len(&along) <= len(&back) { &along } else { &back }) {
+                        c = Cv::Spline(s);
+                        same = true;
+                    }
+                } else if let Some(d) = unit(sub(b.1, a.1)) {
+                    c = Cv::Line(a.1, d);
+                    same = true;
+                    lost = true;
+                }
+            }
+        }
+        if lost {
+            self.warn("an edge whose curve could not be followed was drawn straight".into());
+        }
         let pts = if same { c.between(a.1, b.1, 12) } else { c.between(b.1, a.1, 12).into_iter().rev().collect() };
         let c = c.write(&mut self.o);
         let id = self.o.add(format!("EDGE_CURVE('',#{},#{},#{c},{})", a.0, b.0, if same { ".T." } else { ".F." }));
@@ -1006,8 +1067,7 @@ impl<'a> Tr<'a> {
     /// A face, seen from its front or its back; its id and colour.
     fn face(&mut self, i: u32, back: bool, x: &Place, sh: &mut Shared) -> R<(u64, Option<[f32; 3]>)> {
         let n = self.need(i, "face")?;
-        let (s, plus) = self.surface(n.ptr("surface"), x, 0)?;
-        let mut sense = n.plus() == plus;
+        let given = self.surface(n.ptr("surface"), x, 0);
         let mut loops: Vec<Vec<(Edge, bool)>> = Vec::new();
         for l in self.chain(n.ptr("loop"), "next") {
             let first = self.need(l, "loop")?.ptr("halfedge");
@@ -1023,6 +1083,18 @@ impl<'a> Tr<'a> {
             }
         }
         let extent: Vec<V3> = loops.iter().flatten().flat_map(|(e, _)| e.pts.iter().copied()).collect();
+        let (s, plus) = match given {
+            Ok(g) => g,
+            // A surface not known here on a face of three or four sides: spanned between them.
+            Err(e) => match spanned(&loops) {
+                Some(net) => {
+                    self.warn(format!("a face was rebuilt from its edges ({e})"));
+                    (Sf::Net(std::rc::Rc::new(net)), n.plus())
+                }
+                None => return Err(e),
+            },
+        };
+        let mut sense = n.plus() == plus;
         // Which way a cone widens is taken from its edges: writers disagree with the format
         // reference on where its axis points.
         let s = match s {
@@ -1256,27 +1328,6 @@ impl<'a> Tr<'a> {
     }
 }
 
-impl Spl {
-    fn param_of(&self, p: V3) -> f64 {
-        // Knots of an interpolating cubic lie at its points.
-        let mut best = (f64::INFINITY, 0.0);
-        let mut last = f64::NAN;
-        for k in &self.knots {
-            if *k == last {
-                continue;
-            }
-            last = *k;
-            if let Some(q) = self.at(*k) {
-                let d = norm(sub(p, q));
-                if d < best.0 {
-                    best = (d, *k);
-                }
-            }
-        }
-        best.1
-    }
-}
-
 fn homogeneous(x: &Place, p: V3, w: f64) -> [f64; 4] {
     let p = x.point(p);
     [p[0] * w, p[1] * w, p[2] * w, w]
@@ -1309,6 +1360,48 @@ fn write_net(o: &mut Out, n: &Net) -> u64 {
     ))
 }
 
+/// The point where two surfaces meet nearest to `p`.
+fn meet(a: &Sf, b: &Sf, mut p: V3) -> Option<V3> {
+    let mut last = f64::INFINITY;
+    for _ in 0..20 {
+        let ((pa, na), (pb, nb)) = (a.foot(p)?, b.foot(p)?);
+        // The point on both tangent planes nearest to p.
+        let (da, db, m) = (dot(sub(pa, p), na), dot(sub(pb, p), nb), dot(na, nb));
+        let det = 1.0 - m * m;
+        if det < 1e-9 {
+            return None;
+        }
+        let step = add(mul(na, (da - m * db) / det), mul(nb, (db - m * da) / det));
+        p = add(p, step);
+        last = norm(step);
+        if last < 1e-9 {
+            break;
+        }
+    }
+    (last < 1e-6).then_some(p)
+}
+
+/// Points of the curve where two surfaces meet between `p` and `q` (neither end), close enough
+/// that a cubic through them is the curve. False when it cannot be followed.
+fn track(a: &Sf, b: &Sf, p: V3, q: V3, depth: usize, out: &mut Vec<V3>) -> bool {
+    let chord = norm(sub(q, p));
+    if chord < 1e-4 {
+        return true;
+    }
+    let half = mul(add(p, q), 0.5);
+    let Some(m) = meet(a, b, half) else { return false };
+    let bend = norm(sub(m, half));
+    if bend > 0.45 * chord {
+        return false;
+    }
+    let on = depth < 9 && (bend > 0.01 * chord || depth == 0 && bend > 1e-5);
+    if on && !track(a, b, p, m, depth + 1, out) {
+        return false;
+    }
+    out.push(m);
+    !on || track(a, b, m, q, depth + 1, out)
+}
+
 /// Diagonal of the box around points.
 fn spread(p: &[V3]) -> f64 {
     let mut lo = [f64::INFINITY; 3];
@@ -1320,6 +1413,39 @@ fn spread(p: &[V3]) -> f64 {
         }
     }
     if p.is_empty() { 0.0 } else { norm(sub(hi, lo)) }
+}
+
+/// A smooth surface through the edges of a face with one loop of three or four (a Coons patch),
+/// its normal the way the loop has the face on its left.
+fn spanned(loops: &[Vec<(Edge, bool)>]) -> Option<Net> {
+    const N: usize = 12;
+    let [l] = loops else { return None };
+    let mut sides: Vec<Vec<V3>> = l.iter().map(|(e, d)| if *d { e.pts.clone() } else { e.pts.iter().rev().copied().collect() }).collect();
+    if sides.len() == 3 {
+        let end = *sides.last()?.last()?;
+        sides.push(vec![end; N + 1]);
+    }
+    let [bottom, right, top, left] = sides.as_slice() else { return None };
+    if sides.iter().any(|s| s.len() != N + 1) {
+        return None;
+    }
+    let at = |s: &[V3], i: usize| s.get(i).copied().unwrap_or([0.0; 3]);
+    let (p00, p10, p11, p01) = (at(bottom, 0), at(bottom, N), at(top, 0), at(top, N));
+    let t: Vec<f64> = (0..=N).map(|i| i as f64 / N as f64).collect();
+    let grid: Vec<Vec<V3>> = (0..=N)
+        .map(|i| {
+            (0..=N)
+                .map(|j| {
+                    let (u, v) = (i as f64 / N as f64, j as f64 / N as f64);
+                    let a = add(mul(at(bottom, i), 1.0 - v), mul(at(top, N - i), v));
+                    let b = add(mul(at(left, N - j), 1.0 - u), mul(at(right, j), u));
+                    let c = add(add(mul(p00, (1.0 - u) * (1.0 - v)), mul(p10, u * (1.0 - v))), add(mul(p11, u * v), mul(p01, (1.0 - u) * v)));
+                    sub(add(a, b), c)
+                })
+                .collect()
+        })
+        .collect();
+    Net::through(&t, &t, &grid)
 }
 
 /// Whether the face's normal is the surface's natural one, from its boundary: the face lies to
@@ -1343,15 +1469,47 @@ fn vote(s: &Sf, loops: &[Vec<(Edge, bool)>], extent: &[V3]) -> Option<bool> {
 
 /// XT bytes (text or binary) restated as a STEP exchange, with what could not be read.
 pub fn xt_to_step(bytes: &[u8]) -> std::result::Result<(String, Vec<String>), String> {
-    crate::guard("Parasolid import", || translate(bytes).map_err(crate::KernelError::Invalid)).map_err(|e| match e {
+    xt_streams_to_step(&[bytes])
+}
+
+/// [`xt_to_step`] of several files that make one part, as an NX part keeps each of its bodies in a
+/// stream of its own. A body that is there more than once comes once, and an earlier state of a
+/// body (a partition's, in the place of a finished one) is left out.
+pub fn xt_streams_to_step(files: &[&[u8]]) -> std::result::Result<(String, Vec<String>), String> {
+    crate::guard("Parasolid import", || translate(files).map_err(crate::KernelError::Invalid)).map_err(|e| match e {
         crate::KernelError::Invalid(m) => m,
         other => other.to_string(),
     })
 }
 
-fn translate(bytes: &[u8]) -> R<(String, Vec<String>)> {
-    let f = super::parse(bytes)?;
-    let mut t = Tr { f: &f, o: Out { lines: Vec::new() }, warnings: Vec::new() };
+/// The points of the body at `i`, rounded to a hundredth of a micrometre and sorted.
+fn outline(t: &Tr, i: u32) -> Vec<[i64; 3]> {
+    let points = t.n(i).map(|b| t.chain(b.ptr("vertex"), "next")).unwrap_or_default();
+    let mut v: Vec<[i64; 3]> =
+        points.into_iter().filter_map(|v| t.n(t.n(v)?.ptr("point"))?.v("pvec")).map(|p| p.map(|x| (x * 1e8).round() as i64)).collect();
+    v.sort_unstable();
+    v
+}
+
+/// The corners of the box round sorted points, to a micrometre.
+fn room(p: &[[i64; 3]]) -> [[i64; 3]; 2] {
+    let side = |f: fn(i64, i64) -> i64, from: i64| p.iter().fold([from; 3], |a, p| std::array::from_fn(|k| f(a[k], p[k]))).map(|x| x / 100);
+    [side(i64::min, i64::MAX), side(i64::max, i64::MIN)]
+}
+
+fn translate(streams: &[&[u8]]) -> R<(String, Vec<String>)> {
+    let mut first = None;
+    let mut files = Vec::new();
+    for s in streams {
+        match super::parse(s) {
+            Ok(f) => files.push((f, super::is_partition(s))),
+            Err(e) => first = first.or(Some(e)),
+        }
+    }
+    // Finished bodies before the states of a partition.
+    files.sort_by_key(|f| f.1);
+    let Some((f, _)) = files.first() else { return Err(first.unwrap_or_else(|| "no Parasolid data".into())) };
+    let mut t = Tr { f, known: Default::default(), o: Out { lines: Vec::new() }, warnings: Vec::new() };
     let mm = t.o.add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
     let rad = t.o.add("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
     let sr = t.o.add("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
@@ -1360,18 +1518,42 @@ fn translate(bytes: &[u8]) -> R<(String, Vec<String>)> {
         "(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mm},#{rad},#{sr}))REPRESENTATION_CONTEXT('',''))"
     ));
     let mut parts = Vec::new();
-    t.parts(f.root, Place::HOME, 0, &mut parts);
-    if parts.is_empty() {
-        let mut bodies: Vec<u32> = f.nodes.iter().filter(|(_, n)| n.kind == 12).map(|(i, _)| *i).collect();
-        bodies.sort_unstable();
-        parts = bodies.into_iter().map(|b| (b, Place::HOME)).collect();
+    let mut seen: Vec<(Vec<[i64; 3]>, [[i64; 3]; 2])> = Vec::new();
+    for (k, (f, partition)) in files.iter().enumerate() {
+        t.f = f;
+        t.known.borrow_mut().clear();
+        let mut here = Vec::new();
+        t.parts(f.root, Place::HOME, 0, &mut here);
+        if here.is_empty() {
+            let mut bodies: Vec<u32> = f.nodes.iter().filter(|(_, n)| n.kind == 12).map(|(i, _)| *i).collect();
+            bodies.sort_unstable();
+            here = bodies.into_iter().map(|b| (b, Place::HOME)).collect();
+        }
+        if files.len() > 1 {
+            here.retain(|(b, _)| {
+                let p = outline(&t, *b);
+                let r = room(&p);
+                let known = !p.is_empty() && seen.iter().any(|s| s.0 == p || (*partition && s.1 == r));
+                if !known {
+                    seen.push((p, r));
+                }
+                !known
+            });
+        }
+        parts.extend(here.into_iter().map(|(b, x)| (k, b, x)));
     }
     let watch = crate::watch::current();
     let mut styles = Vec::new();
     let mut items = Vec::new();
-    for (k, (b, x)) in parts.iter().enumerate() {
+    for (k, (file, b, x)) in parts.iter().enumerate() {
         if watch.as_ref().is_some_and(|w| w.cancelled()) {
             return Err("Parasolid import cancelled".into());
+        }
+        if let Some((f, _)) = files.get(*file)
+            && !std::ptr::eq(t.f, f)
+        {
+            t.f = f;
+            t.known.borrow_mut().clear();
         }
         let label = t.n(*b).and_then(|n| t.name(n)).unwrap_or_else(|| format!("Body{}", k + 1));
         items.extend(t.body(*b, x, &label, &mut styles));
@@ -1414,7 +1596,7 @@ pub fn xt_import(bytes: &[u8]) -> crate::Result<crate::StepImport> {
 /// A B-spline curve of a file, in metres as stored.
 #[cfg(test)]
 pub(super) fn test_spline(f: &File, nurbs: u32) -> Spl {
-    let t = Tr { f, o: Out { lines: Vec::new() }, warnings: Vec::new() };
+    let t = Tr { f, known: Default::default(), o: Out { lines: Vec::new() }, warnings: Vec::new() };
     t.spline(nurbs, |c| match c {
         [a, b, c, w] => Some([*a, *b, *c, *w]),
         [a, b, c] => Some([*a, *b, *c, 1.0]),

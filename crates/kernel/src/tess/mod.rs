@@ -178,6 +178,10 @@ pub(crate) fn plan(solid: &Solid, tol: f64, turn: Option<size::Turn>, boundary_t
         Ok((oriented_face(face, fp), eval, stats))
     };
     let mut planned = crate::par::map("face tessellation", &indexed, curved >= PARALLEL_FACES, |(fi, face)| plan_one(*fi, face, &nodes, &rules));
+    // The reference mesher knows a face outside its loop; no finer division helps here.
+    if let Some(Err(KernelError::Invalid(e))) = planned.iter().find(|r| matches!(r, Err(KernelError::Invalid(_)))) {
+        return Err(KernelError::Invalid(e.clone()));
+    }
     // A face refused at this level of detail (a boundary that comes out degenerate, or that a
     // triangulation cannot follow, between nodes too far apart) has its edges divided again,
     // finer, and it and the faces beside those edges, which share their nodes, are planned
@@ -254,6 +258,30 @@ pub(crate) fn plan(solid: &Solid, tol: f64, turn: Option<size::Turn>, boundary_t
     plan.edges = edges.iter().filter_map(oriented).collect();
     plan.edge_faces = edge_faces.into_iter().map(|fs| fs.into_iter().map(|f| u32::try_from(f).unwrap_or(u32::MAX)).collect()).collect();
     Ok((plan, stats))
+}
+
+/// Whether a surface closes on itself all round, as a ball and a ring do.
+fn closed_surface(s: &EvalSurface, dom: &uv::Domain) -> bool {
+    // Round one way; the other way it runs to a pole at both ends, or back to where it began.
+    let round = |d: usize| {
+        let Some((a, b)) = dom.range[1 - d] else { return false };
+        let at = |x: f64| if d == 0 { [0.0, x] } else { [x, 0.0] };
+        let ends = [at(a), at(b)];
+        let joined = matches!(ends.map(|q| s.derivs(q[0], q[1])), [Some((p, ..)), Some((q, ..))] if p.dist(q) <= 1e-9 * (1.0 + p.len()));
+        joined || ends.iter().all(|q| uv::degenerate(s, *q, d))
+    };
+    match dom.period {
+        [Some(_), Some(_)] => true,
+        [Some(_), None] => round(0),
+        [None, Some(_)] => round(1),
+        _ => false,
+    }
+}
+
+/// Twice the area a closed polygon encloses, positive counter-clockwise.
+fn signed_area(l: &[[f64; 2]]) -> f64 {
+    let next = l.iter().cycle().skip(1);
+    l.iter().zip(next).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum()
 }
 
 /// Whether every curved face's boundary lies on the face's surface, within `accept`: a point
@@ -532,6 +560,14 @@ fn plan_face(
             projected = seam::cut(s, &projected, *d, per, rules, h).ok_or_else(|| fail("boundary winds around the surface"))?;
         }
         _ => return Err(fail("boundary winds around the surface both ways")),
+    }
+    // The rest of a ball or a ring round a patch of it: the loop runs clockwise, and the face is what
+    // lies outside it. Filling the loop would draw the patch a second time.
+    if let ([], [l]) = (wound.as_slice(), projected.as_slice())
+        && closed_surface(s, &dom)
+        && signed_area(&l.uv) < 0.0
+    {
+        return Err(KernelError::Invalid(format!("tessellation: face {fi} is the outside of its loop on a closed surface")));
     }
     // Split poles.
     let mut fixed: Vec<Vec3> = Vec::new();

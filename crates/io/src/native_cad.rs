@@ -52,12 +52,13 @@ pub fn native_cad_to_step(bytes: &[u8], file: &str) -> Result<(String, Vec<Strin
 
 #[cfg(not(target_arch = "wasm32"))]
 fn by_cadmpeg(bytes: &[u8], name: &str, ext: &str) -> Result<(String, Vec<String>), String> {
-    let r = solidcraft_kernel::guard("cadmpeg import", || convert::to_step(name, bytes).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(
-        |e| match e {
-            solidcraft_kernel::KernelError::Invalid(m) => m,
-            e => e.to_string(),
-        },
-    );
+    let r =
+        solidcraft_kernel::guard("cadmpeg import", || convert::to_step(name, bytes).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(|e| {
+            match e {
+                solidcraft_kernel::KernelError::Invalid(m) => m,
+                e => e.to_string(),
+            }
+        });
     match r {
         Err(e) if ext == "sldprt" => embedded_parasolid(bytes).ok_or(e),
         r => r,
@@ -68,8 +69,8 @@ fn by_cadmpeg(bytes: &[u8], name: &str, ext: &str) -> Result<(String, Vec<String
 const MAX_STREAMS: usize = 20_000;
 const MAX_UNPACKED: usize = 512 << 20;
 
-/// The Parasolid bodies kept inside a part file, plain or zlib-packed, as STEP: those of the
-/// largest stream that reads (others hold earlier states of the same part).
+/// The Parasolid bodies kept inside a part file, plain or zlib-packed, as STEP. NX keeps each
+/// body in a stream of its own.
 fn embedded_parasolid(bytes: &[u8]) -> Option<(String, Vec<String>)> {
     const START: &[u8] = b"PS\0\0\0";
     // A stream of changes (deltas) means nothing without the rest.
@@ -101,8 +102,8 @@ fn embedded_parasolid(bytes: &[u8]) -> Option<(String, Vec<String>)> {
             break;
         }
     }
-    found.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    found.iter().find_map(|s| solidcraft_kernel::xt_to_step(s).ok())
+    let streams: Vec<&[u8]> = found.iter().map(Vec::as_slice).collect();
+    if streams.is_empty() { None } else { solidcraft_kernel::xt_streams_to_step(&streams).ok() }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

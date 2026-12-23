@@ -185,7 +185,7 @@ pub use fill::{PATCH_ANGLE_TOL_DEG, PatchReport, PatchSpec, patch_edges_crowned,
 pub use helix::{loft_to_point, sweep_helix, sweep_helix_mesh, sweep_helix_with};
 pub use iges_in::{MAX_IGES_BYTES, iges_import, iges_to_step};
 pub use iges_out::iges_export_bodies;
-pub use xt::read::{xt_import, xt_to_step};
+pub use xt::read::{xt_import, xt_streams_to_step, xt_to_step};
 pub use xt::write::xt_export_bodies;
 pub use xt::{MAX_XT_BYTES, is_xt};
 pub use lip::{raise_band, rim_band};

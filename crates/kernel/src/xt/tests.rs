@@ -221,3 +221,59 @@ fn crossing_pipes_have_true_walls_and_edges_on_them() {
     }
     assert!(worst < 1e-5, "{worst} mm off");
 }
+
+/// The rest of a ball or a ring round a patch of it (how a file splits one in two faces) is drawn
+/// whole, not as the patch a second time.
+#[test]
+fn a_ball_and_a_ring_read_back_are_drawn_whole() {
+    let ball = sphere(Vec3::new(30.0, 40.0, 10.0), 10.0).unwrap();
+    let ring = torus(Vec3::new(65.0, 40.0, 5.0), 15.0, 4.0).unwrap();
+    for b in [&ball, &ring] {
+        let l = [ExportBody { name: "B".into(), body: b, color: None }];
+        let i = xt_import(&xt_export_bodies(&l, &StepHeader::default(), false).unwrap()).unwrap();
+        let m = i.bodies[0].body.display_mesh_angular(0.05, 0.2).unwrap();
+        let drawn: f64 = m.triangles.iter().filter_map(|t| m.tri(t)).map(|[a, b, c]| (b - a).cross(c - a).len() / 2.0).sum();
+        assert!(rel(drawn, measure(b).unwrap().area) < 1e-2, "{drawn}");
+    }
+}
+
+/// A file as version 19 writes it (SolidWorks saves those): index maps on the body, lists in their
+/// newer order, and no field names anywhere.
+#[test]
+fn version_19_files_read() {
+    let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+    let file = xt_export_bodies(&[ExportBody { name: "B".into(), body: &b, color: None }], &StepHeader::default(), false).unwrap();
+    let new = super::layout(super::Layout::Nineteen);
+    let f = super::parse(&file).unwrap();
+    let mut order: Vec<_> = f.nodes.into_iter().collect();
+    order.sort_by_key(|n| n.0);
+    let mut nodes: Vec<super::Node> = Vec::new();
+    for (_, mut n) in order {
+        if n.kind == 12 {
+            n.vals.extend([0.0; 4]);
+        }
+        if n.kind == 80 {
+            n.vals.insert(11, 0.0);
+        }
+        n.def = new[&n.kind].clone();
+        nodes.push(n);
+    }
+    let text = String::from_utf8(super::emit(&nodes, false, true)).unwrap();
+    let text = text.replace("modeller version 1300000", "modeller version 2800224").replace("SCH_1300000_13006", "SCH_1901000_19008");
+    let i = xt_import(text.as_bytes()).unwrap();
+    assert!(i.warnings.is_empty() && rel(measure(&i.bodies[0].body).unwrap().volume, 6000.0) < 1e-9);
+}
+
+/// Bodies in streams of their own make one part; the same body twice comes once.
+#[test]
+fn streams_of_one_part_are_put_together() {
+    let a = box_solid(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)).unwrap();
+    let b = box_solid(Vec3::new(10.0, 0.0, 0.0), Vec3::new(14.0, 2.0, 3.0)).unwrap();
+    let file = |b: &Body| xt_export_bodies(&[ExportBody { name: String::new(), body: b, color: None }], &StepHeader::default(), true).unwrap();
+    let (x, y) = (file(&a), file(&b));
+    let (step, warnings) = super::read::xt_streams_to_step(&[&x, &y, &x]).unwrap();
+    assert!(warnings.is_empty());
+    let mut v: Vec<f64> = crate::step_import(&step).unwrap().bodies.iter().map(|b| measure(&b.body).unwrap().volume).collect();
+    v.sort_by(f64::total_cmp);
+    assert!(v.len() == 2 && rel(v[0], 6.0) < 1e-9 && rel(v[1], 24.0) < 1e-9, "{v:?}");
+}

@@ -30,7 +30,7 @@ const STEP_TEXT: &str = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-IS
 
 /// The file imports as one solid with the box's volume, through the same Import feature as STEP.
 fn imports_the_block(bytes: &[u8], file: &str) {
-        let sf = crate::step_import_feature(bytes, &format!("dir/{file}")).unwrap();
+    let sf = crate::step_import_feature(bytes, &format!("dir/{file}")).unwrap();
     assert_eq!(sf.import.bodies.len(), 1, "{file}");
     let solidcraft_doc::FeatureKind::Import { file: held, step, .. } = &sf.kind else { panic!("not an Import feature") };
     assert_eq!(held, file);

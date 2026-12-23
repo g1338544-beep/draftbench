@@ -371,6 +371,12 @@ fn data_start(b: &[u8]) -> usize {
     }
 }
 
+/// Is this a partition: a session's bodies with their history, not a part handed over?
+fn is_partition(b: &[u8]) -> bool {
+    let d = b.get(data_start(b)..).unwrap_or(&[]);
+    d.get(..d.len().min(200)).is_some_and(|h| h.windows(11).any(|w| w == b"(partition)"))
+}
+
 /// Does this look like an XT file?
 pub fn is_xt(b: &[u8]) -> bool {
     let d = b.get(data_start(b)..).unwrap_or(&[]);
@@ -419,15 +425,88 @@ pub(crate) fn parse(bytes: &[u8]) -> R<File> {
     if user > 1024 {
         return Err("Parasolid file with a bad user field size".into());
     }
-    let base = base();
-    let mut defs: HashMap<u16, Rc<Def>> = if embedded { HashMap::new() } else { base.clone() };
-    // Attribute definitions got their field names with schema 13.
-    if parts.last().and_then(|p| p.parse::<u32>().ok()).is_some_and(|v| v < 13_000)
-        && let Some(d) = defs.get(&80)
-    {
-        let fields = d.fields.iter().filter(|f| f.name != "field_names").cloned().collect();
-        defs.insert(80, Rc::new(Def { fields }));
+    let version = parts.last().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let start = r.at;
+    if embedded {
+        return nodes(&mut r, HashMap::new(), true, user, &schema);
     }
+    // A file in a schema of its own names no fields. The layouts known are tried, the likeliest
+    // for its version first: a wrong one soon stops making sense.
+    let order = match version {
+        0..13_000 => [Layout::Twelve, Layout::Thirteen, Layout::Nineteen],
+        13_000..15_000 => [Layout::Thirteen, Layout::Nineteen, Layout::Twelve],
+        _ => [Layout::Nineteen, Layout::Thirteen, Layout::Twelve],
+    };
+    let mut first = None;
+    for l in order {
+        r.at = start;
+        match nodes(&mut r, layout(l), false, user, &schema) {
+            Ok(f) => return Ok(f),
+            Err(e) => first = first.or(Some(e)),
+        }
+    }
+    Err(first.unwrap_or_else(|| SHORT.into()))
+}
+
+/// Node layouts of schemas that files do not spell out.
+#[derive(Clone, Copy)]
+enum Layout {
+    /// Up to 12: attribute definitions without field names.
+    Twelve,
+    /// The base schema.
+    Thirteen,
+    /// 19 and its neighbours: lists in another order, and index maps on bodies and pointer lists (as
+    /// newer files describe the same fields in their schema edits).
+    Nineteen,
+}
+
+fn layout(l: Layout) -> HashMap<u16, Rc<Def>> {
+    let mut defs = base();
+    let field = |name: &str, ty: u8, count: usize| Field { name: name.into(), ty, count, sent: true };
+    let mut set = |kind: u16, f: &dyn Fn(&[Field]) -> Vec<Field>| {
+        if let Some(d) = defs.get(&kind) {
+            let fields = f(&d.fields);
+            defs.insert(kind, Rc::new(Def { fields }));
+        }
+    };
+    match l {
+        Layout::Twelve => set(80, &|f| f.iter().filter(|f| f.name != "field_names").cloned().collect()),
+        Layout::Thirteen => {}
+        Layout::Nineteen => {
+            set(12, &|f| {
+                let mut f = f.to_vec();
+                f.push(field("index_map_offset", b'd', 0));
+                f.extend(["index_map", "node_id_index_map", "schema_embedding_map"].map(|n| field(n, b'p', 0)));
+                f
+            });
+            set(70, &|_| {
+                vec![
+                    field("node_id", b'd', 0),
+                    field("list_type", b'u', 0),
+                    field("notransmit", b'l', 0),
+                    field("owner", b'p', 0),
+                    field("next", b'p', 0),
+                    field("previous", b'p', 0),
+                    field("list_length", b'd', 0),
+                    field("block_length", b'd', 0),
+                    field("finger_index", b'd', 0),
+                    field("finger_block", b'p', 0),
+                    field("list_block", b'p', 0),
+                ]
+            });
+            set(74, &|f| {
+                let mut f = f.to_vec();
+                f.insert(1, field("index_map_offset", b'd', 0));
+                f
+            });
+        }
+    }
+    defs
+}
+
+/// The nodes that follow a file's header.
+fn nodes(r: &mut Rd, mut defs: HashMap<u16, Rc<Def>>, embedded: bool, user: usize, schema: &str) -> R<File> {
+    let base = if embedded { base() } else { HashMap::new() };
     let mut file = File { nodes: HashMap::new(), root: 0 };
     loop {
         let kind = u16::try_from(r.short()?).map_err(|_| "bad node type in the Parasolid file")?;
