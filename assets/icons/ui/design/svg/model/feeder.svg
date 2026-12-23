@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Part feeder</title>
+  <path d="M8 5.14L56 5.14L40 27.14L24 27.14Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M26 29.14L38 29.14L38 37.14L26 37.14Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="22" cy="13.14" r="3.6" fill="#236ead"/>
+  <circle cx="34" cy="13.14" r="3.6" fill="#236ead"/>
+  <circle cx="44" cy="12.14" r="3.6" fill="#236ead"/>
+  <circle cx="32" cy="21.14" r="3.6" fill="#236ead"/>
+  <circle cx="32" cy="45.14" r="4" fill="#236ead"/>
+  <circle cx="32" cy="56.14" r="4" fill="#236ead"/>
+</svg>

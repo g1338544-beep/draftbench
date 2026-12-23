@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Insert design</title>
+  <path d="M6.44 3.94L32.44 3.94L44.44 15.94L44.44 57.94L6.44 57.94Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.44 3.94L32.44 15.94L44.44 15.94" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.72 28.44L25.44 36.94L25.44 53.94L10.72 45.44Z" fill="#328bd3"/>
+  <path d="M40.16 28.44L25.44 36.94L25.44 53.94L40.16 45.44Z" fill="#236ead"/>
+  <path d="M25.44 19.94L40.16 28.44L25.44 36.94L10.72 28.44Z" fill="#b9ddf8"/>
+  <path d="M25.44 19.94L40.16 28.44L40.16 45.44L25.44 53.94L10.72 45.44L10.72 28.44Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.72 28.44L25.44 36.94L40.16 28.44" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M25.44 36.94L25.44 53.94" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M34.04 48.94A12.4 12.4 0 1 0 58.84 48.94A12.4 12.4 0 1 0 34.04 48.94Z" fill="#ffffff"/>
+  <path d="M36.04 48.94A10.4 10.4 0 1 0 56.84 48.94A10.4 10.4 0 1 0 36.04 48.94Z" fill="#236ead"/>
+  <path d="M41.44 48.94L51.44 48.94" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M46.44 43.94L46.44 53.94" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

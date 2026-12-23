@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Gripper</title>
+  <path d="M24 5L40 5A2 2 0 0 1 42 7L42 13A2 2 0 0 1 40 15L24 15A2 2 0 0 1 22 13L22 7A2 2 0 0 1 24 5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11 15L53 15A3 3 0 0 1 56 18L56 24A3 3 0 0 1 53 27L11 27A3 3 0 0 1 8 24L8 18A3 3 0 0 1 11 15Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10 27L20 27L20 51L25 51L25 59L10 59Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54 27L44 27L44 51L39 51L39 59L54 59Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27.5 41L36.5 41A1.5 1.5 0 0 1 38 42.5L38 56.5A1.5 1.5 0 0 1 36.5 58L27.5 58A1.5 1.5 0 0 1 26 56.5L26 42.5A1.5 1.5 0 0 1 27.5 41Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

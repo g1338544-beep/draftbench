@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Validate a material</title>
+  <path d="M5.44 26.94A22 22 0 1 0 49.44 26.94A22 22 0 1 0 5.44 26.94Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15.44 26.94A12 12 0 0 1 27.44 14.94" fill="none" stroke="#e2e8ef" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M35.04 47.94A12.4 12.4 0 1 0 59.84 47.94A12.4 12.4 0 1 0 35.04 47.94Z" fill="#ffffff"/>
+  <path d="M37.04 47.94A10.4 10.4 0 1 0 57.84 47.94A10.4 10.4 0 1 0 37.04 47.94Z" fill="#236ead"/>
+  <path d="M42.44 47.94L46.04 51.74L52.64 43.94" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

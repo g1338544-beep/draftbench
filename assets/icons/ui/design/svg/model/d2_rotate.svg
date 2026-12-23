@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Rotate</title>
+  <path d="M8.2 30.85L34.2 30.85L34.2 54.85L8.2 54.85Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M22.42 7.87A35 35 0 0 1 53.65 29.74" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M55.2 40.85L46.2 28.85L59.2 24.85Z" fill="#236ead"/>
+  <circle cx="8.2" cy="54.85" r="3.4" fill="#34465b"/>
+</svg>

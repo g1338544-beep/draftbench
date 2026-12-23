@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Reach point</title>
+  <path d="M10.58 51.42L20.58 25.42" fill="none" stroke="#34465b" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.58 51.42L20.58 25.42" fill="none" stroke="#b8c3cf" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M20.58 25.42L40.58 29.42" fill="none" stroke="#34465b" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M20.58 25.42L40.58 29.42" fill="none" stroke="#b8c3cf" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4.58 51.42A6 6 0 1 0 16.58 51.42A6 6 0 1 0 4.58 51.42Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15.08 25.42A5.5 5.5 0 1 0 26.08 25.42A5.5 5.5 0 1 0 15.08 25.42Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M42.58 15.42A8 8 0 1 0 58.58 15.42A8 8 0 1 0 42.58 15.42Z" fill="#ffffff" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="50.58" cy="15.42" r="2.6" fill="#236ead"/>
+</svg>

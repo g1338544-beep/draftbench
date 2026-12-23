@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Inspect a library</title>
+  <path d="M4.39 3.89L13.39 3.89A1.5 1.5 0 0 1 14.89 5.39L14.89 44.39A1.5 1.5 0 0 1 13.39 45.89L4.39 45.89A1.5 1.5 0 0 1 2.89 44.39L2.89 5.39A1.5 1.5 0 0 1 4.39 3.89Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16.39 3.89L25.39 3.89A1.5 1.5 0 0 1 26.89 5.39L26.89 44.39A1.5 1.5 0 0 1 25.39 45.89L16.39 45.89A1.5 1.5 0 0 1 14.89 44.39L14.89 5.39A1.5 1.5 0 0 1 16.39 3.89Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.39 3.89L37.39 3.89A1.5 1.5 0 0 1 38.89 5.39L38.89 44.39A1.5 1.5 0 0 1 37.39 45.89L28.39 45.89A1.5 1.5 0 0 1 26.89 44.39L26.89 5.39A1.5 1.5 0 0 1 28.39 3.89Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48.89 46.89L57.89 56.89" fill="none" stroke="#ffffff" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M25.89 38.89A16 16 0 1 0 57.89 38.89A16 16 0 1 0 25.89 38.89Z" fill="#ffffff"/>
+  <path d="M30.39 38.89A11.5 11.5 0 1 0 53.39 38.89A11.5 11.5 0 1 0 30.39 38.89Z" fill="#ffffff" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M50.89 47.89L57.89 55.89" fill="none" stroke="#236ead" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

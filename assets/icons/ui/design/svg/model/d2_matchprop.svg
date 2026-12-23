@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Match properties</title>
+  <path d="M10.64 5.5L38.64 5.5A3 3 0 0 1 41.64 8.5L41.64 16.5A3 3 0 0 1 38.64 19.5L10.64 19.5A3 3 0 0 1 7.64 16.5L7.64 8.5A3 3 0 0 1 10.64 5.5Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41.64 12.5L51.64 12.5L51.64 27.5L27.64 27.5L27.64 33.5" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.64 33.5L30.64 33.5A3 3 0 0 1 33.64 36.5L33.64 55.5A3 3 0 0 1 30.64 58.5L24.64 58.5A3 3 0 0 1 21.64 55.5L21.64 36.5A3 3 0 0 1 24.64 33.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="51.64" cy="49.5" r="6" fill="#236ead"/>
+</svg>

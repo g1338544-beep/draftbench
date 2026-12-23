@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Resize face</title>
+  <path d="M8.64 13.86L42.64 13.86A2 2 0 0 1 44.64 15.86L44.64 55.86A2 2 0 0 1 42.64 57.86L8.64 57.86A2 2 0 0 1 6.64 55.86L6.64 15.86A2 2 0 0 1 8.64 13.86Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15.64 35.86A10 10 0 1 0 35.64 35.86A10 10 0 1 0 15.64 35.86Z" fill="#b9ddf8" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M21.14 35.86A4.5 4.5 0 1 0 30.14 35.86A4.5 4.5 0 1 0 21.14 35.86Z" fill="#ffffff" stroke="#6f879c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M38.64 21.86L52.54 10.04" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M58.64 4.86L54.7 14.12L48.87 7.26Z" fill="#236ead"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Model view</title>
+  <path d="M7 6L57 6A3 3 0 0 1 60 9L60 55A3 3 0 0 1 57 58L7 58A3 3 0 0 1 4 55L4 9A3 3 0 0 1 7 6Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11.22 20L32 32L32 56L11.22 44Z" fill="#328bd3"/>
+  <path d="M52.78 20L32 32L32 56L52.78 44Z" fill="#236ead"/>
+  <path d="M32 8L52.78 20L32 32L11.22 20Z" fill="#b9ddf8"/>
+  <path d="M32 8L52.78 20L52.78 44L32 56L11.22 44L11.22 20Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11.22 20L32 32L52.78 20" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32 32L32 56" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

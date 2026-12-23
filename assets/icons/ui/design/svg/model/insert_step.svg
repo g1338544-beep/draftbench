@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Insert a file into the design</title>
+  <path d="M20.43 5.39L46.42 5.39L58.42 17.39L58.42 45.39L20.43 45.39Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M46.42 5.39L46.42 17.39L58.42 17.39" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27.3 22.39L39.42 29.39L39.42 43.39L27.3 36.39Z" fill="#328bd3"/>
+  <path d="M51.55 22.39L39.42 29.39L39.42 43.39L51.55 36.39Z" fill="#236ead"/>
+  <path d="M39.42 15.39L51.55 22.39L39.42 29.39L27.3 22.39Z" fill="#b9ddf8"/>
+  <path d="M39.42 15.39L51.55 22.39L51.55 36.39L39.42 43.39L27.3 36.39L27.3 22.39Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27.3 22.39L39.42 29.39L51.55 22.39" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M39.42 29.39L39.42 43.39" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M6.43 55.39L26.43 55.39" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M34.42 55.39L25.43 59.89L25.43 50.89Z" fill="#236ead"/>
+</svg>

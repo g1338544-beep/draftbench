@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Polyline</title>
+  <path d="M6 48L16 16L34 16A12 12 0 0 1 46 28L46 40L58 40" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="6" cy="48" r="4" fill="#34465b"/>
+  <circle cx="16" cy="16" r="4" fill="#34465b"/>
+  <circle cx="58" cy="40" r="4" fill="#34465b"/>
+</svg>

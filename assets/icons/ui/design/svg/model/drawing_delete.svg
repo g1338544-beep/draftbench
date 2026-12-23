@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Delete a view</title>
+  <path d="M6.94 4.94L48.94 4.94A3 3 0 0 1 51.94 7.94L51.94 45.94A3 3 0 0 1 48.94 48.94L6.94 48.94A3 3 0 0 1 3.94 45.94L3.94 7.94A3 3 0 0 1 6.94 4.94Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M13.94 14.94L35.94 14.94L35.94 34.94L13.94 34.94Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M36.54 47.94A12.4 12.4 0 1 0 61.34 47.94A12.4 12.4 0 1 0 36.54 47.94Z" fill="#ffffff"/>
+  <path d="M38.54 47.94A10.4 10.4 0 1 0 59.34 47.94A10.4 10.4 0 1 0 38.54 47.94Z" fill="#236ead"/>
+  <path d="M44.94 43.94L52.94 51.94" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M52.94 43.94L44.94 51.94" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

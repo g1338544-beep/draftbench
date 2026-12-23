@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Save every sheet</title>
+  <path d="M18.79 4.04L54.79 4.04A2 2 0 0 1 56.79 6.04L56.79 38.04A2 2 0 0 1 54.79 40.04L18.79 40.04A2 2 0 0 1 16.79 38.04L16.79 6.04A2 2 0 0 1 18.79 4.04Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M12.79 11.04L48.79 11.04A2 2 0 0 1 50.79 13.04L50.79 45.04A2 2 0 0 1 48.79 47.04L12.79 47.04A2 2 0 0 1 10.79 45.04L10.79 13.04A2 2 0 0 1 12.79 11.04Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M6.79 18.04L42.79 18.04A2 2 0 0 1 44.79 20.04L44.79 52.04A2 2 0 0 1 42.79 54.04L6.79 54.04A2 2 0 0 1 4.79 52.04L4.79 20.04A2 2 0 0 1 6.79 18.04Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.79 32.04L54.79 52.04" fill="none" stroke="#ffffff" stroke-width="6.65" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.79 60.04L50.29 51.04L59.29 51.04Z" fill="#ffffff" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.79 32.04L54.79 52.04" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.79 60.04L50.29 51.04L59.29 51.04Z" fill="#236ead"/>
+</svg>

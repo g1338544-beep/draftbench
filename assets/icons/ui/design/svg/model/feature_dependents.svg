@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Feature dependents</title>
+  <path d="M14 32L30 32L30 14L46 14" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M30 32L30 50L46 50" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7 23L19 23A3 3 0 0 1 22 26L22 38A3 3 0 0 1 19 41L7 41A3 3 0 0 1 4 38L4 26A3 3 0 0 1 7 23Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45 5L57 5A3 3 0 0 1 60 8L60 20A3 3 0 0 1 57 23L45 23A3 3 0 0 1 42 20L42 8A3 3 0 0 1 45 5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45 41L57 41A3 3 0 0 1 60 44L60 56A3 3 0 0 1 57 59L45 59A3 3 0 0 1 42 56L42 44A3 3 0 0 1 45 41Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

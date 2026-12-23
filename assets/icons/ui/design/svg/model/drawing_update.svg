@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Update the drawing</title>
+  <path d="M7 6L57 6A3 3 0 0 1 60 9L60 55A3 3 0 0 1 57 58L7 58A3 3 0 0 1 4 55L4 9A3 3 0 0 1 7 6Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M44.12 25A14 14 0 0 1 25 44.12" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M19.88 39A14 14 0 0 1 39 19.88" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M46 33L39 22L52 21Z" fill="#236ead"/>
+  <path d="M18 31L12 43L25 42Z" fill="#236ead"/>
+</svg>

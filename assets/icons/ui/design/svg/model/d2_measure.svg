@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Measure a line</title>
+  <path d="M6.42 51.42L50.42 7.42" fill="none" stroke="#34465b" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27.42 33.42L55.42 33.42A3 3 0 0 1 58.42 36.42L58.42 54.42A3 3 0 0 1 55.42 57.42L27.42 57.42A3 3 0 0 1 24.42 54.42L24.42 36.42A3 3 0 0 1 27.42 33.42Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M31.42 33.42L31.42 39.42" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M38.42 33.42L38.42 42.42" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45.42 33.42L45.42 39.42" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M52.42 33.42L52.42 42.42" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

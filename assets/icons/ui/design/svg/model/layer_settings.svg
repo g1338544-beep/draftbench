@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Layer settings</title>
+  <path d="M3.64 35.14L27.64 21.14L51.64 35.14L27.64 49.14Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M3.64 19.14L27.64 5.14L51.64 19.14L27.64 33.14Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M31.64 45.14A15 15 0 1 0 61.64 45.14A15 15 0 1 0 31.64 45.14Z" fill="#ffffff"/>
+  <path d="M54.41 43.24L59.1 43.26L59.1 47.02L54.41 47.04L53.48 49.29L56.78 52.62L54.12 55.28L50.79 51.98L48.54 52.91L48.52 57.6L44.76 57.6L44.74 52.91L42.49 51.98L39.16 55.28L36.5 52.62L39.8 49.29L38.87 47.04L34.18 47.02L34.18 43.26L38.87 43.24L39.8 40.99L36.5 37.66L39.16 35L42.49 38.3L44.74 37.37L44.76 32.68L48.52 32.68L48.54 37.37L50.79 38.3L54.12 35L56.78 37.66L53.48 40.99Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M43.28 45.14A3.36 3.36 0 1 0 50 45.14A3.36 3.36 0 1 0 43.28 45.14Z" fill="#ffffff" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
