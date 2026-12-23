@@ -225,7 +225,9 @@ pub fn show(s: &mut Session, m: &MotionStudy, step: f64) {
                 let colours: Vec<[u8; 3]> = shown.values.iter().map(|v| mixed(own, ramp(thinned(*v, limit)), on)).collect();
                 box_ = place(&mut view, shown, colours, &pose);
                 hide.push(part);
-                if step >= w.from && since < 2.5 {
+                // Until the part is taken away.
+                let gone = m.carries.iter().any(|c| c.part == part && c.from >= w.to - 1e-6 && step > c.from && since > 1.5);
+                if step >= w.from && !gone {
                     let thinnest = most.map_or(0.0, |x| f64::from(-x.1) * 100.0).max(0.0);
                     let d = &f.draw;
                     if let Some(at) = most.and_then(|x| view.parts.last()?.mesh.positions.get(x.0).copied()).filter(|_| p > 0.3) {
@@ -260,7 +262,10 @@ pub fn show(s: &mut Session, m: &MotionStudy, step: f64) {
                     hide.push(part);
                     continue;
                 }
-                let cool = ((since - 0.4) / 1.0).clamp(0.0, 1.0);
+                // Taken out of its mold it is the part's own colour again; one nobody takes stays
+                // as it filled, to be looked at.
+                let taken = m.carries.iter().any(|c| c.part == part && c.from >= w.to - 1e-6);
+                let cool = if taken { ((since - 0.4) / 1.0).clamp(0.0, 1.0) } else { 0.0 };
                 if cool < 1.0 {
                     let shown = f.at(done);
                     let front = done as f32;
@@ -538,6 +543,9 @@ mod tests {
         assert!(s.execute("sim.filling", &json!({"body": "Nobody"})).is_err());
         assert_eq!(serde_json::to_string(&*s.doc).unwrap(), before);
         let r = run(&mut s, "sim.filling", json!({"body": "Plate", "gate": [0, 20, 1.5]}));
+        let mut t = s.scratch();
+        run(&mut t, "motion.play", json!({"study": r["study"], "step": r["steps"]}));
+        assert!(t.work_view.as_ref().is_some_and(|w| w.legend.is_some() && w.spots.iter().any(|x| x.label == "Fills last")));
         assert!(r["fill_time"].as_f64().unwrap() > 0.0 && r["last"][0].as_f64().unwrap() > 30.0, "{r}");
         run(&mut s, "edit.undo", json!({}));
         assert_eq!(serde_json::to_string(&*s.doc).unwrap(), before);
