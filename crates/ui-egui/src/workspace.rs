@@ -336,6 +336,8 @@ pub const SECTIONS: &[Section] = &[
         promoted: 8,
         ids: &[
             "sim.mover",
+            "sim.weld_jig",
+            "sim.check_fixture",
             "sim.conveyor",
             "sim.gantry",
             "sim.robot",

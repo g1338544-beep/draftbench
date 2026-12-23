@@ -225,9 +225,12 @@ fn fields(command: &str) -> Option<&'static [Field]> {
             Choice("material", "Material", work::SHEETS),
             Choice("punch", "The punch goes", &["auto", "-Z", "Z", "X", "-X", "Y", "-Y"]),
             Num("time", "Time (s)", "3"),
+            Choice("show", "Show", &["tools", "part"]),
         ],
         "sim.filling" => &[Choice("material", "Material", work::PLASTICS), Num("time", "Time (s)", "5")],
-        "sim.example" => &[Choice("kind", "Example", &["line", "cell", "press", "mold"])],
+        "sim.weld_jig" => &[Point("at", "Base top (x, y, z)", "0, 0, 0"), Text("name", "Name")],
+        "sim.check_fixture" => &[Point("at", "Base top (x, y, z)", "0, 0, 0"), Text("name", "Name")],
+        "sim.example" => &[Choice("kind", "Example", &["line", "cell", "press", "mold", "weld", "check"])],
         _ => return None,
     })
 }
@@ -245,6 +248,8 @@ fn choice_name(v: &str) -> &'static str {
         "line" => tr_label("Conveyor, sensor and gripper"),
         "press" => tr_label("Stamping press"),
         "mold" => tr_label("Injection mold"),
+        "weld" => tr_label("Welding jig"),
+        "check" => tr_label("Checking fixture (CF)"),
         "X" => "+X",
         "-X" => "-X",
         "Y" => "+Y",
@@ -252,6 +257,8 @@ fn choice_name(v: &str) -> &'static str {
         "Z" => "+Z",
         "-Z" => "-Z",
         "auto" => tr_label("Automatic"),
+        "tools" => tr_label("With punch and die, cut in half"),
+        "part" => tr_label("The part alone"),
         v => work::material_name(v),
     }
 }
@@ -347,6 +354,9 @@ fn form_params(f: &Form) -> Result<Value, String> {
                 p.insert((*k).into(), json!(list.get(*pick)));
             }
         }
+    }
+    if let Some(x) = p.remove("show") {
+        p.insert("tools".into(), json!(x == "tools"));
     }
     Ok(Value::Object(p))
 }
@@ -577,7 +587,7 @@ fn record(app: &mut SolveApp) {
 }
 
 /// The kinds of step, by the key that makes one.
-const KINDS: [(&str, &str); 13] = [
+const KINDS: [(&str, &str); 15] = [
     ("move", "Move a joint"),
     ("reach", "Robot goes to"),
     ("convey", "Conveyor moves parts"),
@@ -591,6 +601,8 @@ const KINDS: [(&str, &str); 13] = [
     ("sequence", "One after another"),
     ("form", "Form the sheet"),
     ("fill", "Fill with plastic"),
+    ("weld", "Weld a seam"),
+    ("check", "Check on a fixture"),
 ];
 
 fn kind_of(v: &Value) -> usize {
@@ -603,6 +615,9 @@ struct Names {
     sensors: Vec<String>,
     /// The robots' hands.
     hands: Vec<String>,
+    /// The line along the edges selected in the view, and the points and faces selected there.
+    seam: Vec<[f64; 3]>,
+    spots: Vec<([f64; 3], Option<[f64; 3]>)>,
 }
 
 fn names(app: &SolveApp) -> Names {
@@ -619,6 +634,8 @@ fn names(app: &SolveApp) -> Names {
             .filter_map(|j| doc.occurrences.iter().find(|o| o.id == j.b.occurrence))
             .map(|o| o.name.clone())
             .collect(),
+        seam: work::picked_seam(app),
+        spots: work::picked_spots(app),
     }
 }
 
@@ -636,6 +653,8 @@ fn blank_step(kind: usize, n: &Names) -> Value {
         "hide" => json!({"hide": part}),
         "form" => json!({"form": part, "material": "spcc", "time": 1.5}),
         "fill" => json!({"fill": part, "material": "pp", "time": 3.0}),
+        "weld" => json!({"weld": part, "along": [], "size": 4, "time": 3.0}),
+        "check" => json!({"check": part, "points": [], "each": 1.0}),
         "together" => json!({"together": [{"wait": 0.5}, {"wait": 0.5}]}),
         _ => json!({"wait": 1.0}),
     }
@@ -825,12 +844,21 @@ fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str) -> bool {
                 v["time"] = json!(if k == "form" { 1.5 } else { 3.0 });
             }
             changed |= number_row(ui, "Time (s)", key("time"), &mut v["time"]);
+            if k == "form" {
+                let mut tools = v["tools"] == json!(true);
+                if ui_kit::checkbox(ui, tr_label("With a die set made from the part"), &mut tools).changed() {
+                    v["tools"] = json!(tools);
+                    changed = true;
+                }
+            }
             let mut clear = v["solid"] != json!(true);
             if ui_kit::checkbox(ui, tr_label("See through the tools"), &mut clear).changed() {
                 v["solid"] = json!(!clear);
                 changed = true;
             }
         }
+        "weld" => changed |= work::weld_rows(ui, n, id, v),
+        "check" => changed |= work::check_rows(ui, n, id, v),
         k @ ("together" | "sequence") => {
             let mut gone = None;
             if let Some(list) = v[k].as_array_mut() {

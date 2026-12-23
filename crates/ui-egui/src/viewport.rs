@@ -982,6 +982,12 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
             }
         }
     }
+    for (a, b, c) in s.work_view.iter().flat_map(|w| &w.seams) {
+        sc.line(a.to_f32(), b.to_f32(), [c[0], c[1], c[2], 255], 5.0, false);
+    }
+    for (a, b, c) in s.work_view.iter().flat_map(|w| &w.sparks) {
+        sc.line(a.to_f32(), b.to_f32(), [c[0], c[1], c[2], 255], 1.8, false);
+    }
     if app.ui.ground_shadow && app.ui.visual_style != 2 && app.cam.pitch > 0.0 {
         ground_shadow(&mut sc, app, &st);
     }
@@ -3058,7 +3064,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             analysis_colors: crate::gpu::analysis_colors(&t.analysis),
             access: crate::access::map(app),
             // Outlines would streak a sheet that is only half formed.
-            outline: matches!(app.ui.visual_style, 0 | 3) && app.session.work_view.as_ref().is_none_or(|w| w.parts.is_empty()),
+            outline: matches!(app.ui.visual_style, 0 | 3) && app.session.work_view.as_ref().is_none_or(|w| !w.reshaping),
             ao_radius: if app.preferences.ambient_occlusion && app.ui.visual_style != 2 {
                 (model_bounds(app).diagonal() * 0.04).clamp(1e-4, 1e6) as f32
             } else {
