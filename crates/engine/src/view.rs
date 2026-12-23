@@ -540,7 +540,7 @@ fn build_scene(
         };
         // A see-through appearance is drawn see-through, as the viewport draws it; a selected
         // body is drawn solid, so the selection colour reads.
-        let opacity = if selected { 1.0 } else { s.doc.model_body_opacity(body) as f32 };
+        let opacity = if selected { 1.0 } else { s.doc.model_body_opacity(body) as f32 * s.work_view.as_ref().map_or(1.0, |w| w.opacity(&body.name)) };
         sc.meshes.push(SceneMesh { mesh: Arc::clone(&mesh), color, face_colors, opacity });
         for (i, e) in mesh.edges.iter().enumerate() {
             if !mesh.shaded_edge_visible(i) {
@@ -562,6 +562,13 @@ fn build_scene(
         }
         for (pts, col, cons) in sketch_lines_in(&ss.sketch, &ss.plane, active, &ss.report.curve_determined, &mut sampler, p) {
             sc.lines.push(SceneLine { points: pts, color: col, width: if cons { 1.0 } else { 1.6 }, on_top: active });
+        }
+    }
+    // Parts being formed or filled, in place of their finished bodies.
+    if let Some(w) = &s.work_view {
+        for part in &w.parts {
+            let (mesh, face_colors) = part.by_colour();
+            sc.meshes.push(SceneMesh { mesh: Arc::new(mesh), color: p.body, face_colors, opacity: 1.0 });
         }
     }
     // Springs, each a coil between its parts where they are now (owner: they were missing from

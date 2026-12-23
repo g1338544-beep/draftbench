@@ -288,6 +288,10 @@ pub struct Session {
     /// The mold check or fill `mold.check` / `mold.flow` last worked out, for the viewport to
     /// colour over the part. View state: not part of the design and not an undo step.
     pub mold_view: Option<std::sync::Arc<cmd::mold::MoldView>>,
+    /// Parts a study is forming or filling, as they are at the step shown. View state.
+    pub work_view: Option<std::sync::Arc<cmd::sim_work::WorkView>>,
+    /// The formings and fillings worked out, shared with scratch copies.
+    pub(crate) work_cache: std::sync::Arc<std::sync::Mutex<Vec<cmd::sim_work::Made>>>,
     /// The frame `frame.analyze` last worked out, for the viewport. View state.
     pub frame_view: Option<std::sync::Arc<cmd::frame::FrameView>>,
     /// What is hidden or shown in the view (`browser.visibility`): saved with the design, not an
@@ -440,6 +444,8 @@ impl Session {
             wcs: None,
             analysis: None,
             continuity: Vec::new(),
+            work_view: None,
+            work_cache: Default::default(),
             mold_view: None,
             frame_view: None,
             checkpoints: Vec::new(),
@@ -1019,6 +1025,8 @@ impl Session {
             wcs: None,
             analysis: None,
             continuity: Vec::new(),
+            work_view: None,
+            work_cache: self.work_cache.clone(),
             mold_view: None,
             frame_view: None,
             checkpoints: Vec::new(),
