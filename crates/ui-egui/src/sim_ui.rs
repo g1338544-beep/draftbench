@@ -21,6 +21,10 @@ use crate::{SolveApp, ui_kit};
 
 #[path = "sim_live_ui.rs"]
 mod live;
+#[path = "sim_mover_ui.rs"]
+mod mover;
+#[path = "sim_present_ui.rs"]
+pub(crate) mod present;
 
 pub const TAB: &str = "SIM";
 /// The panel's height, and its two side columns.
@@ -71,6 +75,8 @@ pub struct SimUi {
     laps: usize,
     counters_closed: bool,
     live: live::LiveUi,
+    mover: Option<mover::Mover>,
+    pub(crate) present: present::Present,
     picked: Option<usize>,
     /// A video being made of the job played once.
     video: Option<Video>,
@@ -101,6 +107,8 @@ impl Default for SimUi {
             video: None,
             counters_closed: false,
             live: live::LiveUi::default(),
+            mover: None,
+            present: present::Present::default(),
             picked: None,
             program: Vec::new(),
             rest: Vec::new(),
@@ -231,6 +239,8 @@ fn choice_name(v: &str) -> &'static str {
         "-X" => "-X",
         "Y" => "+Y",
         "-Y" => "-Y",
+        "Z" => "+Z",
+        "-Z" => "-Z",
         _ => "",
     }
 }
@@ -256,6 +266,10 @@ pub fn start(app: &mut SolveApp, id: &str) -> bool {
     } else if id == "sim.report" {
         app.sim.folded = false;
         make_report(app);
+    } else if id == "sim.mover" {
+        mover::start(app);
+    } else if id == "sim.present" {
+        present::ask(app);
     } else if id == "sim.live" {
         app.sim.folded = false;
         live::open(app);
@@ -323,13 +337,14 @@ fn show_form(app: &mut SolveApp, ctx: &egui::Context) {
     let Some(mut f) = app.sim.form.take() else { return };
     let title = tr_label(solidcraft_engine::find_command(f.command).map_or("Simulation", |c| c.label));
     let mut go = false;
-    let closed = ui_kit::Window::new(egui::Id::new("sc_sim_form"), "sim_form", title).cards(2.6).show_body(ctx, |ui| {
+    let closed = ui_kit::Window::new(egui::Id::new("sc_sim_form"), solidcraft_engine::find_command(f.command).map_or("compute", |c| c.icon), title).cards(2.6).show_body(ctx, |ui| {
         for (i, field) in fields(f.command).unwrap_or(&[]).iter().enumerate() {
             let (Some(text), Some(pick)) = (f.text.get_mut(i), f.pick.get_mut(i)) else { continue };
             let top = ui.cursor().top();
             match field {
                 Field::Num(_, label, d) | Field::Point(_, label, d) | Field::Path(_, label, d) => go |= hint_row(ui, tr_label(label), text, d),
-                Field::Text(_, label) => go |= hint_row(ui, tr_label(label), text, ""),
+                // A name is no expression: no units are offered for it.
+                Field::Text(_, label) => go |= ui_kit::text_row(ui, tr_label(label), text, "").0,
                 Field::Choice(_, label, list) => {
                     let names: Vec<&str> = list.iter().map(|v| choice_name(v)).collect();
                     choice_row(ui, tr_label(label), &format!("sim_form_{i}"), pick, &names);
@@ -833,6 +848,8 @@ pub(crate) fn above_panel(app: &SolveApp, mut rect: Rect) -> Rect {
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     app.sim.panel = None;
     show_form(app, ctx);
+    mover::show(app, ctx);
+    present::window(app, ctx);
     if app.ui.tab != TAB || app.home.open {
         // Left while a video was being made: it ends here.
         stop_video(app);
@@ -1013,7 +1030,7 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, size: egui::Vec2) {
 fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     // A narrow window gets the short names, so every button stays in reach.
-    let narrow = ui.available_width() < if app.services.video.is_some() { 1330.0 } else { 1040.0 };
+    let narrow = ui.available_width() < if app.services.video.is_some() { 1470.0 } else { 1180.0 };
     ui.horizontal(|ui| {
         if narrow {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -1074,6 +1091,12 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
                 .clicked()
         {
             record(app);
+        }
+        let show = ui_kit::button(ui, tr_label(if narrow { "Present" } else { "Present to Customer" }), ui_kit::Button::Small)
+            .on_hover_text(tr_label("The machine at work in the whole window, with a text for each step; also as an MP4 video"));
+        crate::scenario::publish_target("sim:present", show.rect);
+        if show.clicked() {
+            present::ask(app);
         }
         if ui_kit::button(ui, tr_label("Live / PLC"), ui_kit::Button::Small)
             .on_hover_text(tr_label("Work every machine by its own switch, or from a PLC"))
@@ -1209,6 +1232,12 @@ fn say(name: &str) -> String {
         if let Some(part) = name.strip_prefix(head).and_then(|x| x.strip_suffix(tail)) {
             let key = format!("{head}{{part}}{tail}");
             return tr_label(&key).replace("{part}", part);
+        }
+    }
+    // A mover's own steps (`Lift out`).
+    for tail in [" out", " back"] {
+        if let Some(head) = name.strip_suffix(tail) {
+            return format!("{head} {}", tr_label(tail.trim_start()));
         }
     }
     name.to_string()
@@ -1405,7 +1434,7 @@ fn side(app: &mut SolveApp, ui: &mut egui::Ui, m: &MotionStudy) {
         let was = v.get("name").and_then(Value::as_str).map(say).unwrap_or_default();
         let id = egui::Id::new(("sim_name", i));
         let mut name = ui.data(|d| d.get_temp::<(String, String)>(id)).filter(|x| x.0 == was).map_or_else(|| was.clone(), |x| x.1);
-        let enter = hint_row(ui, tr_label("Name"), &mut name, &m.marks.get(i).map(|k| say(&k.name)).unwrap_or_default());
+        let enter = ui_kit::text_row(ui, tr_label("Name"), &mut name, &m.marks.get(i).map(|k| say(&k.name)).unwrap_or_default()).0;
         if name != was && (enter || ui.memory(|m| m.focused().is_none())) {
             v["name"] = json!(name);
             changed = true;

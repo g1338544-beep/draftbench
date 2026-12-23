@@ -201,3 +201,72 @@ fn a_video_films_the_job_played_once() {
     h.frames(6);
     assert!(h.app.sim.video.is_none());
 }
+
+/// The window follows the clicks: solids come in and go out, an edge gives the way, what is made
+/// moves on the screen only, and its out and back become steps.
+#[test]
+fn solids_clicked_are_made_to_move_and_put_in_the_steps() {
+    use solidcraft_engine::Sel;
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 300, "width": 60, "height": 20, "body_name": "Rail"})).unwrap();
+    h.app.run("solid.box", json!({"corner": [0, 0, 20], "length": 60, "width": 60, "height": 40, "body_name": "Slide", "operation": "new"})).unwrap();
+    h.app.start("sim.mover");
+    h.frames(2);
+    let face = |b: &str| Sel::Face { body: b.into(), index: 0, point: solidcraft_engine::geom::Vec3::ZERO };
+    h.app.session.selection = vec![face("Slide"), face("Rail")];
+    h.frames(2);
+    assert_eq!(h.app.session.selection, [Sel::Body { name: "Slide".into() }, Sel::Body { name: "Rail".into() }]);
+    // Clicked again with Ctrl, the rail goes out.
+    h.app.session.selection.push(face("Rail"));
+    h.frames(2);
+    assert_eq!(h.app.session.selection, [Sel::Body { name: "Slide".into() }]);
+    let press = |h: &mut Harness, n: &str| {
+        let at = crate::scenario::rect_of(n).unwrap_or_else(|| panic!("{n} is drawn")).center();
+        h.call("ui.click", json!({"x": at.x, "y": at.y}));
+        h.frames(4);
+    };
+    press(&mut h, "sim:mover:aim");
+    let rail = h.app.session.world_state().body("Rail").unwrap().mesh();
+    let index = rail.edges.iter().position(|e| (e[0] - e[e.len() - 1]).x.abs() > 100.0).unwrap();
+    h.app.session.selection = vec![Sel::Edge { body: "Rail".into(), index, point: rail.edges[index][0] }];
+    h.frames(2);
+    press(&mut h, "sim:mover:make");
+    let doc = h.app.session.doc.clone();
+    assert_eq!(doc.assembly.joints.len(), 1);
+    h.frames(20);
+    let moved = h.app.session.pending_moves.values().next().expect("it is shown moving").clone();
+    let p = solidcraft_engine::doc::apply_point(&moved, solidcraft_engine::geom::Vec3::ZERO);
+    assert!(p.x > 0.0 && p.y.abs() + p.z.abs() < 1e-9, "{p:?}");
+    assert!(std::sync::Arc::ptr_eq(&doc, &h.app.session.doc));
+    press(&mut h, "sim:mover:flip");
+    assert_eq!(h.app.session.doc.assembly.joints.len(), 1, "made again, not twice");
+    press(&mut h, "sim:mover:steps");
+    assert_eq!(current(&h.app).unwrap().marks.len(), 2);
+    press(&mut h, "sim:mover:next");
+    h.app.start("solid.extrude");
+    h.frames(3);
+    assert!(h.app.sim.mover.is_none() && h.app.session.pending_moves.is_empty());
+}
+
+/// Shown to a customer: nothing of the program is drawn, the job plays to its numbers, and Esc
+/// gives back the camera and the design as they were.
+#[test]
+fn a_customer_sees_the_job_and_esc_gives_the_program_back() {
+    let mut h = sim("line");
+    let (doc, cam) = (h.app.session.doc.clone(), h.app.cam);
+    h.app.start("sim.present");
+    h.frames(3);
+    let at = crate::scenario::rect_of("sim:present:show").expect("the button is drawn").center();
+    h.call("ui.click", json!({"x": at.x, "y": at.y}));
+    h.frames(200);
+    assert!(present::active(&h.app));
+    assert!(panel(&h.app).is_none() && h.app.shell.browser.is_none());
+    assert!(!h.app.session.pending_moves.is_empty(), "the job plays");
+    h.call("ui.key", json!({"key": "Escape"}));
+    h.frames(3);
+    assert!(!present::active(&h.app));
+    assert_eq!(format!("{cam:?}"), format!("{:?}", h.app.cam));
+    assert!(h.app.session.pending_moves.is_empty() && std::sync::Arc::ptr_eq(&doc, &h.app.session.doc));
+    assert!(panel(&h.app).is_some());
+}

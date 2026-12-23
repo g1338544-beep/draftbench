@@ -339,6 +339,10 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, method: &str, p: &Value) ->
             ok(json!({"busy": app.file_load.busy()}))
         }
         "ui.documents" => ok(crate::documents::control(app, p)),
+        "ui.film" => match p.get("path").and_then(Value::as_str) {
+            Some(path) => wrap(crate::sim_ui::present::write_film(app, path).map(|(bytes, seconds)| json!({"path": path, "bytes": bytes, "seconds": seconds}))),
+            None => wrap(Err("`path` must be an .mp4 file".to_string())),
+        },
         "ui.home" => {
             match p.get("open").and_then(Value::as_bool) {
                 Some(true) => {

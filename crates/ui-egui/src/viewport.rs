@@ -1289,6 +1289,9 @@ fn c4(c: Color32) -> [u8; 4] {
 
 /// Origin planes and axes currently shown, sized for the view: (name, normal, quad).
 pub fn origin_planes(app: &SolveApp) -> Vec<(&'static str, Vec3, [Vec3; 4])> {
+    if crate::sim_ui::present::active(app) {
+        return Vec::new();
+    }
     if !app.origin_visible() {
         return Vec::new();
     }
@@ -1368,6 +1371,9 @@ pub fn wcs_plane_value(app: &SolveApp, name: &str) -> Option<serde_json::Value> 
 }
 
 pub fn origin_axes(app: &SolveApp) -> Vec<(&'static str, Vec3)> {
+    if crate::sim_ui::present::active(app) {
+        return Vec::new();
+    }
     if !app.origin_visible() {
         return Vec::new();
     }
@@ -2844,7 +2850,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     if !flat {
         app.flat_view.fitted = false;
     }
-    if !flat {
+    let presenting = crate::sim_ui::present::active(app);
+    if !flat && !presenting {
         crate::wcs_triad::update(app, ui, rect);
     }
     crate::reveal::update(app, ui, rect, &resp);
@@ -2898,7 +2905,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Resolve it before rendering so the GPU scene and screen overlays use the same hit.
     // A 3D mouse moving the view is not such a gesture: the pointer hand is free, and hover
     // and clicks keep picking while the other hand turns the view.
-    let navigating = scroll != 0.0
+    let navigating = presenting
+        || scroll != 0.0
         || pinch != 1.0
         || pan != egui::Vec2::ZERO
         || middle
@@ -3061,6 +3069,9 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
     } else {
         app.viewport.cpu_model = None;
+    }
+    if presenting {
+        return;
     }
     analysis_legend(app, &painter, rect);
     crate::frame_rate::paint(app, ui.ctx(), &painter, rect);

@@ -1995,6 +1995,11 @@ impl SolveApp {
         scenario::clear_handles();
         self.poll_deferred(ui.ctx());
         self.poll_delete_check(ui.ctx());
+        // Shown to a customer: the machine and its words, nothing of the program.
+        if sim_ui::present::active(self) {
+            sim_ui::present::show(self, ui);
+            return;
+        }
         toolbar::app_bar(self, ui);
         issue_report::CadInput::block(self, ui, report_input);
         file_load::show(self, ui.ctx());
