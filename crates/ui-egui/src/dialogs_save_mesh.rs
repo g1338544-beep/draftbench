@@ -22,13 +22,16 @@ use crate::theme::Tokens;
 
 /// The formats, as shown and as `file.save_mesh` names them.
 /// (label, `format` parameter, file extension).
-const FORMATS: [(&str, &str, &str); 6] = [
+const FORMATS: [(&str, &str, &str); 9] = [
     ("STL", "stl", "stl"),
     ("3MF", "3mf", "3mf"),
     ("3MF with face tags", "3mf-tagged", "3mf"),
     ("STEP", "step", "step"),
     ("IGES", "iges", "igs"),
+    ("Parasolid text (.x_t)", "x_t", "x_t"),
+    ("Parasolid binary (.x_b)", "x_b", "x_b"),
     ("OBJ", "obj", "obj"),
+    ("PLY", "ply", "ply"),
 ];
 /// The STEP versions a file can be written in (owner: like NX, AP203, AP214 or AP242), as
 /// `file.export`'s `schema` names them, and their labels.
@@ -323,7 +326,7 @@ pub fn commands(k: &SaveMesh, inputs: &[SelInput]) -> Result<Vec<(String, Value)
         return Err(crate::i18n::tr("ui.save_mesh_pick_bodies").into());
     }
     if k.format >= MESH_FORMATS {
-        // STEP, IGES and OBJ: the file extension names the format; STEP in the version chosen.
+        // STEP, IGES, Parasolid and OBJ: the file extension names the format; STEP in the version chosen.
         let mut p = json!({ "bodies": names });
         if format == "step" {
             p["schema"] = json!(STEP_SCHEMAS.get(k.schema).map_or("ap242", |s| s.0));

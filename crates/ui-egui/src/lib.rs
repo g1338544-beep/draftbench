@@ -2332,12 +2332,13 @@ mod picker_test_support;
 #[cfg(test)]
 mod test_support;
 
-/// What to tell someone who tries to open another CAD program's own file: those formats are
-/// closed, so the way in is the neutral STEP export the sender can make in one step.
+/// What to tell someone who tries to open a file of another CAD program that is not read (an
+/// assembly, which only points to its parts' files, or a drawing): the way in is the neutral
+/// export the sender can make in one step.
 fn native_cad_hint(path: &str) -> Option<&'static str> {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(ext.as_str(), "prt" | "sldprt" | "sldasm" | "slddrw" | "ipt" | "iam" | "catpart" | "catproduct" | "par" | "psm" | "f3d" | "x_t" | "x_b" | "jt").then_some(
-        "This CAD program's own file can't be opened here. Ask for a STEP (.step) export of the part or assembly, and open that. A 2D drawing as DXF also works.",
+    matches!(ext.as_str(), "sldasm" | "slddrw" | "iam" | "idw" | "catproduct" | "catdrawing" | "asm" | "par" | "psm" | "jt" | "dwg").then_some(
+        "This kind of file can't be opened here. Ask for a STEP (.step) or Parasolid (.x_t) export of the part or assembly, and open that. A 2D drawing as DXF also works.",
     )
 }
 

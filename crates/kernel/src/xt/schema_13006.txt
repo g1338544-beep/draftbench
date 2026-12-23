@@ -1,0 +1,142 @@
+1
+2 ws:c:1
+3 current_pmark:p:0 highest_id:d:0
+4 preceding:p:0 first_following:p:0 next_sibling:p:0 prev_sibling:p:0 n_new_nodes:d:0 n_del_nodes:d:0 n_copy_mod_nodes:d:0 delta_key:d:0 delta_is_forward:l:0 id:d:0
+5 first_partition:p:0 current_mark:p:0 pmarks_at_current:p:0 root_tag_table:p:0 session_data:p:0 new:p:0 del:p:0
+6 entity:p:256 n_live:d:0
+7 leaf:p:1024 n_live:d:0
+8 tag_limit:d:0 null_branch:p:0 null_leaf:p:0 next_low_tag:d:0 next_high_tag:d:0 branch:p:4096
+9 following:p:0 preceding:p:0 pmarks_from_preceding:p:0 pmarks_from_following:p:0
+10 highest_node_id:d:0 attributes_features:p:0 attribute_chains:p:0 list:p:0 surface:p:0 curve:p:0 point:p:0 key:p:0 res_size:f:0 res_linear:f:0 ref_instance:p:0 next:p:0 previous:p:0 state:u:0 owner:p:0 type:u:0 sub_instance:p:0
+11 node_id:d:0 attributes_features:p:0 type:u:0 part:p:0 transform:p:0 assembly:p:0 next_in_part:p:0 prev_in_part:p:0 next_of_part:p:0 prev_of_part:p:0
+12 highest_node_id:d:0 attributes_features:p:0 attribute_chains:p:0 surface:p:0 curve:p:0 point:p:0 key:p:0 res_size:f:0 res_linear:f:0 ref_instance:p:0 next:p:0 previous:p:0 state:u:0 owner:p:0 body_type:u:0 nom_geom_state:u:0 shell:p:0 boundary_surface:p:0 boundary_curve:p:0 boundary_point:p:0 region:p:0 edge:p:0 vertex:p:0
+13 node_id:d:0 attributes_features:p:0 body:p:0 next:p:0 face:p:0 edge:p:0 vertex:p:0 region:p:0 front_face:p:0
+14 node_id:d:0 attributes_features:p:0 tolerance:f:0 next:p:0 previous:p:0 loop:p:0 shell:p:0 surface:p:0 sense:c:0 next_on_surface:p:0 previous_on_surface:p:0 next_front:p:0 previous_front:p:0 front_shell:p:0
+15 node_id:d:0 attributes_features:p:0 halfedge:p:0 face:p:0 next:p:0
+16 node_id:d:0 attributes_features:p:0 tolerance:f:0 halfedge:p:0 previous:p:0 next:p:0 curve:p:0 next_on_curve:p:0 previous_on_curve:p:0 owner:p:0
+17 attributes_features:p:0 loop:p:0 forward:p:0 backward:p:0 vertex:p:0 other:p:0 edge:p:0 curve:p:0 next_at_vx:p:0 sense:c:0
+18 node_id:d:0 attributes_features:p:0 halfedge:p:0 previous:p:0 next:p:0 point:p:0 tolerance:f:0 owner:p:0
+19 node_id:d:0 attributes_features:p:0 body:p:0 next:p:0 previous:p:0 shell:p:0 type:c:0
+29 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 pvec:v:0
+30 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 pvec:v:0 direction:v:0
+31 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 centre:v:0 normal:v:0 x_axis:v:0 radius:f:0
+32 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 centre:v:0 normal:v:0 x_axis:v:0 major_radius:f:0 minor_radius:f:0
+33 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 origin:v:0 normal:v:0 x_axis:v:0 focal_length:f:0
+34 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 origin:v:0 normal:v:0 x_axis:v:0 transverse_radius:f:0 conjugate_radius:f:0
+35 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 seg:d:0 cpc:p:0
+36 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 vertex_dimension:n:0 segment_count:n:0 order:n:0 segment:p:1
+37 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 boundary:c:0 lh_patch:p:0 rh_patch:p:0
+38 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 surface:p:2 chart:p:0 start:p:0 end:p:0
+39 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 analytic_root:c:0 from_infinity:l:0 surface:p:0 start:p:0 end:p:0 eye:v:0
+40 base_parameter:f:0 base_scale:f:0 chart_count:d:0 chordal_error:f:0 angular_error:f:0 parameter_error:f:2 hvec:h:1
+41 type:c:0 hvec:h:1
+42 t_length:f:0 bezier_vertices:f:1
+43 knot_vector:p:0 vertex_dimension:n:0 vertex_count:d:0 order:n:0 bspline_vertices:p:0
+44 periodic:l:0 knot_count:d:0 knots:f:1
+45 vertices:f:1
+46 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 surface:p:0 curve:p:0 offset:f:0
+47 split:f:0 first:p:0 last:p:0 t_length:f:0
+48 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 bezier:p:0 bspline:p:0
+49 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 const_param:l:0 segment_count:n:0 order:n:0 surface:p:0 bezier_vertices:f:1
+50 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 pvec:v:0 normal:v:0 x_axis:v:0
+51 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 pvec:v:0 axis:v:0 radius:f:0 x_axis:v:0
+52 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 pvec:v:0 axis:v:0 radius:f:0 sin_half_angle:f:0 cos_half_angle:f:0 x_axis:v:0
+53 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 centre:v:0 radius:f:0 axis:v:0 x_axis:v:0
+54 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 centre:v:0 axis:v:0 major_radius:f:0 minor_radius:f:0 x_axis:v:0
+55 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 spine:p:0 radius:f:0
+56 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 blend_type:c:0 surface:p:2 spine:p:0 range:f:2 thumb_weight:f:2 boundary:p:2 start:p:0 end:p:0
+57 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 blend_type:c:0 surface:p:3 sub_surface:p:3 boundary:p:3 range:f:3 thumb_weight:f:3 centre:v:0
+58 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 surface:p:2 sub_surface:p:4 range:f:4 thumb_weight:f:4 blend_type:c:2 overlap_type:c:0 swap_u_v:l:0
+59 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 boundary:n:0 blend:p:0
+60 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 check:c:0 true_offset:l:0 surface:p:0 offset:f:0 scale:f:0
+61 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 col:d:0 row:d:0 cps:p:0
+62 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 vertex_dimension:n:0 col_count:n:0 row_count:n:0 u_order:n:0 v_order:n:0 patch:p:1
+63 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 from_infinity:l:0 surface:p:0 eye:v:0
+64 u_length:f:0 v_length:f:0 bezier_vertices:f:1
+65 dimension:n:0 plane_count:n:0 corner_count:n:0 vecs:v:1
+66 row_knots:p:0 col_knots:p:0 vertex_dimension:n:0 col_count:d:0 row_count:d:0 u_order:n:0 v_order:n:0 bspline_vertices:p:0
+67 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 section:p:0 sweep:v:0 scale:f:0
+68 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 profile:p:0 base:v:0 axis:v:0 start:v:0 end:v:0 start_param:f:0 end_param:f:0 x_axis:v:0 scale:f:0
+69 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 bezier:p:0 bspline:p:0
+70 node_id:d:0 owner:p:0 next:p:0 previous:p:0 list_type:d:0 list_length:d:0 block_length:d:0 size_of_entry:d:0 list_block:p:0 finger_block:p:0 finger_index:d:0 notransmit:l:0
+71 n_entries:d:0 next_block:p:0 entries:f:1
+72 n_entries:d:0 next_block:p:0 entries:d:1
+73 n_entries:d:0 next_block:p:0 entries:t:1
+74 n_entries:d:0 next_block:p:0 entries:p:1
+78 split_fn:q:0 merge_fn:q:0 delete_fn:q:0 copy_fn:q:0 transmit_fn:q:0 receive_fn:q:0 split_on:l:0 merge_on:l:0 delete_on:l:0 copy_on:l:0 transmit_on:l:0 receive_on:l:0 callback_type:c:0
+79 string:c:1
+80 next:p:0 identifier:p:0 type_id:d:0 actions:u:8 field_names:p:0 legal_owners:l:14 fields:u:1
+81 node_id:d:0 definition:p:0 owner:p:0 next:p:0 previous:p:0 next_of_type:p:0 previous_of_type:p:0 fields:p:1
+82 values:d:1
+83 values:f:1
+84 values:c:1
+85 values:v:1
+86 values:v:1
+87 values:v:1
+88 values:t:1
+89 values:v:1
+90 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 type:u:0 first_member:p:0
+91 dummy_node_id:d:0 owning_feature:p:0 owner:p:0 next:p:0 previous:p:0 next_member:p:0 previous_member:p:0
+95 values:q:1:-
+96 values:n:1
+97 values:b:1
+98 values:w:1
+99 names:p:1
+100 node_id:d:0 owner:p:0 next:p:0 previous:p:0 rotation_matrix:f:9 translation_vector:v:0 scale:f:0 flag:d:0 perspective_vector:v:0
+101 assembly:p:0 attribute:p:0 body:p:0 transform:p:0 surface:p:0 curve:p:0 point:p:0 alive:l:0 attrib_def:p:0 highest_id:d:0 current_id:d:0
+102 string:c:1
+103 vertex_dimension:n:0 segment_count:d:0 order:n:0 check:c:0 segment:p:1
+104 vertex_dimension:n:0 col_count:d:0 row_count:d:0 u_order:n:0 v_order:n:0 check:c:0 patch:p:1
+105 split:f:0 split_dir:c:0 first:p:0 last:p:0 u_length:f:0 v_length:f:0
+106 face:l:0 edge:l:0 vertex:l:0 loop:l:0 shell:l:0 region:l:0 instance:l:0 body:l:0 assembly:l:0 point:l:0 curve:l:0 surface:l:0 transform:l:0 feature:l:0 att_def:l:0
+107 create:p:0 delete:p:0 change:p:0 transform:p:0 split:p:0 merge:p:0 copy:p:0 transfer:p:0 change_attribute:p:0 event:p:0 entities:p:0 n_entities:p:0 entity_nt:p:0 entity_usfld:p:0
+108 bad_patch:p:1
+109 type:c:0 sense:c:0 u_int:i:0 v_int:i:0
+110 next:p:0 forward:p:0 backward:p:0 class:d:0 set:p:0 node:p:0
+111 tag:p:0 next:p:0 class:d:0 he_set:p:0 surfaces:p:0
+112 tag:p:0 next:p:0 previous:p:0 class:d:0 fa_set:p:0 co_he_set:p:0
+120 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 type:c:0 data:p:0 tf:p:0 internal_geom:p:1
+121 geom_type:d:0 real_array:p:0 int_array:p:0
+122 key:p:0 real_array:p:0 int_array:p:0 data:f:1:-
+123 uint:i:0 vint:i:0 u_start:c:0 u_end:c:0 v_start:c:0 v_end:c:0
+124 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 nurbs:p:0 data:p:0
+125 original_uint:i:0 original_vint:i:0 extended_uint:i:0 extended_vint:i:0 self_int:u:0 original_u_start:c:0 original_u_end:c:0 original_v_start:c:0 original_v_end:c:0 extended_u_start:c:0 extended_u_end:c:0 extended_v_start:c:0 extended_v_end:c:0 analytic_form_type:c:0 swept_form_type:c:0 spun_form_type:c:0 blend_form_type:c:0 analytic_form:p:0 swept_form:p:0 spun_form:p:0 blend_form:p:0
+126 u_periodic:l:0 v_periodic:l:0 u_degree:n:0 v_degree:n:0 n_u_vertices:d:0 n_v_vertices:d:0 u_knot_type:u:0 v_knot_type:u:0 n_u_knots:d:0 n_v_knots:d:0 rational:l:0 u_closed:l:0 v_closed:l:0 surface_form:u:0 vertex_dim:n:0 bspline_vertices:p:0 u_knot_mult:p:0 v_knot_mult:p:0 u_knots:p:0 v_knots:p:0
+127 mult:n:1
+128 knots:f:1
+129 mult:d:1
+130 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 type:c:0 data:p:0 tf:p:0 internal_geom:p:1
+131 tint:i:0 t_start:c:0 t_end:c:0
+132 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 bsp_parms:l:0 surface:p:0 bspline:p:0
+133 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 basis_curve:p:0 point_1:v:0 point_2:v:0 parm_1:f:0 parm_2:f:0
+134 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 nurbs:p:0 data:p:0
+135 self_int:u:0 analytic_form:p:0
+136 degree:n:0 n_vertices:d:0 vertex_dim:n:0 n_knots:d:0 knot_type:u:0 periodic:l:0 closed:l:0 rational:l:0 curve_form:u:0 bspline_vertices:p:0 knot_mult:p:0 knots:p:0
+137 node_id:d:0 attributes_features:p:0 owner:p:0 next:p:0 previous:p:0 geometric_owner:p:0 sense:c:0 surface:p:0 b_curve:p:0 original:p:0 tolerance_to_original:f:0
+138 chart_count:d:0 chordal_error:f:0 angular_error:f:0 hvec:h:1
+139 n_pvecs:d:0 n_branches:d:0 n_leaves:d:0 chordal_error:f:0 angular_error:f:0 regular_pvecs:p:0 split_parms:p:0 branch_parents:p:0 branch_lo_children:p:0 branch_hi_children:p:0 leaf_parents:p:0
+141 owner:p:0 next:p:0 previous:p:0 shared_geometry:p:0
+150 pvec:v:0 normal:v:0
+151 pvec:v:0 axis:v:0 radius:f:0 sense:c:0
+152 pvec:v:0 axis:v:0 radius:f:0 sin_half_angle:f:0 cos_half_angle:f:0 sense:c:0
+153 centre:v:0 radius:f:0 sense:c:0
+154 centre:v:0 axis:v:0 major_radius:f:0 minor_radius:f:0 sense:c:0
+155 sweep:v:0 subtype:c:0
+156 sweep_u:v:0 sweep_v:v:0 subtype_u:c:0 subtype_v:c:0
+157 base:v:0 axis:v:0 subtype:c:0
+158 max_radius:f:0 min_radius:f:0 max_radius_bdry:c:0 min_radius_bdry:c:0
+159 pvec:v:0 normal:v:0 u_range:i:0 v_range:i:0 type:d:0 next:p:0
+160 n_u_pvecs:d:0 n_v_pvecs:d:0 n_branches:d:0 n_leaves:d:0 distance_error:f:0 angular_error:f:0 regular_pvecs:p:0 split_parms:p:0 split_dirs:p:0 branch_parents:p:0 branch_lo_children:p:0 branch_hi_children:p:0 leaf_parents:p:0 leaf_boxes:p:0 leaf_pvecs:p:0 leaf_u_lo:p:0 leaf_u_hi:p:0 leaf_v_lo:p:0 leaf_v_hi:p:0 bucket_chars:p:0 bucket_shorts:p:0 bucket_ints:p:0 bucket_reals:p:0 leaf_u_splits:p:0 leaf_v_splits:p:0
+161 n_patches:d:0 patch:p:1
+162 last_used:d:0 n_derivatives:d:0 triangular:l:0 u_knot_index:d:0 v_knot_index:d:0 uint:i:0 vint:i:0 u_scale:f:0 v_scale:f:0 u_on_right:l:0 v_on_right:l:0 C:p:0 Cdu:p:0 Cdv:p:0 Cd2u:p:0 Cdudv:p:0 Cd2v:p:0 Cd2udv:p:0 Cd2vdu:p:0 Cd2ud2v:p:0 W:p:0 Wdu:p:0 Wdv:p:0 Wd2u:p:0 Wdudv:p:0 Wd2v:p:0 Wd2udv:p:0 Wd2vdu:p:0 Wd2ud2v:p:0
+163 axis_pt:v:0 axis_dir:v:0 hand:c:0 turns:i:0 pitch:f:0 gap:f:0 tol:f:0
+168 dummy:c:0
+169 pmarks:p:1
+170 length:d:0 size:d:0 array:p:0
+171 current_partition:p:0 bulletin_board:p:0 linear_prec:f:0 angular_prec:f:0 receive_user_fld:l:0 local_check_on:l:0 data_check_on:l:0 self_int_check_on:l:0 generated_surfs_on:l:0 general_topology_on:l:0 keep_edge_curve_on:l:0 bulletin_board_on:d:0 binary_text:d:0 snapshot_binary_text:d:0 continuity_check:d:0
+172 attrib_def:p:0 parameter_check_on:l:0 journal_on:l:0 roll_forward:l:0 journal_open:d:0 rollback_size:d:0 tag_limit:d:0
+180 n_segments:d:0 segment:p:1
+181 last_used:d:0 n_derivatives:d:0 knot_index:d:0 tint:i:0 scale:f:0 on_right:l:0 C:p:0 Cdt:p:0 Cd2t:p:0 W:p:0 Wdt:p:0 Wd2t:p:0
+182 hvec:h:1
+183 order:d:1
+184 axis_pt:v:0 axis_dir:v:0 point:v:0 hand:c:0 turns:i:0 pitch:f:0 tol:f:0

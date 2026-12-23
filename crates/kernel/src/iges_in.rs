@@ -24,31 +24,31 @@ const MAX_LIST: usize = 1_000_000;
 const MAX_CURVE_WORK: usize = 4 * MAX_ENTITIES;
 
 type R<T> = Result<T, String>;
-type V3 = [f64; 3];
+pub(crate) type V3 = [f64; 3];
 
-fn sub(a: V3, b: V3) -> V3 {
+pub(crate) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn add(a: V3, b: V3) -> V3 {
+pub(crate) fn add(a: V3, b: V3) -> V3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
-fn mul(a: V3, k: f64) -> V3 {
+pub(crate) fn mul(a: V3, k: f64) -> V3 {
     [a[0] * k, a[1] * k, a[2] * k]
 }
-fn dot(a: V3, b: V3) -> f64 {
+pub(crate) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn norm(a: V3) -> f64 {
+pub(crate) fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
-fn unit(a: V3) -> Option<V3> {
+pub(crate) fn unit(a: V3) -> Option<V3> {
     let n = norm(a);
     (n > 1e-300 && n.is_finite()).then(|| mul(a, 1.0 / n))
 }
 
 /// A rigid (or general affine) map: rows of a 3×4 matrix.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Xf([[f64; 4]; 3]);
+pub(crate) struct Xf([[f64; 4]; 3]);
 
 impl Xf {
     const ID: Xf = Xf([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]);
@@ -308,34 +308,34 @@ impl Seg {
 }
 
 /// The STEP exchange being written.
-struct Out {
-    lines: Vec<String>,
+pub(crate) struct Out {
+    pub(crate) lines: Vec<String>,
 }
 
 impl Out {
-    fn add(&mut self, s: impl Into<String>) -> u64 {
+    pub(crate) fn add(&mut self, s: impl Into<String>) -> u64 {
         self.lines.push(s.into());
         self.lines.len() as u64
     }
-    fn point(&mut self, p: V3) -> u64 {
+    pub(crate) fn point(&mut self, p: V3) -> u64 {
         self.add(format!("CARTESIAN_POINT('',({},{},{}))", r(p[0]), r(p[1]), r(p[2])))
     }
-    fn dir(&mut self, d: V3) -> u64 {
+    pub(crate) fn dir(&mut self, d: V3) -> u64 {
         self.add(format!("DIRECTION('',({},{},{}))", r(d[0]), r(d[1]), r(d[2])))
     }
-    fn placement(&mut self, o: V3, z: V3, x: V3) -> u64 {
+    pub(crate) fn placement(&mut self, o: V3, z: V3, x: V3) -> u64 {
         let (a, b, c) = (self.point(o), self.dir(z), self.dir(x));
         self.add(format!("AXIS2_PLACEMENT_3D('',#{a},#{b},#{c})"))
     }
 }
 
-fn r(x: f64) -> String {
+pub(crate) fn r(x: f64) -> String {
     let s = format!("{x:?}");
     if s.contains('.') || s.contains('e') || s.contains('E') { s.replace('e', "E") } else { format!("{s}.") }
 }
 
 /// Any direction square to `z`.
-fn perp(z: V3) -> V3 {
+pub(crate) fn perp(z: V3) -> V3 {
     let a = if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
     unit(sub(a, mul(z, dot(a, z)))).unwrap_or([1.0, 0.0, 0.0])
 }

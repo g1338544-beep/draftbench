@@ -614,6 +614,10 @@ fn file_menu(app: &mut SolveApp, ctx: &egui::Context) {
                     crate::dialogs_save_mesh::start_with_format(app, "iges");
                     close = true;
                 }
+                if item_if(ui, "Export Parasolid (.x_t, .x_b)…", "", "export", shown) {
+                    crate::dialogs_save_mesh::start_with_format(app, "x_t");
+                    close = true;
+                }
                 if item_if(ui, app.tr_label("Export Current View as DXF…"), "", "export", shown) {
                     app.start("file.export_view_dxf");
                     close = true;
@@ -2731,6 +2735,7 @@ mod home_tests {
             "Export STL…",
             "Export STEP…",
             "Export IGES…",
+            "Export Parasolid (.x_t, .x_b)…",
             "Export 3MF…",
             "Export OBJ…",
             "Export URDF…",

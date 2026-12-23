@@ -44,6 +44,8 @@ const FILE_EXTENSIONS: &[&str] = &[
     "stp",
     "iges",
     "igs",
+    "x_t",
+    "x_b",
     "stl",
     "3mf",
     "obj",

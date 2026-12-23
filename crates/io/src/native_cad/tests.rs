@@ -7,14 +7,30 @@ const BLOCK_FCSTD: &[u8] = include_bytes!("fixtures/block.FCStd");
 /// (`fixtures/make_block_3dm.py`).
 const BLOCK_3DM: &[u8] = include_bytes!("fixtures/block.3dm");
 
+/// NX and SolidWorks parts keep their bodies as packed Parasolid streams between other data.
+#[test]
+fn a_parasolid_stream_inside_a_part_file_is_read() {
+    use std::io::Write;
+    let b = solidcraft_kernel::box_solid(solidcraft_geom::Vec3::ZERO, solidcraft_geom::Vec3::new(10.0, 20.0, 30.0)).unwrap();
+    let body = solidcraft_kernel::ExportBody { name: "Block".into(), body: &b, color: None };
+    let xt = solidcraft_kernel::xt_export_bodies(&[body], &Default::default(), true).unwrap();
+    let at = xt.windows(4).position(|w| w == b"PS\0\0").unwrap();
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(&xt[at..]).unwrap();
+    let mut part = b"some container \x78\x9c not a stream ".to_vec();
+    part.extend(z.finish().unwrap());
+    part.extend(b"the rest");
+    imports_the_block(&part, "block.prt");
+    imports_the_block(&part, "block.sldprt");
+    imports_the_block(&xt, "block.x_b");
+}
+
 /// STEP text, which these importers refuse.
 const STEP_TEXT: &str = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
 /// The file imports as one solid with the box's volume, through the same Import feature as STEP.
 fn imports_the_block(bytes: &[u8], file: &str) {
-    let step = native_cad_to_step(bytes, file).unwrap().0;
-    assert!(step.contains("MANIFOLD_SOLID_BREP"), "{file}: no solid in the restated STEP");
-    let sf = crate::step_import_feature(bytes, &format!("dir/{file}")).unwrap();
+        let sf = crate::step_import_feature(bytes, &format!("dir/{file}")).unwrap();
     assert_eq!(sf.import.bodies.len(), 1, "{file}");
     let solidcraft_doc::FeatureKind::Import { file: held, step, .. } = &sf.kind else { panic!("not an Import feature") };
     assert_eq!(held, file);
@@ -30,9 +46,11 @@ fn imports_the_block(bytes: &[u8], file: &str) {
 #[test]
 fn extensions() {
     assert!(is_native_cad_path("a/Part.FCStd") && is_native_cad_path("x.3DM") && is_native_cad_path("y.fcstd"));
-    for other in ["c.sat", "c.sab", "c.smt", "c.smb", "c.f3d", "c.sldprt", "c.step", "fcstd"] {
+    for other in ["c.smt", "c.sldasm", "c.step", "fcstd"] {
         assert!(!is_native_cad_path(other), "{other}");
     }
+    assert!(is_native_cad_path("c.SLDPRT") && is_native_cad_path("c.prt.12") && !is_native_cad_path("c.step.1"));
+    assert!(crate::CAD_FILE_EXTS.iter().all(|e| crate::is_step_path(&format!("a.{e}")) || crate::is_mesh_path(&format!("a.{e}"))));
     assert!(crate::is_step_path("c.FCStd") && crate::is_step_path("c.3dm"), "read as an Import feature like STEP and IGES");
 }
 
@@ -50,13 +68,11 @@ fn rhino_box_imports_as_a_solid() {
     imports_the_block(bytes, "block.3dm");
 }
 
-/// Only FreeCAD and Rhino contents are read: STEP text, garbage, a bad ZIP and empty input are
-/// refused with a message, as are ACIS, ShapeManager and commercial formats whatever their bytes.
+/// STEP text, garbage, a bad ZIP and empty input are refused with a message.
 #[test]
 fn other_contents_are_refused() {
     let step = STEP_TEXT;
-    let fcstd = BLOCK_FCSTD;
-    let cases: [(&[u8], &str); 9] = [
+    let cases: [(&[u8], &str); 11] = [
         (step.as_bytes(), "x.3dm"),
         (step.as_bytes(), "x.fcstd"),
         (b"\0\0garbage", "x.3dm"),
@@ -64,8 +80,10 @@ fn other_contents_are_refused() {
         (b"", "x.3dm"),
         (b"700 0 1 0\n", "x.sat"),
         (b"ASM BinaryFile4", "x.smb"),
-        (fcstd, "x.f3d"),
-        (fcstd, "x.sldprt"),
+        (b"garbage", "x.f3d"),
+        (b"garbage", "x.sldprt"),
+        (b"", "x.prt"),
+        (step.as_bytes(), "x.CATPart"),
     ];
     for (bytes, name) in cases {
         let e = native_cad_to_step(bytes, name).expect_err(name);

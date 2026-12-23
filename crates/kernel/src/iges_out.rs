@@ -19,7 +19,7 @@ fn sub(a: V3, b: V3) -> V3 {
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: V3, b: V3) -> V3 {
+pub(crate) fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 fn norm(a: V3) -> f64 {
@@ -101,37 +101,37 @@ impl W {
 }
 
 /// Reading the STEP exchange.
-struct S<'a> {
-    ex: &'a Exchange,
+pub(crate) struct S<'a> {
+    pub(crate) ex: &'a Exchange,
 }
 
 impl<'a> S<'a> {
-    fn e(&self, id: u64) -> Result<&'a p21::Entity> {
+    pub(crate) fn e(&self, id: u64) -> Result<&'a p21::Entity> {
         self.ex.get(id).ok_or_else(|| KernelError::Failed(format!("IGES export: missing #{id}")))
     }
-    fn r(&self, p: Option<&Param>) -> Result<u64> {
+    pub(crate) fn r(&self, p: Option<&Param>) -> Result<u64> {
         p.and_then(Param::as_ref_id).ok_or_else(|| KernelError::Failed("IGES export: bad reference".into()))
     }
-    fn f(&self, p: Option<&Param>) -> Result<f64> {
+    pub(crate) fn f(&self, p: Option<&Param>) -> Result<f64> {
         p.and_then(Param::as_f64).ok_or_else(|| KernelError::Failed("IGES export: bad number".into()))
     }
-    fn list(&self, p: Option<&'a Param>) -> Result<&'a [Param]> {
+    pub(crate) fn list(&self, p: Option<&'a Param>) -> Result<&'a [Param]> {
         p.and_then(Param::as_list).ok_or_else(|| KernelError::Failed("IGES export: bad list".into()))
     }
-    fn point(&self, id: u64) -> Result<V3> {
+    pub(crate) fn point(&self, id: u64) -> Result<V3> {
         let e = self.e(id)?;
         let c = self.list(e.params().get(1))?;
         Ok([self.f(c.first())?, self.f(c.get(1))?, self.f(c.get(2))?])
     }
-    fn dir(&self, id: u64) -> Result<V3> {
+    pub(crate) fn dir(&self, id: u64) -> Result<V3> {
         let d = self.point(id)?;
         unit(d).ok_or_else(|| KernelError::Failed("IGES export: zero direction".into()))
     }
-    fn vertex(&self, id: u64) -> Result<V3> {
+    pub(crate) fn vertex(&self, id: u64) -> Result<V3> {
         self.point(self.r(self.e(id)?.params().get(1))?)
     }
     /// AXIS2_PLACEMENT_3D: origin, z, x.
-    fn placement(&self, id: u64) -> Result<(V3, V3, V3)> {
+    pub(crate) fn placement(&self, id: u64) -> Result<(V3, V3, V3)> {
         let p = self.e(id)?.params();
         let o = self.point(self.r(p.get(1))?)?;
         let z = match p.get(2).and_then(Param::as_ref_id) {
@@ -151,11 +151,11 @@ impl<'a> S<'a> {
 }
 
 /// B-spline data of a STEP curve or surface record set: degrees, control rows, weights, knots.
-struct Spline {
-    deg: Vec<usize>,
-    pts: Vec<Vec<V3>>,
-    weights: Option<Vec<Vec<f64>>>,
-    knots: Vec<Vec<f64>>,
+pub(crate) struct Spline {
+    pub(crate) deg: Vec<usize>,
+    pub(crate) pts: Vec<Vec<V3>>,
+    pub(crate) weights: Option<Vec<Vec<f64>>>,
+    pub(crate) knots: Vec<Vec<f64>>,
 }
 
 fn expand(mults: &[Param], knots: &[Param]) -> Option<Vec<f64>> {
@@ -172,7 +172,7 @@ fn expand(mults: &[Param], knots: &[Param]) -> Option<Vec<f64>> {
     Some(out)
 }
 
-fn spline(s: &S, e: &p21::Entity, surface: bool) -> Result<Spline> {
+pub(crate) fn spline(s: &S, e: &p21::Entity, surface: bool) -> Result<Spline> {
     let bad = || KernelError::Failed("IGES export: unreadable B-spline".into());
     let (base, kn): (Vec<Param>, Vec<Param>) = if e.is_complex() {
         let b = e.record(if surface { "B_SPLINE_SURFACE" } else { "B_SPLINE_CURVE" }).ok_or_else(bad)?;
@@ -287,7 +287,7 @@ fn curve(w: &mut W, s: &S, id: u64, a: V3, b: V3, closed: bool) -> Result<i64> {
 }
 
 /// Start point of a STEP curve (for extrusion directrices).
-fn curve_start(s: &S, id: u64) -> Result<V3> {
+pub(crate) fn curve_start(s: &S, id: u64) -> Result<V3> {
     let e = s.e(id)?;
     match e.name() {
         "LINE" => s.point(s.r(e.params().get(1))?),
@@ -414,7 +414,7 @@ fn surface(w: &mut W, s: &S, id: u64) -> Result<i64> {
 }
 
 /// Colours of styled items (solids and faces).
-fn colours(ex: &Exchange) -> HashMap<u64, [f32; 3]> {
+pub(crate) fn colours(ex: &Exchange) -> HashMap<u64, [f32; 3]> {
     let mut out = HashMap::new();
     for e in ex.entities.values() {
         if e.name() != "STYLED_ITEM" {

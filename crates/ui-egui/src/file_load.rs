@@ -147,6 +147,7 @@ fn staged_kind(request: &Request) -> bool {
     matches!(request.kind, Kind::Insert | Kind::Open)
         && solidcraft_engine::io::is_step_path(p)
         && !solidcraft_engine::io::is_iges_path(p)
+        && !solidcraft_engine::io::is_xt_path(p)
         && !solidcraft_engine::io::is_native_cad_path(p)
 }
 

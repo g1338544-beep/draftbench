@@ -124,8 +124,12 @@ pub fn save_type(name: &str) -> (&'static str, &'static str, &'static str) {
         "pdf" => ("PDF document", "application/pdf", ".pdf"),
         "step" => ("STEP model", "application/octet-stream", ".step"),
         "stp" => ("STEP model", "application/octet-stream", ".stp"),
+        "igs" => ("IGES model", "application/octet-stream", ".igs"),
+        "x_t" => ("Parasolid text", "application/octet-stream", ".x_t"),
+        "x_b" => ("Parasolid binary", "application/octet-stream", ".x_b"),
         "stl" => ("STL mesh", "application/octet-stream", ".stl"),
         "3mf" => ("3MF model", "application/octet-stream", ".3mf"),
+        "ply" => ("PLY mesh", "application/octet-stream", ".ply"),
         "obj" => ("OBJ mesh", "application/octet-stream", ".obj"),
         "glb" => ("glTF binary", "application/octet-stream", ".glb"),
         "svg" => ("SVG image", "image/svg+xml", ".svg"),
@@ -332,8 +336,11 @@ mod web {
         let options = Object::new();
         let _ = Reflect::set(&options, &"multiple".into(), &JsValue::FALSE);
         let extensions = Array::new();
-        for e in [".draftnew", ".solidcraft", ".solvecraft", ".json", ".step", ".stp", ".3mf", ".stl", ".obj", ".glb", ".gltf"] {
+        for e in [".draftnew", ".solidcraft", ".solvecraft", ".json"] {
             extensions.push(&e.into());
+        }
+        for e in solidcraft_engine::io::CAD_FILE_EXTS {
+            extensions.push(&format!(".{e}").into());
         }
         let accept = Object::new();
         let _ = Reflect::set(&accept, &"application/octet-stream".into(), &extensions);

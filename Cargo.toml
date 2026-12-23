@@ -67,13 +67,14 @@ encoding_rs = "0.8"
 # read by crates/io itself, so no image decoding or file access comes with it.
 gltf = { version = "1.4", default-features = false, features = ["names"] }
 
-# FreeCAD and Rhino import (Apache-2.0, pure Rust apart from zstd; native builds only).
-# Pinned: its IR and codec APIs change between minor versions. Open formats only: no default
-# features, so cadmpeg's codecs for commercial formats (f3d, sldprt, inventor, catia, creo, nx)
-# and its ShapeManager/ACIS `sat` codec are not compiled in. `step` is the writer we restate through.
-cadmpeg-core = "=0.6.1"
-cadmpeg-ir = "=0.6.1"
-cadmpeg-registry = { version = "=0.6.1", default-features = false, features = ["fcstd", "rhino", "step"] }
+# Other CAD programs' files (Apache-2.0, pure Rust; native builds only, for its size): FreeCAD, Rhino, SolidWorks,
+# Inventor, Fusion, CATIA, NX, Creo and ACIS. Pinned: its IR and codec APIs change between
+# versions. The codecs for closed formats are in at the owner's request. `step` is the writer we
+# restate through.
+cadmpeg-core = "=0.6.12"
+cadmpeg-ir = "=0.6.12"
+flate2 = "1"
+cadmpeg-registry = { version = "=0.6.12", default-features = false, features = ["fcstd", "rhino", "step", "f3d", "inventor", "sldprt", "catia", "creo", "nx", "sat"] }
 
 # fonts (sketch text outlines; MIT OR Apache-2.0, pure Rust)
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
@@ -150,6 +151,99 @@ debug = "line-tables-only"
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+# The importers of other CAD programs' files are huge (over a million lines): built for a short build in
+# development and for size in releases.
+[profile.dev.package.cadmpeg-codec-f3d]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-inventor]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-sldprt]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-catia]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-creo]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-nx]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-sat]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-freecad]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-rhino]
+opt-level = 0
+[profile.dev.package.cadmpeg-codec-step]
+opt-level = 0
+[profile.dev.package.cadmpeg-ir]
+opt-level = 0
+[profile.dev.package.cadmpeg-asm]
+opt-level = 0
+[profile.dev.package.cadmpeg-parasolid]
+opt-level = 0
+[profile.dev.package.cadmpeg-protein]
+opt-level = 0
+[profile.dev.package.cadmpeg-registry]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-f3d]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-inventor]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-sldprt]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-catia]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-creo]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-nx]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-sat]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-freecad]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-rhino]
+opt-level = 0
+[profile.ci.package.cadmpeg-codec-step]
+opt-level = 0
+[profile.ci.package.cadmpeg-ir]
+opt-level = 0
+[profile.ci.package.cadmpeg-asm]
+opt-level = 0
+[profile.ci.package.cadmpeg-parasolid]
+opt-level = 0
+[profile.ci.package.cadmpeg-protein]
+opt-level = 0
+[profile.ci.package.cadmpeg-registry]
+opt-level = 0
+[profile.release.package.cadmpeg-codec-f3d]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-inventor]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-sldprt]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-catia]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-creo]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-nx]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-sat]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-freecad]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-rhino]
+opt-level = "z"
+[profile.release.package.cadmpeg-codec-step]
+opt-level = "z"
+[profile.release.package.cadmpeg-ir]
+opt-level = "z"
+[profile.release.package.cadmpeg-asm]
+opt-level = "z"
+[profile.release.package.cadmpeg-parasolid]
+opt-level = "z"
+[profile.release.package.cadmpeg-protein]
+opt-level = "z"
+[profile.release.package.cadmpeg-registry]
+opt-level = "z"
 
 # truck-shapeops with SolidCraft fixes (Apache-2.0, see vendor/truck-shapeops and ATTRIBUTION.md).
 [patch.crates-io]

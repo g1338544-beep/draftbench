@@ -184,42 +184,16 @@ fn services(cc: &eframe::CreationContext<'_>) -> Services {
                 dialog = dialog.add_filter(label, &both);
             }
             let future = dialog
-                .add_filter(
-                    "Designs, CAD files and meshes",
-                    &[
-                        io::DESIGN_EXT,
-                        io::SOLIDCRAFT_DESIGN_EXT,
-                        io::LEGACY_DESIGN_EXT,
-                        "json",
-                        "step",
-                        "stp",
-                        "STEP",
-                        "STP",
-                        "igs",
-                        "iges",
-                        "IGS",
-                        "IGES",
-                        "FCStd",
-                        "fcstd",
-                        "3dm",
-                        "3DM",
-                        "3mf",
-                        "3MF",
-                        "stl",
-                        "STL",
-                        "obj",
-                        "OBJ",
-                        "glb",
-                        "GLB",
-                        "gltf",
-                        "GLTF",
-                    ],
-                )
+                .add_filter("Designs, CAD files and meshes", &all_files())
                 .add_filter("SolidCraft design (container or JSON)", &[io::DESIGN_EXT, io::SOLIDCRAFT_DESIGN_EXT, io::LEGACY_DESIGN_EXT, "json"])
                 .add_filter("STEP", &["step", "stp", "STEP", "STP"])
                 .add_filter("IGES", &["igs", "iges", "IGS", "IGES"])
-                .add_filter("FreeCAD and Rhino", &["FCStd", "fcstd", "3dm", "3DM"])
-                .add_filter("Mesh (3MF, STL, OBJ, glTF)", &["3mf", "3MF", "stl", "STL", "obj", "OBJ", "glb", "GLB", "gltf", "GLTF"])
+                .add_filter("Parasolid", &["x_t", "X_T", "x_b", "X_B", "xmt_txt", "xmt_bin"])
+                .add_filter(
+                    "SolidWorks, NX, Creo, Inventor, Fusion, CATIA, ACIS, FreeCAD, Rhino",
+                    &["sldprt", "SLDPRT", "prt", "PRT", "ipt", "IPT", "f3d", "F3D", "CATPart", "catpart", "CATPART", "sat", "SAT", "sab", "SAB", "FCStd", "fcstd", "3dm", "3DM"],
+                )
+                .add_filter("Mesh (3MF, STL, OBJ, glTF, PLY, OFF, AMF)", &["ply", "PLY", "off", "OFF", "amf", "AMF", "3mf", "3MF", "stl", "STL", "obj", "OBJ", "glb", "GLB", "gltf", "GLTF"])
                 .add_filter("Sketch drawings (DXF, SVG)", &["dxf", "DXF", "svg", "SVG"])
                 .add_filter("All files", &["*"])
                 .pick_file();
@@ -926,4 +900,11 @@ mod msaa_tests {
             }
         }
     }
+}
+
+/// Extensions of everything that opens, in the cases files are named with (Linux matches case).
+fn all_files() -> Vec<String> {
+    let designs = [io::DESIGN_EXT, io::SOLIDCRAFT_DESIGN_EXT, io::LEGACY_DESIGN_EXT, "json"].map(str::to_string);
+    let cad = io::CAD_FILE_EXTS.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]);
+    designs.into_iter().chain(cad).chain(["FCStd".to_string(), "CATPart".to_string()]).collect()
 }

@@ -1,0 +1,184 @@
+use super::read::xt_import;
+use super::write::xt_export_bodies;
+use crate::{Body, BoolOp, ExportBody, StepHeader, boolean, box_solid, cylinder, fillet, measure, sphere, torus};
+use solidcraft_geom::Vec3;
+
+/// A frustum on `base` along Z, by revolving its outline.
+fn cone(base: Vec3, _up: Vec3, r0: f64, r1: f64, h: f64) -> crate::Result<Body> {
+    use solidcraft_geom::{Plane, Vec2};
+    let plane = Plane { origin: base, x: Vec3::X, y: Vec3::Z };
+    let mut pts = vec![Vec2::new(0.0, 0.0), Vec2::new(r0, 0.0), Vec2::new(r1, h), Vec2::new(0.0, h)];
+    pts.dedup_by(|a, b| (a.x - b.x).abs() + (a.y - b.y).abs() < 1e-12);
+    let segs = (0..pts.len()).map(|i| solidcraft_geom::Seg2::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect();
+    let region = solidcraft_geom::Region2 { outer: solidcraft_geom::Loop2 { segs }, holes: vec![] };
+    Ok(crate::revolve(&plane, &[region], Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), std::f64::consts::TAU)?.remove(0))
+}
+
+fn rel(a: f64, b: f64) -> f64 {
+    (a - b).abs() / b.abs().max(1e-9)
+}
+
+/// Export a body as text and as binary and read each back: same volume and area, its name and
+/// colour.
+fn round_trip(what: &str, b: &Body) {
+    for binary in [false, true] {
+        let body = ExportBody { name: "Bracket left 1".into(), body: b, color: Some([1.0, 0.5, 0.0]) };
+        let file = xt_export_bodies(&[body], &StepHeader::default(), binary).unwrap();
+        assert!(super::is_xt(&file));
+        if !binary {
+            assert!(file.split(|c| *c == b'\n').skip(8).all(|l| l.len() <= 80 && l.last() != Some(&b' ')) || file.ends_with(b"1 0 \n"));
+        }
+        let imp = xt_import(&file).unwrap();
+        assert!(imp.warnings.is_empty(), "{what}: {:?}", imp.warnings);
+        assert_eq!(imp.bodies.len(), 1, "{what}");
+        let (m0, m1) = (measure(b).unwrap(), measure(&imp.bodies[0].body).unwrap());
+        assert!(rel(m1.volume, m0.volume) < 1e-3, "{what}: volume {} vs {}", m1.volume, m0.volume);
+        assert!(rel(m1.area, m0.area) < 1e-3, "{what}: area {} vs {}", m1.area, m0.area);
+        assert!(imp.bodies[0].closed, "{what}");
+        assert_eq!(imp.bodies[0].name, "Bracket left 1");
+    }
+}
+
+#[test]
+fn box_round_trips_through_xt() {
+    round_trip("box", &box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap());
+}
+#[test]
+fn cylinder_round_trips_through_xt() {
+    round_trip("cylinder", &cylinder(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), 5.0, 12.0).unwrap());
+}
+#[test]
+fn cones_round_trip_through_xt() {
+    round_trip("frustum", &cone(Vec3::ZERO, Vec3::Z, 10.0, 4.0, 12.0).unwrap());
+    round_trip("frustum up", &cone(Vec3::ZERO, Vec3::Z, 4.0, 10.0, 12.0).unwrap());
+    round_trip("pointed", &cone(Vec3::ZERO, Vec3::Z, 5.0, 0.0, 12.0).unwrap());
+}
+#[test]
+fn sphere_round_trips_through_xt() {
+    round_trip("sphere", &sphere(Vec3::new(1.0, 2.0, 3.0), 10.0).unwrap());
+}
+#[test]
+fn torus_round_trips_through_xt() {
+    round_trip("torus", &torus(Vec3::ZERO, 20.0, 4.0).unwrap());
+}
+
+#[test]
+fn features_round_trip_through_xt() {
+    let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0)).unwrap();
+    let pin = cylinder(Vec3::new(20.0, 15.0, -1.0), Vec3::Z, 5.0, 12.0).unwrap();
+    round_trip("holed", &boolean(&plate, &pin, BoolOp::Cut).unwrap().unwrap());
+    round_trip("filleted", &fillet(&plate, &[Vec3::new(20.0, 0.0, 10.0)], 3.0).unwrap());
+    let sink = cone(Vec3::new(20.0, 15.0, 6.0), Vec3::Z, 2.0, 7.0, 5.0).unwrap();
+    round_trip("countersunk", &boolean(&plate, &sink, BoolOp::Cut).unwrap().unwrap());
+    let ball = sphere(Vec3::new(20.0, 15.0, 10.0), 6.0).unwrap();
+    round_trip("dimple", &boolean(&plate, &ball, BoolOp::Cut).unwrap().unwrap());
+    let hollow = boolean(&plate, &sphere(Vec3::new(20.0, 15.0, 5.0), 3.0).unwrap(), BoolOp::Cut).unwrap().unwrap();
+    round_trip("hollow", &hollow);
+    // Crossing pipes: edges that are neither lines nor circles.
+    let a = cylinder(Vec3::ZERO, Vec3::Z, 8.0, 40.0).unwrap();
+    let b = cylinder(Vec3::new(-20.0, 0.0, 20.0), Vec3::X, 5.0, 40.0).unwrap();
+    round_trip("tee", &boolean(&a, &b, BoolOp::Union).unwrap().unwrap());
+}
+
+#[test]
+fn several_bodies_keep_their_names() {
+    let a = box_solid(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)).unwrap();
+    let b = cylinder(Vec3::new(10.0, 0.0, 0.0), Vec3::Z, 2.0, 5.0).unwrap();
+    let list = [ExportBody { name: "Base".into(), body: &a, color: None }, ExportBody { name: "Pin".into(), body: &b, color: Some([0.0, 0.0, 1.0]) }];
+    let imp = xt_import(&xt_export_bodies(&list, &StepHeader::default(), false).unwrap()).unwrap();
+    let mut names: Vec<_> = imp.bodies.iter().map(|b| b.name.clone()).collect();
+    names.sort();
+    assert_eq!(names, ["Base", "Pin"]);
+}
+
+/// Newer files carry their schema as edits of the base one: a body with four fields more.
+#[test]
+fn schema_edits_are_followed() {
+    let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+    let file = xt_export_bodies(&[ExportBody { name: "B".into(), body: &b, color: None }], &StepHeader::default(), false).unwrap();
+    let text = String::from_utf8(file).unwrap();
+    let at = text.find("T51").unwrap();
+    let data: String = text[at..].replace('\n', "");
+    let nodes = super::parse(text.as_bytes()).unwrap().nodes;
+    let mut out = String::from("T51 : TRANSMIT FILE created by modeller version 300000023 SCH_3000000_30000_13006255 0 ");
+    let rest = data.split_once("SCH_1200000_120060 ").unwrap().1;
+    // Declare each type where it is first used; the body's gains fields at its end.
+    let mut seen = std::collections::HashSet::new();
+    let stream = rest.as_bytes();
+    let mut r = super::Rd { b: stream, at: 0, enc: super::Enc::Text };
+    let base = super::base();
+    loop {
+        let from = r.at;
+        let kind = r.short().unwrap() as u16;
+        if kind == 1 {
+            out.push_str("1 0 ");
+            break;
+        }
+        let body_at = r.at;
+        let def = &base[&kind];
+        let var = if def.variable() { r.long().unwrap() as usize } else { 0 };
+        r.positive().unwrap();
+        let mut v = Vec::new();
+        for f in &def.fields {
+            for _ in 0..if f.count == 1 { var } else { f.count.max(1) } {
+                r.value(f.ty, f.count == 0, &mut v).unwrap();
+            }
+        }
+        out.push_str(&rest[from..body_at]);
+        if seen.insert(kind) {
+            if kind == 12 {
+                out.push_str(&format!("25 {}A16 index_map_offset0 0 1 dA9 index_map82 0 Z", "C".repeat(23)));
+            } else {
+                out.push_str("255 ");
+            }
+        }
+        out.push_str(&rest[body_at..r.at]);
+        if kind == 12 {
+            out.push_str("0 0 ");
+        }
+    }
+    let again = super::parse(out.as_bytes()).unwrap();
+    assert_eq!(again.nodes.len(), nodes.len());
+    let imp = xt_import(out.as_bytes()).unwrap();
+    assert!(rel(measure(&imp.bodies[0].body).unwrap().volume, 6000.0) < 1e-9);
+}
+
+/// Hostile files fail cleanly.
+#[test]
+fn hostile_xt_never_panics() {
+    let b = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
+    for binary in [false, true] {
+        let good = xt_export_bodies(&[ExportBody { name: "B".into(), body: &b, color: None }], &StepHeader::default(), binary).unwrap();
+        for cut in (0..good.len()).step_by(97) {
+            let _ = xt_import(&good[..cut]);
+        }
+        for k in (600..good.len()).step_by(41) {
+            let mut bad = good.clone();
+            bad[k] = if binary { 0xff } else { b'9' };
+            let _ = xt_import(&bad);
+        }
+    }
+    for s in ["", "T", "garbage", "PS\0\0", "B\0\0", "T51 : TRANSMIT", "T1 a5 SCH_12 "] {
+        assert!(xt_import(s.as_bytes()).is_err());
+    }
+}
+
+/// A cone whose axis the writer turned the other way still reads.
+#[test]
+fn a_cone_axis_the_other_way_round_reads() {
+    let b = cone(Vec3::ZERO, Vec3::Z, 10.0, 4.0, 12.0).unwrap();
+    let file = xt_export_bodies(&[ExportBody { name: "C".into(), body: &b, color: None }], &StepHeader::default(), false).unwrap();
+    let mut f = super::parse(&file).unwrap();
+    let list: Vec<u32> = f.nodes.iter().filter(|(_, n)| n.kind == 52).map(|(i, _)| *i).collect();
+    assert_eq!(list.len(), 1);
+    for i in list {
+        let n = f.nodes.get_mut(&i).unwrap();
+        let v = n.v("axis").unwrap().map(|x| -x);
+        n.set("axis", &v);
+    }
+    let mut order: Vec<_> = f.nodes.into_iter().collect();
+    order.sort_by_key(|n| n.0);
+    let nodes: Vec<_> = order.into_iter().map(|n| n.1).collect();
+    let imp = xt_import(&super::emit(&nodes, true)).unwrap();
+    assert!(rel(measure(&imp.bodies[0].body).unwrap().volume, measure(&b).unwrap().volume) < 1e-3);
+}

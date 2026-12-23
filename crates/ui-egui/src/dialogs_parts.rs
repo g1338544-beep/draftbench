@@ -194,7 +194,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Pt, inputs: &[SelInpu
         .on_hover_text(crate::i18n::tr_label("Copy a STEP, IGES, STL, 3MF, OBJ or glTF file (for example a model downloaded from a model library) into My Parts, so it is listed here from now on"))
         .clicked()
     {
-        app.pick_open_for(&["step", "stp", "igs", "iges", "stl", "3mf", "obj", "glb", "gltf"], |app, path| {
+        app.pick_open_for(&solidcraft_engine::io::CAD_FILE_EXTS, |app, path| {
             let Some(path) = path else { return };
             match app.run("parts.my_add", json!({"path": path})) {
                 Ok(r) => {

@@ -737,15 +737,18 @@ in THIRD-PARTY-LICENSES.txt; no images or artwork from that project are copied.
 The glTF test files are built by the tests themselves (crates/io/src/gltf_in_tests.rs,
 crates/engine/src/tests/gltf_import.rs); no third-party models are committed.
 
-## FreeCAD and Rhino import library
+## Import library for other CAD programs' files
 
-FreeCAD `.FCStd` and Rhino `.3dm` files are read with [cadmpeg](https://github.com/cadmpeg/cadmpeg)
-0.6.1 (Apache-2.0), linked as the crates `cadmpeg-core`, `cadmpeg-ir`, `cadmpeg-registry`,
-`cadmpeg-container`, `cadmpeg-codec-freecad`, `cadmpeg-codec-rhino` and `cadmpeg-codec-step`
-in native builds (`crates/io/src/native_cad.rs`). Only those open-format codecs are built: no
-default features, so cadmpeg's codecs for commercial CAD formats and its ShapeManager/ACIS
-codec are not compiled in. Its licence text is in THIRD-PARTY-LICENSES.txt; no code from it is
-copied into SolidCraft.
+FreeCAD `.FCStd`, Rhino `.3dm`, SolidWorks, NX, Creo, Inventor, Fusion, CATIA and ACIS files are read with [cadmpeg](https://github.com/cadmpeg/cadmpeg)
+0.6.12 (Apache-2.0), linked as the crates `cadmpeg-core`, `cadmpeg-ir`, `cadmpeg-registry`,
+`cadmpeg-container` and its codec crates (`cadmpeg-codec-*`), `cadmpeg-asm`, `cadmpeg-parasolid`
+and `cadmpeg-protein` (`crates/io/src/native_cad.rs`). Its licence text is in
+THIRD-PARTY-LICENSES.txt.
+
+`crates/kernel/src/xt/schema_13006.txt` (field names, types and counts of the Parasolid base
+schema, one node type per line) is a restatement of the table in cadmpeg-parasolid 0.6.12
+(Apache-2.0). The Parasolid reader and writer around it (`crates/kernel/src/xt/`) are our own, from the
+published "Parasolid XT Format Reference".
 
 ## Recovered contributions
 

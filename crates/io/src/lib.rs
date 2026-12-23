@@ -19,6 +19,7 @@ pub use design::{
 mod legacy_dir;
 #[cfg(test)]
 mod mutate;
+mod mesh_more;
 mod native_cad;
 pub use native_cad::{NATIVE_CAD_EXTS, is_native_cad_path, native_cad_to_step};
 pub mod safe_write;
@@ -86,13 +87,22 @@ pub type Result<T> = std::result::Result<T, IoError>;
 pub const MAX_STEP_BYTES: usize = 512 << 20;
 
 /// Is this a CAD file read as an Import base feature: STEP (`.step` / `.stp`), IGES
-/// (`.igs` / `.iges`) or a format read through cadmpeg ([`is_native_cad_path`]), any case?
+/// (`.igs` / `.iges`), Parasolid ([`is_xt_path`]) or a format read through cadmpeg ([`is_native_cad_path`]), any case?
 pub fn is_step_path(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| ["step", "stp", "igs", "iges"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+        || is_xt_path(path)
         || is_native_cad_path(path)
+}
+
+/// Parasolid transmit file extensions: text, then binary.
+pub const XT_EXTS: [&str; 4] = ["x_t", "xmt_txt", "x_b", "xmt_bin"];
+
+/// Is this a Parasolid file name (`.x_t` / `.x_b`, any case)?
+pub fn is_xt_path(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| XT_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// Is this an IGES file name (`.igs` / `.iges`, any case)?
@@ -216,6 +226,8 @@ pub fn step_import_feature_named(bytes: &[u8], file: &str, names: StepNames) -> 
     // are restated as STEP (the feature keeps that STEP text).
     let (text, iges_warnings) = if is_native_cad_path(file) {
         native_cad_to_step(bytes, file).map_err(IoError::Invalid)?
+    } else if is_xt_path(file) {
+        solidcraft_kernel::xt_to_step(bytes).map_err(IoError::Invalid)?
     } else {
         let text = step_text(bytes);
         if is_iges_path(file) { solidcraft_kernel::iges_to_step(&text).map_err(IoError::Invalid)? } else { (text, Vec::new()) }
@@ -245,12 +257,19 @@ pub fn step_import_feature_named(bytes: &[u8], file: &str, names: StepNames) -> 
     })
 }
 
-/// Is this a mesh file we import (`.3mf`, `.stl`, `.obj`, `.glb`, `.gltf`, any case)?
+/// Every CAD and mesh file extension that opens (lower case), the common ones first.
+pub const CAD_FILE_EXTS: [&str; 25] = [
+    "step", "stp", "igs", "iges", "x_t", "x_b", "xmt_txt", "xmt_bin", "sldprt", "prt", "ipt", "f3d", "catpart", "sat", "sab", "fcstd", "3dm", "3mf", "stl", "obj", "glb",
+    "gltf", "ply", "off", "amf",
+];
+
+/// Is this a mesh file we import (`.3mf`, `.stl`, `.obj`, `.glb`, `.gltf`, `.ply`, `.off`, `.amf`,
+/// any case)?
 pub fn is_mesh_path(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| ["3mf", "stl", "obj", "glb", "gltf"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+        .is_some_and(|e| ["3mf", "stl", "obj", "glb", "gltf", "ply", "off", "amf"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// A 3MF, STL, OBJ or glTF file read as a mesh import feature.
@@ -280,6 +299,12 @@ pub fn mesh_import_feature(bytes: &[u8], file: &str) -> Result<MeshFeature> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let (objects, warnings) = if ext == "obj" {
         obj::read_obj(bytes, &stem)?
+    } else if ext == "ply" {
+        (vec![mesh_more::read_ply(bytes, &stem)?], Vec::new())
+    } else if ext == "off" {
+        (vec![mesh_more::read_off(bytes, &stem)?], Vec::new())
+    } else if ext == "amf" {
+        (mesh_more::read_amf(bytes, &stem)?, Vec::new())
     } else if ext == "stl" {
         let tris = read_stl(bytes)?;
         if tris.is_empty() {
@@ -322,8 +347,13 @@ pub enum Format {
     StlBinary,
     StlAscii,
     Obj,
+    /// Binary PLY.
+    Ply,
     Step,
     Iges,
+    /// Parasolid text (`.x_t`) and binary (`.x_b`).
+    XtText,
+    XtBinary,
     ThreeMf,
     /// 3MF whose triangles carry their B-rep face, at full precision, for meshing and analysis
     /// tools (docs/formats/3mf-face-tags.md). Chosen by name only; a
@@ -343,8 +373,11 @@ impl Format {
             "stl" => Format::StlBinary,
             "stla" | "stl-ascii" => Format::StlAscii,
             "obj" => Format::Obj,
+            "ply" => Format::Ply,
             "step" | "stp" => Format::Step,
             "igs" | "iges" => Format::Iges,
+            "x_t" | "xmt_txt" => Format::XtText,
+            "x_b" | "xmt_bin" => Format::XtBinary,
             "3mf" => Format::ThreeMf,
             "3mf-tagged" => Format::ThreeMfTagged,
             "urdf" => Format::Urdf,
@@ -483,7 +516,7 @@ pub fn export_with_metadata(state: &ModelState, bodies: &[String], format: Forma
         return Err(IoError::Empty);
     }
     Ok(match format {
-        Format::StlBinary | Format::StlAscii => {
+        Format::StlBinary | Format::StlAscii | Format::Ply => {
             // Each body welded on its own (as for 3MF), so shared vertices are written identically
             // and the file is closed where faces meet.
             let meshes: Vec<Mesh> = sel
@@ -494,7 +527,11 @@ pub fn export_with_metadata(state: &ModelState, bodies: &[String], format: Forma
                     Ok(Mesh { positions, triangles, ..Mesh::default() })
                 })
                 .collect::<Result<_>>()?;
-            if format == Format::StlBinary { stl_binary(&meshes, name) } else { stl_ascii(&meshes, name).into_bytes() }
+            match format {
+                Format::Ply => mesh_more::write_ply(&meshes),
+                Format::StlBinary => stl_binary(&meshes, name),
+                _ => stl_ascii(&meshes, name).into_bytes(),
+            }
         }
         Format::Obj => {
             let meshes: Vec<(String, Mesh)> = sel.iter().map(|b| Ok((b.name.clone(), export_mesh(&b.body)?))).collect::<Result<_>>()?;
@@ -514,6 +551,11 @@ pub fn export_with_metadata(state: &ModelState, bodies: &[String], format: Forma
             let bs: Vec<solidcraft_kernel::ExportBody> =
                 sel.iter().map(|b| solidcraft_kernel::ExportBody { name: b.name.clone(), body: &b.body, color: b.body.color() }).collect();
             solidcraft_kernel::iges_export_bodies(&bs, &step_header(format!("{name}.igs"), meta))?.into_bytes()
+        }
+        Format::XtText | Format::XtBinary => {
+            let bs: Vec<solidcraft_kernel::ExportBody> =
+                sel.iter().map(|b| solidcraft_kernel::ExportBody { name: b.name.clone(), body: &b.body, color: b.body.color() }).collect();
+            solidcraft_kernel::xt_export_bodies(&bs, &step_header(name.to_string(), meta), format == Format::XtBinary)?
         }
         Format::ThreeMf | Format::ThreeMfTagged => {
             let objs: Vec<MeshObject> = sel.iter().map(|b| mesh_object(b, format == Format::ThreeMfTagged)).collect::<Result<_>>()?;
