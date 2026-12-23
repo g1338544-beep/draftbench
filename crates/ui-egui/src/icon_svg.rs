@@ -346,6 +346,8 @@ impl Doc {
         for t in tags(src)? {
             match (t.name, t.close) {
                 ("svg" | "title", _) => {}
+                // Where a drawing comes from (content credentials): nothing to draw.
+                ("metadata" | "c2pa:manifest", _) => {}
                 ("defs", false) => stack.push(Frame::Defs),
                 ("mask", false) => {
                     doc.masks.push(Vec::new());
@@ -731,6 +733,58 @@ pub fn master_ids() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Owner: "icons must not repeat in the program". On one tab no two commands share a drawing;
+    /// across tabs only the same operation does (a line is a line in a sketch, on a drawing and on
+    /// the 2D page). A command without a drawing of its own fails here too.
+    #[test]
+    fn every_ribbon_command_has_its_own_icon() {
+        // The same operation on another tab, by its last word.
+        const SAME: &[&[&str]] = &[
+            &["erase", "delete"],
+            &["distance"],
+            &["dim_angular", "angle"],
+            &["dim", "dimension"],
+            &["dim_ordinate", "ordinate"],
+            &["centermark", "centremark"],
+            &["plot", "printer"],
+            &["rectangle", "two_point"],
+            &["circle", "center"],
+            &["arc", "three_point"],
+            &["spline", "fit_point"],
+            &["xline", "infinite"],
+            &["polygon", "inscribed"],
+            &["chamfer", "equal_distance"],
+            &["ground", "fix"],
+            &["list", "bom"],
+            &["export", "export_dxf", "insert_dxf"],
+        ];
+        let last = |id: &str| id.rsplit('.').next().unwrap_or(id).to_string();
+        let same = |a: &str, b: &str| {
+            let (a, b) = (last(a), last(b));
+            a == b || SAME.iter().any(|g| g.contains(&a.as_str()) && g.contains(&b.as_str()))
+        };
+        let specs = solidcraft_engine::command_specs();
+        let mut seen: Vec<(&str, &str, &str)> = Vec::new();
+        let mut wrong = Vec::new();
+        for s in crate::workspace::SECTIONS {
+            let Some((commands, _)) = crate::workspace::layout(s.tab, s.panel, &specs) else { continue };
+            for c in commands {
+                let r = resolve_master(c.icon);
+                if r.placeholder {
+                    wrong.push(format!("{} has no drawing (`{}`)", c.id, c.icon));
+                    continue;
+                }
+                for (tab, id, master) in &seen {
+                    if *master == r.master && *id != c.id && (*tab == s.tab || !same(id, c.id)) {
+                        wrong.push(format!("{} and {} both show `{master}`", c.id, id));
+                    }
+                }
+                seen.push((s.tab, c.id, r.master));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 
     #[test]
     fn a_picked_icon_colour_replaces_the_base_accent_only() {
