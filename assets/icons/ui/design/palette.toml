@@ -225,7 +225,7 @@ dark  = "#85554a"
 [icon-accents]
 surface = [
   "boundary", "blend_surface", "offset_surface", "patch", "reverse_normal",
-  "ruled", "stitch", "thicken", "unstitch", "untrim",
+  "ruled", "sew_auto", "stitch", "surface_fair_smooth", "surface_match", "thicken", "unstitch", "untrim",
 ]
 sketch = [
   "edit_sketch", "sketch_3d",
@@ -260,6 +260,7 @@ modify = [
   "sheet_rules", "shell", "split_body", "split_face", "trim_body", "unfold",
 ]
 construct = [
+  "construct_plane",
   "axis_edge", "axis_normal_to_face", "axis_through_cylinder", "axis_two_planes",
   "axis_two_points", "plane", "plane_along_path", "plane_angle", "plane_midplane",
   "plane_perpendicular", "plane_tangent", "plane_three_points", "plane_two_edges",
