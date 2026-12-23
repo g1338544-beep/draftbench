@@ -47,6 +47,8 @@ pub mod mold;
 pub mod motion_kit;
 pub mod sim_cell;
 pub mod sim_kit;
+pub mod sim_mover;
+pub mod sim_present;
 pub(crate) use face::{FaceRefForm, face_ref_form};
 pub(crate) use features::profiles as feature_profiles;
 pub(crate) use features::{EdgeRefForm, edge_ref_form, sketch_key};
@@ -312,6 +314,8 @@ pub fn command_specs() -> Vec<&'static CommandSpec> {
     v.extend(motion::sim::COMMANDS.iter());
     v.extend(sim_kit::COMMANDS.iter());
     v.extend(sim_cell::COMMANDS.iter());
+    v.extend(sim_mover::COMMANDS.iter());
+    v.extend(sim_present::COMMANDS.iter());
     v.extend(config::COMMANDS.iter());
     v.extend(parts::COMMANDS.iter());
     v.extend(parts_files::COMMANDS.iter());

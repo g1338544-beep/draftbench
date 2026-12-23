@@ -143,7 +143,7 @@ impl Live {
         for (i, x) in asm.sensors.iter().enumerate() {
             inputs.push(Input { name: x.name.clone(), what: Sense::Sensor(i), value: 0 });
         }
-        for (i, c) in asm.conveyors.iter().enumerate().filter(|(_, c)| doc.occurrences.iter().any(|o| o.id == c.occurrence)) {
+        for (i, c) in asm.conveyors.iter().enumerate().filter(|(_, c)| c.occurrence == 0 || doc.occurrences.iter().any(|o| o.id == c.occurrence)) {
             outputs.push(Output { name: c.name.clone(), act: Act::Conveyor(i), value: 0 });
         }
         // Robots: a hand carried by five joints or more; their joints are not switched singly.
@@ -271,7 +271,7 @@ impl Live {
     }
 
     fn world(&self, occurrence: u64) -> Mat {
-        joints::occurrence_world(&self.s.doc, occurrence)
+        if occurrence == 0 { solidcraft_doc::IDENTITY } else { joints::occurrence_world(&self.s.doc, occurrence) }
     }
 
     /// Runs `dt` seconds on (at most a tenth at a time, so nothing jumps past a sensor).

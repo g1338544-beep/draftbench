@@ -803,6 +803,12 @@ fn report(s: &mut Session, p: &Value) -> Result<Value> {
             .into_iter()
             .flatten()
             .filter(|c| c["depth_mm"].as_f64().unwrap_or(0.0) > TOUCH)
+            // Drawn into each other from the start (a screw in its thread, a pressed-in pin): only
+            // going deeper is a collision.
+            .filter(|c| {
+                let start = c["start_mm"].as_f64().unwrap_or(0.0);
+                start <= TOUCH || c["depth_mm"].as_f64().unwrap_or(0.0) > start + 2.0 * TOUCH
+            })
             .map(|c| {
                 let at = c["first_step"].as_f64().unwrap_or(0.0);
                 json!({"a": c["a"], "b": c["b"], "from": secs(at), "to": secs(c["last_step"].as_f64().unwrap_or(at)),

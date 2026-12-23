@@ -235,7 +235,8 @@ pub(super) fn conveyor_steps(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Remembers conveyor `name` for a live simulation.
 pub(super) fn keep_conveyor(s: &mut Session, name: &str, at: Vec3, along: Vec3, length: f64, width: f64, turn: Option<(Vec3, f64)>) {
-    let Some(occurrence) = s.doc.find_component(name).and_then(|c| s.doc.occurrence_of(c)).map(|o| o.id) else { return };
+    // Solids made a conveyor where they are (`sim.mover`) have no component of that name: 0.
+    let occurrence = s.doc.find_component(name).and_then(|c| s.doc.occurrence_of(c)).map_or(0, |o| o.id);
     let conveyor = solidcraft_doc::motion::SimConveyor { name: name.to_string(), occurrence, at, along, length, width, turn };
     s.doc_mut().assembly.conveyors.push(conveyor);
 }

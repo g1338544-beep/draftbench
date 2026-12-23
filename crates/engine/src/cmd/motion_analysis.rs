@@ -252,6 +252,8 @@ struct Collision {
     /// The samples where they overlap, in order.
     samples: Vec<usize>,
     depth: f64,
+    /// How deep they were already before anything moved: built into each other.
+    at_start: f64,
     deepest: usize,
     /// The design at the deepest sample (its placements).
     at_deepest: Arc<Document>,
@@ -404,11 +406,15 @@ pub(super) fn interference_of(s: &Session, m: &MotionStudy, n: usize, geometry: 
                 names: (an, bn),
                 samples: Vec::new(),
                 depth: 0.0,
+                at_start: 0.0,
                 deepest: k,
                 at_deepest: t.doc.clone(),
             });
             if c.samples.last() != Some(&k) {
                 c.samples.push(k);
+            }
+            if k == 0 {
+                c.at_start = c.at_start.max(depth);
             }
             if depth > c.depth {
                 (c.depth, c.deepest, c.at_deepest) = (depth, k, t.doc.clone());
@@ -432,7 +438,7 @@ pub(super) fn interference_of(s: &Session, m: &MotionStudy, n: usize, geometry: 
             let first = c.samples.first().map(|k| step_of(m, *k, n));
             let last = c.samples.last().map(|k| step_of(m, *k, n));
             json!({"a": c.names.0, "b": c.names.1, "first_step": first, "last_step": last, "steps": ranges(m, &c.samples, n),
-                "depth_mm": c.depth, "deepest_step": step_of(m, c.deepest, n), "volume_mm3": volume})
+                "depth_mm": c.depth, "start_mm": c.at_start, "deepest_step": step_of(m, c.deepest, n), "volume_mm3": volume})
         })
         .collect();
     let mut out = json!({"study": m.name, "steps": m.steps, "clear": collisions.is_empty(), "collisions": collisions,
