@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use solidcraft_doc::motion::{Carry, CarryBy, MotionStudy, Shown, SimSensor, StudyKey, StudyMark, Work, WorkKind};
+use solidcraft_doc::motion::{Carry, CarryBy, CheckPoint, MotionStudy, Shown, SimSensor, StudyKey, StudyMark, Work, WorkKind};
 use solidcraft_doc::{IDENTITY, Mat, joints, mat_inverse, mat_mul};
 use solidcraft_geom::{Mesh, Vec3};
 
@@ -44,9 +44,15 @@ pub static COMMANDS: &[CommandSpec] = &[
          {swap: [from, to]} (one part becomes another where it stands: a blank becomes the formed part) | {show: part} | {hide: part} | \
          {form: part (the finished sheet part: shown flat until then, drawn into its shape during this step), punch?: [x,y,z] (the way the punch \
          goes; default found from the part), depth?: 0…1 (how far it is drawn, default 1), material?: a sheet of mold.materials (default spcc), \
-         time?: s (default 1.5), solid?: bool (the tools stay solid)} | \
+         time?: s (default 1.5), solid?: bool (the tools stay solid), tools?: bool (a die set made from the part is shown with it, cut in half)} | \
          {fill: part (the molded part: not there until then, filled during this step), gate?: [x,y,z] (default the best place), material?: see \
          mold.materials (default pp), time?: s (default 3), solid?} | \
+         {weld: part (the bead stays on it), along: [[x,y,z], …] (the seam, in the world), torch?: component (goes to the seam, along it and back), \
+         tip?: [x,y,z] (the torch's point where it stands in the design), size?: mm (default 4), speed?: mm/s (default 25) or time?: s} | \
+         {check: part (on its fixture), points: [{name, what: gap|flush|hole, at: [x,y,z], toward?: [x,y,z], nominal?: mm, tol?: mm}] (gap: from `at` \
+         on the fixture, how far the part is `toward`; flush: `at` on the fixture, `toward` over the part: how much higher the part is; hole: `at` \
+         its middle, `toward` its axis, nominal: the pin's diameter that must go in), gauge?: component (goes from point to point), tip?: [x,y,z], \
+         each?: s a point (default 1)} | \
          {wait: s} | {together: [steps]} (start at the same time) | {sequence: [steps]} (one after another, inside a together); name?; study?: id|name (replace that one); rate?: steps per second \
          (default 20). → study, steps, seconds, marks: [{name, from, to}] (seconds)",
     ),
@@ -315,6 +321,16 @@ impl Build {
                 return Ok((t, format!("{} {}", if on { "Show" } else { "Hide" }, self.name(parts[0]))));
             }
         }
+        if let Some(p) = v.get("weld") {
+            let parts = self.parts(p)?;
+            let [part] = parts[..] else { return Err(bad(CMD, "`weld` takes one part")) };
+            return self.weld(part, v, t);
+        }
+        if let Some(p) = v.get("check") {
+            let parts = self.parts(p)?;
+            let [part] = parts[..] else { return Err(bad(CMD, "`check` takes one part")) };
+            return self.check(part, v, t);
+        }
         for key in ["form", "fill"] {
             if let Some(p) = v.get(key) {
                 let parts = self.parts(p)?;
@@ -322,7 +338,166 @@ impl Build {
                 return self.work(key, part, v, t);
             }
         }
-        Err(bad(CMD, "a step is one of move, reach, convey, pick, release, swap, show, hide, form, fill, wait, together or sequence"))
+        Err(bad(CMD, "a step is one of move, reach, convey, pick, release, swap, show, hide, form, fill, weld, check, wait, together or sequence"))
+    }
+
+    /// A tool sent through points (world) with the times it takes to each, from where it is.
+    fn tool(&mut self, v: &Value, key: &str) -> Result<Option<(u64, Vec3)>> {
+        let Some(c) = v.get(key).filter(|c| !c.is_null()) else { return Ok(None) };
+        let parts = self.parts(c)?;
+        let [tool] = parts[..] else { return Err(bad(CMD, format!("`{key}` is one component"))) };
+        let home = self.at.doc.occurrences.iter().find(|o| o.id == tool).map_or(IDENTITY, |o| o.transform);
+        let tip = match v.get("tip").filter(|x| !x.is_null()) {
+            Some(x) => vec3(x).filter(|x| x.len() < 1e6).ok_or_else(|| bad(CMD, "`tip` must be [x, y, z]"))?,
+            // Its lowest point, where it stands in the design.
+            None => part_meshes(&self.at, tool)
+                .iter()
+                .flat_map(|m| m.positions.iter().map(|p| solidcraft_doc::apply_point(&home, *p)))
+                .min_by(|a, b| a.z.total_cmp(&b.z))
+                .ok_or_else(|| bad(CMD, format!("`{key}` has no solid")))?,
+        };
+        // Where the tip is now, with the tool wherever the steps before left it.
+        let back = mat_inverse(&home).ok_or_else(|| bad(CMD, "the tool's placement"))?;
+        Ok(Some((tool, solidcraft_doc::apply_point(&mat_mul(&self.now(tool), &back), tip))))
+    }
+
+    fn send(&mut self, tool: u64, d: Vec3, t: f64, time: f64) {
+        let start = self.now(tool);
+        let end = shifted(&start, d);
+        self.carries.push(Carry { part: tool, from: t, to: t + time, start, end, by: CarryBy::Travel(d) });
+        self.pose.insert(tool, end);
+        self.follow();
+    }
+
+    fn weld(&mut self, part: u64, v: &Value, t: f64) -> Result<(f64, String)> {
+        let path: Vec<Vec3> = v
+            .get("along")
+            .and_then(Value::as_array)
+            .filter(|l| (2..=2000).contains(&l.len()))
+            .and_then(|l| l.iter().map(|p| vec3(p).filter(|p| p.len() < 1e6)).collect())
+            .ok_or_else(|| bad(CMD, "`along` must list two or more points [x, y, z] of the seam"))?;
+        let length: f64 = path.windows(2).map(|w| w[0].dist(w[1])).sum();
+        if length < 0.1 {
+            return Err(bad(CMD, "the seam has no length"));
+        }
+        let size = match v.get("size") {
+            None | Some(Value::Null) => 4.0,
+            Some(x) => x.as_f64().filter(|x| (0.5..=50.0).contains(x)).ok_or_else(|| bad(CMD, "`size` must be 0.5 to 50 mm"))?,
+        };
+        let speed = v.get("speed").and_then(Value::as_f64).filter(|x| *x > 0.0 && *x < 1e4).unwrap_or(25.0);
+        let time = seconds(v.get("time"), "time")?.unwrap_or(length / speed).max(1.0 / RATE);
+        let torch = self.tool(v, "torch")?;
+        let mut from = t;
+        let first = path.first().copied().unwrap_or_default();
+        if let Some((tool, tip)) = torch {
+            self.send(tool, first - tip, from, 0.6);
+            from += 0.6;
+        }
+        let mut x = from;
+        if let Some((tool, _)) = torch {
+            for w in path.windows(2) {
+                let dt = time * w[0].dist(w[1]) / length;
+                self.send(tool, w[1] - w[0], x, dt);
+                x += dt;
+            }
+        }
+        let mut end = from + time;
+        if let Some((tool, tip)) = torch {
+            // Out the way it came in, then back to where it was.
+            self.send(tool, tip - first, end, 0.4);
+            self.send(tool, first - path.last().copied().unwrap_or(first), end + 0.4, 0.3);
+            end += 0.7;
+        }
+        let back = mat_inverse(&self.now(part)).ok_or_else(|| bad(CMD, "the part's placement"))?;
+        let path = path.iter().map(|p| solidcraft_doc::apply_point(&back, *p)).collect();
+        self.works.push(Work { part, from, to: from + time, kind: WorkKind::Weld { path, size }, solid: true });
+        Ok((end, format!("Weld {}", self.name(part))))
+    }
+
+    fn check(&mut self, part: u64, v: &Value, t: f64) -> Result<(f64, String)> {
+        let list = v.get("points").and_then(Value::as_array).filter(|l| (1..=200).contains(&l.len()));
+        let list = list.ok_or_else(|| bad(CMD, "`points` must list 1 to 200 places to check"))?;
+        let each = seconds(v.get("each"), "each")?.unwrap_or(1.0).max(0.3);
+        let pose = self.now(part);
+        let meshes: Vec<Mesh> = part_meshes(&self.at, part);
+        let world = |q: Vec3| solidcraft_doc::apply_point(&pose, q);
+        let back = mat_inverse(&pose).ok_or_else(|| bad(CMD, "the part's placement"))?;
+        let ray = |o: Vec3, d: Vec3| {
+            let (o, d) = (solidcraft_doc::apply_point(&back, o), solidcraft_doc::apply_vector(&back, d));
+            meshes.iter().filter_map(|m| m.raycast(o, d)).map(|h| h.0).fold(f64::INFINITY, f64::min)
+        };
+        let gauge = self.tool(v, "gauge")?;
+        let home = gauge.map(|g| g.1);
+        let mut points = Vec::new();
+        for (i, p) in list.iter().enumerate() {
+            let name = str_(p, "name").map_or_else(|| format!("{}", i + 1), |n| n.chars().take(60).collect());
+            let what = str_(p, "what").unwrap_or("gap");
+            let wrong = |m: &str| bad(CMD, format!("point {name}: {m}"));
+            let at = p.get("at").and_then(vec3).filter(|x| x.len() < 1e6).ok_or_else(|| wrong("`at` must be [x, y, z]"))?;
+            let toward = p.get("toward").filter(|x| !x.is_null()).map(|x| vec3(x).ok_or_else(|| wrong("`toward` must be [x, y, z]"))).transpose()?;
+            let number = |k: &str, d: f64| match p.get(k) {
+                None | Some(Value::Null) => Ok(d),
+                Some(x) => x.as_f64().filter(|x| x.abs() < 1e5).ok_or_else(|| wrong("`nominal` and `tol` are mm")),
+            };
+            let (value, low, high) = match what {
+                "gap" => {
+                    let d = toward.and_then(Vec3::normalized).ok_or_else(|| wrong("which way is the part? Give `toward`"))?;
+                    let (n, tol) = (number("nominal", 3.0)?, number("tol", 0.5)?);
+                    (ray(at, d), n - tol, n + tol)
+                }
+                "flush" => {
+                    let d = toward.ok_or_else(|| wrong("where is the part? Give `toward`"))?;
+                    let (n, tol) = (number("nominal", 0.0)?, number("tol", 0.5)?);
+                    let over = at + d + Vec3::Z * 50.0;
+                    (over.z - ray(over, -Vec3::Z) - at.z, n - tol, n + tol)
+                }
+                "hole" => {
+                    let axis = toward.unwrap_or(Vec3::Z).normalized().ok_or_else(|| wrong("`toward` is the hole's axis"))?;
+                    // The biggest pin that goes in there: to the nearest of the part's edges, square to the axis.
+                    let (near, corner) = meshes
+                        .iter()
+                        .flat_map(|m| m.triangles.iter().filter_map(|t| m.tri(t)))
+                        .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+                        .map(|(a, b)| {
+                            let flat = |q: Vec3| {
+                                let d = world(q) - at;
+                                d - axis * d.dot(axis)
+                            };
+                            let (a, b) = (flat(a), flat(b));
+                            (Vec3::ZERO.dist_to_segment(a, b), a.len().min(b.len()))
+                        })
+                        .fold((f64::INFINITY, f64::INFINITY), |m, d| (m.0.min(d.0), m.1.min(d.1)));
+                    // A round hole is drawn as a many-sided one with its corners on the circle.
+                    let near = if corner - near < 0.025 * corner { corner } else { near };
+                    let pin = number("nominal", 0.0)?;
+                    (2.0 * near, pin, pin + number("tol", 5.0)?)
+                }
+                _ => return Err(wrong("`what` is gap, flush or hole")),
+            };
+            if !value.is_finite() || value.abs() > 1e5 {
+                return Err(wrong("the part is not there: check `at` and `toward`"));
+            }
+            let start = t + each * i as f64;
+            if let Some((tool, _)) = gauge {
+                // Over the point, down on it (into a gap, not into its block), and up again.
+                let over = Vec3::Z * 45.0;
+                let at = if what == "gap" { at + toward.and_then(Vec3::normalized).unwrap_or_default() * (0.4 * value).min(1.0) } else { at };
+                let tip = self.tool(v, "gauge")?.map_or(at, |g| g.1);
+                self.send(tool, at + over - tip, start, each * 0.4);
+                self.send(tool, -over, start + each * 0.4, each * 0.15);
+                self.send(tool, over, start + each * 0.85, each * 0.15);
+            }
+            points.push(CheckPoint { name, what: what.to_string(), at, value, low, high, when: start + each * 0.6 });
+        }
+        let to = t + each * points.len() as f64;
+        let mut end = to;
+        if let (Some((tool, _)), Some(home)) = (gauge, home) {
+            let tip = self.tool(v, "gauge")?.map_or(home, |g| g.1);
+            self.send(tool, home - tip, end, 0.6);
+            end += 0.6;
+        }
+        self.works.push(Work { part, from: t, to, kind: WorkKind::Check { points }, solid: true });
+        Ok((end, format!("Check {}", self.name(part))))
     }
 
     /// A part formed or filled during the step.
@@ -340,7 +515,7 @@ impl Build {
                 None | Some(Value::Null) => 1.0,
                 Some(x) => x.as_f64().filter(|x| *x > 0.0 && *x <= 1.0).ok_or_else(|| bad(CMD, "`depth` is how far it is drawn: over 0, up to 1"))?,
             };
-            WorkKind::Form { way, material: material("spcc"), start, depth }
+            WorkKind::Form { way, material: material("spcc"), start, depth, tools: v.get("tools").and_then(Value::as_bool).unwrap_or(false) }
         } else {
             WorkKind::Fill { gate: given("gate")?.map(|g| solidcraft_doc::apply_point(&back, g)), material: material("pp") }
         };
@@ -646,7 +821,17 @@ fn program(s: &mut Session, p: &Value) -> Result<Value> {
             })
             .collect(),
         marks: b.marks.iter().map(|m| StudyMark { from: m.from * rate, to: m.to * rate, ..m.clone() }).collect(),
-        works: b.works.iter().map(|w| Work { from: w.from * rate, to: w.to * rate, ..w.clone() }).collect(),
+        works: b
+            .works
+            .iter()
+            .map(|w| {
+                let mut w = Work { from: w.from * rate, to: w.to * rate, ..w.clone() };
+                if let WorkKind::Check { points } = &mut w.kind {
+                    points.iter_mut().for_each(|p| p.when *= rate);
+                }
+                w
+            })
+            .collect(),
         program: serde_json::to_string(list).unwrap_or_default(),
         ..Default::default()
     };

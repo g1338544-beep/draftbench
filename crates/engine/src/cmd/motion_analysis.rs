@@ -401,7 +401,7 @@ pub(super) fn interference_of(s: &Session, m: &MotionStudy, n: usize, geometry: 
                 continue;
             }
             // Nor does a part that is still being made: the shape checked is the finished one.
-            if m.works.iter().any(|w| (w.part == a || w.part == b) && step_of(m, k, n) < w.to + 1e-9) {
+            if m.works.iter().any(|w| w.kind.reshapes() && (w.part == a || w.part == b) && step_of(m, k, n) < w.to + 1e-9) {
                 continue;
             }
             // Each pair once, the older occurrence (the lower id) first.
