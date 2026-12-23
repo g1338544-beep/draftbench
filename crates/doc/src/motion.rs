@@ -88,9 +88,49 @@ pub struct StudyMark {
 pub enum WorkKind {
     /// A sheet drawn into the part's shape, from `start` to `depth` of its way (0 flat, 1 done).
     /// `way`: the way the punch goes, in the part's own coordinates (none: found from the part).
-    Form { way: Option<Vec3>, material: String, start: f64, depth: f64 },
+    /// `tools`: a die set made from the part's shape is shown with it, cut in half.
+    Form {
+        way: Option<Vec3>,
+        material: String,
+        start: f64,
+        depth: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tools: bool,
+    },
     /// Plastic filling the part from `gate` (its own coordinates; none: the best place).
     Fill { gate: Option<Vec3>, material: String },
+    /// A weld laid on the part along `path` (its own coordinates), `size` mm wide.
+    Weld { path: Vec<Vec3>, size: f64 },
+    /// The part checked on its fixture, point after point.
+    Check { points: Vec<CheckPoint> },
+}
+
+impl WorkKind {
+    /// Whether the part itself has another shape while it is done.
+    pub fn reshapes(&self) -> bool {
+        matches!(self, WorkKind::Form { .. } | WorkKind::Fill { .. })
+    }
+}
+
+/// A place a checking fixture checks: what was measured there and what is allowed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CheckPoint {
+    pub name: String,
+    /// `gap`, `flush` or `hole`.
+    pub what: String,
+    /// In the world.
+    pub at: Vec3,
+    pub value: f64,
+    pub low: f64,
+    pub high: f64,
+    /// The step it is read at.
+    pub when: f64,
+}
+
+impl CheckPoint {
+    pub fn ok(&self) -> bool {
+        self.value >= self.low - 1e-6 && self.value <= self.high + 1e-6
+    }
 }
 
 /// Work on a part between two steps of a study.

@@ -332,6 +332,8 @@ fn limits(m: &SheetMaterial) -> (f64, f64) {
 /// A sheet part, able to show itself at any depth of its draw.
 pub struct Forming {
     frame: mf::Frame,
+    middle: (f64, f64),
+    level: f64,
     net: Net,
     corners: Vec<Corner>,
     wedges: Vec<Wedge>,
@@ -527,6 +529,8 @@ impl Forming {
         let (ratio_limit, thinning_limit) = limits(material);
         let mut out = Forming {
             frame,
+            middle,
+            level,
             net,
             corners,
             wedges,
@@ -556,12 +560,30 @@ impl Forming {
         Ok(out)
     }
 
+    /// How much thicker (thinner: below 0, as a strain) the material `a` of wedge `w` is, now at
+    /// radius `r`.
+    fn strain(&self, w: &Wedge, inside: &[f64], a: f64, r: f64, p: f64) -> f64 {
+        let pull = 0.30 * self.ln_ratio * (p / 0.45).min(1.0);
+        // Squeezed round as it is drawn in: thicker.
+        let first = (2.0 * a).max(1e-12).sqrt();
+        let round = if r > 1e-6 { (r / first).ln().min(0.0) } else { 0.0 };
+        let opened = inside.get(w.open).copied().unwrap_or(0.0);
+        let total = w.inside.last().copied().unwrap_or(a).max(opened + 1e-9);
+        let where_ = if a <= self.nose {
+            0.35 + 0.65 * (a / self.nose.max(1e-9)).powi(4)
+        } else if a <= opened {
+            1.0 - 0.65 * (a - self.nose) / (opened - self.nose).max(1e-9)
+        } else {
+            0.35 * (1.0 - (a - opened) / (total - opened)).clamp(0.0, 1.0).powi(2)
+        };
+        0.45 * (-round).min(0.6) - pull * where_
+    }
+
     /// The sheet when the punch is `p` (0 flat, 1 finished) of the way.
     pub fn at(&self, p: f64) -> Shown {
         let p = if p.is_finite() { p.clamp(0.0, 1.0) } else { 1.0 };
         let now: Vec<Vec<f64>> = self.wedges.iter().map(|w| w.at(p)).collect();
         let t = self.draw.thickness;
-        let pull = 0.30 * self.ln_ratio * (p / 0.45).min(1.0);
         let mut positions = Vec::with_capacity(self.corners.len());
         let mut values = Vec::with_capacity(self.corners.len());
         for (q, c) in self.net.positions.iter().zip(&self.corners) {
@@ -585,19 +607,7 @@ impl Forming {
                 }
                 dr += (r + off.0 - r1 - held.off.0) * share;
                 dz += (d1 + held.off.1 - d - off.1) * share;
-                // Squeezed round as it is drawn in: thicker.
-                let first = (2.0 * a).max(1e-12).sqrt();
-                let round = if r > 1e-6 { (r / first).ln().min(0.0) } else { 0.0 };
-                let opened = inside.get(w.open).copied().unwrap_or(0.0);
-                let total = w.inside.last().copied().unwrap_or(a).max(opened + 1e-9);
-                let where_ = if a <= self.nose {
-                    0.35 + 0.65 * (a / self.nose.max(1e-9)).powi(4)
-                } else if a <= opened {
-                    1.0 - 0.65 * (a - self.nose) / (opened - self.nose).max(1e-9)
-                } else {
-                    0.35 * (1.0 - (a - opened) / (total - opened)).clamp(0.0, 1.0).powi(2)
-                };
-                thick += share * (0.45 * (-round).min(0.6) - pull * where_);
+                thick += share * self.strain(w, inside, a, r, p);
             }
             positions.push(Vec3::new(q.x + c.dir.0 * dr, q.y + c.dir.1 * dr, q.z + dz));
             values.push((thick.exp() - 1.0) as f32);
@@ -613,6 +623,285 @@ impl Forming {
             triangles: self.net.triangles.clone(),
             values,
         }
+    }
+}
+
+/// A die set made from the part itself, with what it is of.
+pub struct Tools {
+    /// `values` are 1 on the faces the cut makes.
+    pub punch: Shown,
+    pub die: Shown,
+    pub holder: Shown,
+}
+
+/// Surfaces put together from rows of points.
+#[derive(Default)]
+struct Skin {
+    out: Shown,
+}
+
+impl Skin {
+    /// A strip between rows of as many points each, smooth within itself; `flip` turns it over.
+    fn rows(&mut self, rows: &[Vec<Vec3>], wrap: bool, flip: bool) {
+        let n = rows.first().map_or(0, Vec::len);
+        if n < 2 || rows.iter().any(|r| r.len() != n) {
+            return;
+        }
+        let base = self.out.positions.len() as u32;
+        let (count, n) = (rows.len() as u32, n as u32);
+        let positions: Vec<Vec3> = rows.iter().flatten().copied().collect();
+        let mut tris = Vec::new();
+        for k in 0..if wrap { count } else { count.saturating_sub(1) } {
+            let m = (k + 1) % count;
+            for i in 0..n - 1 {
+                let (a, b, c, d) = (k * n + i, k * n + i + 1, m * n + i, m * n + i + 1);
+                let two = if flip { [[a, c, b], [b, c, d]] } else { [[a, b, c], [b, d, c]] };
+                tris.extend(two);
+            }
+        }
+        self.out.normals.extend(normals(&positions, &tris));
+        self.out.values.extend(std::iter::repeat_n(0.0, positions.len()));
+        self.out.positions.extend(positions);
+        self.out.triangles.extend(tris.into_iter().map(|t| t.map(|i| i + base)));
+    }
+}
+
+/// Points along each half of a section, and round it.
+const ALONG: usize = 44;
+
+impl Forming {
+    /// The way the punch goes, in the part's coordinates.
+    pub fn way(&self) -> Vec3 {
+        let [x, y, z] = self.frame.from([0.0, 0.0, -1.0]);
+        Vec3::new(x, y, z)
+    }
+
+    fn dir(&self, k: usize) -> (f64, f64) {
+        let (sin, cos) = ((k % WEDGES) as f64 / WEDGES as f64 * std::f64::consts::TAU).sin_cos();
+        (cos, sin)
+    }
+
+    fn at_wedge(&self, k: usize, rho: f64, z: f64) -> Vec3 {
+        let (x, y) = self.dir(k);
+        Vec3::new(self.middle.0 + x * rho, self.middle.1 + y * rho, z)
+    }
+
+    fn back(&self, s: &mut Shown) {
+        let back = |v: Vec3| {
+            let [x, y, z] = self.frame.from(arr(v));
+            Vec3::new(x, y, z)
+        };
+        s.positions.iter_mut().for_each(|p| *p = back(*p));
+        s.normals.iter_mut().for_each(|p| *p = back(*p));
+    }
+
+    /// The wedge the cut starts at, when the half of the part that lies `side` ways is left away.
+    fn cut_from(&self, side: Vec3) -> usize {
+        let [x, y, _] = self.frame.to(arr(side));
+        // From there half way round everything lies the other way.
+        let turn = (y.atan2(x) + std::f64::consts::FRAC_PI_2).rem_euclid(std::f64::consts::TAU);
+        (turn / std::f64::consts::TAU * WEDGES as f64).round() as usize % WEDGES
+    }
+
+    /// The part's section along a wedge from the middle to its opening, in even steps:
+    /// (radius, depth).
+    fn section(&self, w: &Wedge) -> Vec<(f64, f64)> {
+        let end = (w.open + 1).min(w.rho.len());
+        let pts: Vec<(f64, f64)> = w.rho.iter().copied().zip(w.depth.iter().copied()).take(end).collect();
+        let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+        let whole: f64 = pts.windows(2).map(|p| gap(p[0], p[1])).sum();
+        let mut out = Vec::with_capacity(ALONG + 1);
+        let (mut i, mut past) = (1, 0.0);
+        for k in 0..=ALONG {
+            let want = whole * k as f64 / ALONG as f64;
+            while i + 1 < pts.len() && past + gap(pts[i - 1], pts[i]) < want {
+                past += gap(pts[i - 1], pts[i]);
+                i += 1;
+            }
+            let (Some(a), Some(b)) = (pts.get(i - 1), pts.get(i)) else { break };
+            let f = ((want - past) / gap(*a, *b).max(1e-12)).clamp(0.0, 1.0);
+            out.push((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f));
+        }
+        out
+    }
+
+    /// A punch, a die and a blank holder that make this part. The punch is `up` over the bottom
+    /// of its way, the holder `off` over the sheet. With `side` the half that way is cut off.
+    pub fn tools(&self, up: f64, off: f64, side: Option<Vec3>) -> Tools {
+        let (t, depth) = (self.draw.thickness, self.draw.depth);
+        let ks: Vec<usize> = match side {
+            Some(s) => {
+                let k = self.cut_from(s);
+                (k..=k + WEDGES / 2).collect()
+            }
+            None => (0..WEDGES).collect(),
+        };
+        let wrap = side.is_none();
+        // The blocks are square to the part's own axes, a margin round the blank.
+        let to = |v: Vec3| self.frame.to(arr(v));
+        let mut axes = [Vec3::X, Vec3::Y, Vec3::Z].map(to);
+        axes.sort_by(|a, b| a[2].abs().total_cmp(&b[2].abs()));
+        let along = |k: usize| {
+            let (x, y) = self.dir(k);
+            (( x * axes[0][0] + y * axes[0][1]).abs(), (x * axes[1][0] + y * axes[1][1]).abs())
+        };
+        let (mut hx, mut hy) = (0.0f64, 0.0f64);
+        for (k, w) in self.wedges.iter().enumerate() {
+            let r = (2.0 * w.inside.last().copied().unwrap_or(0.0)).sqrt();
+            let (x, y) = along(k);
+            (hx, hy) = (hx.max(r * x), hy.max(r * y));
+        }
+        let margin = 0.06 * (hx + hy) + 4.0 * t;
+        let edge = |k: usize, less: f64| {
+            let (x, y) = along(k);
+            ((hx + margin - less) / x.max(1e-9)).min((hy + margin - less) / y.max(1e-9))
+        };
+        let (mut punch, mut die, mut holder) = (Skin::default(), Skin::default(), Skin::default());
+        let base = self.level - depth - t - (0.35 * depth).max(12.0 * t).max(8.0);
+        let crown = self.level + up + (0.9 * depth).max(14.0 * t);
+        let high = self.level + off + (0.35 * depth).max(7.0 * t);
+        let mut rows: [Vec<Vec<Vec3>>; 6] = Default::default();
+        for k in &ks {
+            let Some(w) = self.wedges.get(k % WEDGES) else { continue };
+            let pts = self.section(w);
+            if pts.len() != ALONG + 1 {
+                return Tools { punch: Shown::default(), die: Shown::default(), holder: Shown::default() };
+            }
+            let slope = |i: usize| {
+                let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(ALONG)]);
+                (b.1 - a.1).atan2((b.0 - a.0).max(1e-9))
+            };
+            // The punch goes straight up from where the wall turns out into the flange.
+            let turn = (0..=ALONG).find(|i| pts[*i].1 < 0.5 * depth && slope(*i).abs() < 0.9).unwrap_or(ALONG);
+            let top_r = pts[turn].0;
+            let mut under = Vec::new();
+            let mut over = Vec::new();
+            let mut shoulder = Vec::new();
+            for (i, p) in pts.iter().enumerate() {
+                let r = p.0.min(top_r);
+                let z = if i > turn { self.level + up } else { self.level - p.1 + up };
+                under.push(self.at_wedge(*k, r, z + 0.02 * t));
+                over.push(self.at_wedge(*k, r, crown));
+                let a = slope(i);
+                shoulder.push(self.at_wedge(*k, p.0 - a.sin() * t, (self.level - p.1 - a.cos() * t).min(self.level - t)));
+            }
+            let rim = edge(*k, 0.0);
+            let open = pts[ALONG].0;
+            for i in 1..=4 {
+                shoulder.push(self.at_wedge(*k, open + (rim - open) * f64::from(i) / 4.0, self.level - t));
+            }
+            let floor: Vec<Vec3> = shoulder.iter().map(|p| Vec3::new(p.x, p.y, base)).collect();
+            let hold = |z: f64| -> Vec<Vec3> {
+                let (a, b) = (open + 2.0 * t, edge(*k, 0.3 * margin));
+                (0..=4).map(|i| self.at_wedge(*k, a + (b.max(a) - a) * f64::from(i) / 4.0, z)).collect()
+            };
+            for (row, new) in rows.iter_mut().zip([under, over, floor, shoulder, hold(self.level + off), hold(high)]) {
+                row.push(new);
+            }
+        }
+        let end = |row: &[Vec<Vec3>], first: bool| -> Vec<Option<Vec3>> { row.iter().map(|r| if first { r.first() } else { r.last() }.copied()).collect() };
+        for (skin, low, top, ring) in [(&mut punch, 0, 1, false), (&mut die, 2, 3, false), (&mut holder, 4, 5, true)] {
+            let (Some(low), Some(top)) = (rows.get(low), rows.get(top)) else { continue };
+            skin.rows(low, wrap, true);
+            skin.rows(top, wrap, false);
+            let sides = if ring { vec![false, true] } else { vec![false] };
+            for first in sides {
+                let wall: Vec<Vec<Vec3>> = end(low, first).into_iter().zip(end(top, first)).filter_map(|(a, b)| Some(vec![a?, b?])).collect();
+                skin.rows(&wall, wrap, !first);
+            }
+            if !wrap && let (Some(a), Some(b), Some(c), Some(d)) = (low.first(), top.first(), low.last(), top.last()) {
+                skin.rows(&[a.clone(), b.clone()], false, false);
+                skin.rows(&[c.clone(), d.clone()], false, true);
+                // Marked, so a cut face can be told from an outside.
+                let cut = 2 * a.len() + 2 * c.len();
+                let from = skin.out.values.len().saturating_sub(cut);
+                skin.out.values.iter_mut().skip(from).for_each(|v| *v = 1.0);
+            }
+            self.back(&mut skin.out);
+        }
+        Tools { punch: punch.out, die: die.out, holder: holder.out }
+    }
+
+    /// The sheet at `p` with the half that lies `side` ways cut off and the cut closed.
+    ///
+    /// Also the line of the steel in the cut (each piece with its change of thickness), to be
+    /// drawn over it: a sheet is thin beside its tools.
+    pub fn cut(&self, p: f64, side: Vec3) -> (Shown, Vec<(Vec3, Vec3, f32)>) {
+        let p = if p.is_finite() { p.clamp(0.0, 1.0) } else { 1.0 };
+        let whole = self.at(p);
+        let k0 = self.cut_from(side);
+        // Square to the cut, toward what is left away.
+        let (x, y) = self.dir(k0);
+        let away = {
+            let [a, b, c] = self.frame.from([y, -x, 0.0]);
+            Vec3::new(a, b, c)
+        };
+        let mid = {
+            let [a, b, c] = self.frame.from([self.middle.0, self.middle.1, self.level]);
+            Vec3::new(a, b, c)
+        };
+        let far: Vec<f64> = whole.positions.iter().map(|q| (*q - mid).dot(away)).collect();
+        let mut out = Shown { positions: whole.positions.clone(), normals: whole.normals.clone(), triangles: Vec::new(), values: whole.values.clone() };
+        for t in &whole.triangles {
+            let [Some(a), Some(b), Some(c)] = t.map(|i| far.get(i as usize).copied()) else { continue };
+            let v = [a, b, c];
+            let mut ring: Vec<u32> = Vec::with_capacity(4);
+            for i in 0..3 {
+                let j = (i + 1) % 3;
+                if v[i] <= 0.0 {
+                    ring.push(t[i]);
+                }
+                if (v[i] <= 0.0) != (v[j] <= 0.0) {
+                    let f = v[i] / (v[i] - v[j]);
+                    let (m, n) = (t[i] as usize, t[j] as usize);
+                    let id = out.positions.len() as u32;
+                    out.positions.push(whole.positions[m] + (whole.positions[n] - whole.positions[m]) * f);
+                    out.normals.push(whole.normals[m]);
+                    out.values.push(whole.values[m] + (whole.values[n] - whole.values[m]) * f as f32);
+                    ring.push(id);
+                }
+            }
+            for k in 1..ring.len().saturating_sub(1) {
+                out.triangles.push([ring[0], ring[k], ring[k + 1]]);
+            }
+        }
+        let mut line = Vec::new();
+        // The cut through the steel itself.
+        let t = self.draw.thickness;
+        for (k, flip) in [(k0, false), (k0 + WEDGES / 2, true)] {
+            let Some(w) = self.wedges.get(k % WEDGES) else { continue };
+            let inside = w.at(p);
+            let total = w.inside.last().copied().unwrap_or(0.0);
+            let (mut low, mut top, mut values) = (Vec::new(), Vec::new(), Vec::new());
+            for i in 0..=160 {
+                let f = f64::from(i) / 160.0;
+                let a = total * f * f;
+                let (r, d) = w.place(&inside, p, a);
+                let angle = w.angle(&inside, p, a, t);
+                let strain = self.strain(w, &inside, a, r, p);
+                let thick = t * strain.exp();
+                top.push(self.at_wedge(k, r, self.level - d));
+                low.push(self.at_wedge(k, r - angle.sin() * thick, self.level - d - angle.cos() * thick));
+                values.push((strain.exp() - 1.0) as f32);
+            }
+            let mid: Vec<Vec3> = low.iter().zip(&top).map(|(a, b)| (*a + *b) * 0.5).collect();
+            for (m, v) in mid.windows(2).zip(&values) {
+                let ends = [m[0], m[1]].map(|q| {
+                    let [a, b, c] = self.frame.from(arr(q));
+                    Vec3::new(a, b, c) + away * (0.2 * t)
+                });
+                line.push((ends[0], ends[1], *v));
+            }
+            let mut skin = Skin::default();
+            skin.rows(&[low, top], false, flip);
+            self.back(&mut skin.out);
+            let base = out.positions.len() as u32;
+            out.positions.extend(skin.out.positions);
+            out.normals.extend(skin.out.normals);
+            out.values.extend(values.iter().chain(&values));
+            out.triangles.extend(skin.out.triangles.into_iter().map(|t| t.map(|i| i + base)));
+        }
+        (out, line)
     }
 }
 
@@ -828,6 +1117,32 @@ mod tests {
         let next = g.at(0.51);
         let most = mid.positions.iter().zip(&next.positions).map(|(a, b)| a.dist(*b)).fold(0.0, f64::max);
         assert!(most < 1.5, "{most}");
+    }
+
+    /// The die set made from the part fits it: the punch stands in the cup, the die goes round it,
+    /// and cut in half nothing of them is on the side left away.
+    #[test]
+    fn a_die_set_is_made_from_the_part() {
+        let (r, h, f, t) = (30.0, 25.0, 45.0, 1.0);
+        let g = Forming::new(&cup(r, h, f, t), Some(-Vec3::Z), sheet_material("spcc").unwrap()).unwrap();
+        let tools = g.tools(0.0, 0.0, Some(-Vec3::Y));
+        let ends = |s: &Shown| s.positions.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.z), a.1.max(p.z)));
+        assert!((ends(&tools.punch).0 + h).abs() < 0.1, "{:?}", ends(&tools.punch));
+        assert!(tools.punch.positions.iter().all(|p| p.x.hypot(p.y) < r + 0.1));
+        assert!(ends(&tools.die).0 < -h - t - 5.0 && (ends(&tools.die).1 + t).abs() < 0.1, "{:?}", ends(&tools.die));
+        for s in [&tools.punch, &tools.die, &tools.holder] {
+            assert!(!s.triangles.is_empty() && s.positions.iter().all(|p| p.is_finite() && p.y > -0.01));
+            assert!(s.triangles.iter().flatten().all(|i| (*i as usize) < s.positions.len()));
+            // Outsides look outward: the solid they close has its volume the right way round.
+            let v: f64 = s.triangles.iter().map(|t| t.map(|i| s.positions[i as usize])).map(|[a, b, c]| a.dot(b.cross(c)) / 6.0).sum();
+            assert!(v > 1000.0, "{v}");
+        }
+        // Up by its way the punch is clear of the flat blank.
+        assert!(ends(&g.tools(h + 5.0, 3.0, None).punch).0 > 4.0);
+        let (half, line) = g.cut(0.5, -Vec3::Y);
+        assert!(line.len() > 100 && line.iter().all(|l| l.0.y.abs() < 0.5));
+        assert!(half.triangles.iter().flatten().all(|i| half.positions[*i as usize].y > -0.01));
+        assert_eq!(half.positions.len(), half.values.len());
     }
 
     /// Faces sampled differently along the edge they share still hold together.
