@@ -197,3 +197,27 @@ fn attribute_definitions_follow_the_schema_written() {
     assert!(text.contains("17 SCH_1200000_12006") && text.contains(" 8001 0 0 0 0 3 5 0 0 FFFFTFTFFFFFFF2 "));
     assert!(text.contains(" 8017 0 0 0 0 3 5 0 0 TTTTTTTTTTTTFF3 "));
 }
+
+/// Crossing pipes as another program needs them (NX showed one wall coming and going): walls
+/// that are true cylinders, and edges within a hundredth of a micrometre of both walls.
+#[test]
+fn crossing_pipes_have_true_walls_and_edges_on_them() {
+    let a = cylinder(Vec3::ZERO, Vec3::Z, 8.0, 40.0).unwrap();
+    let b = cylinder(Vec3::new(-20.0, 0.0, 20.0), Vec3::X, 5.0, 40.0).unwrap();
+    let tee = boolean(&a, &b, BoolOp::Union).unwrap().unwrap();
+    let list = [ExportBody { name: "Tee".into(), body: &tee, color: None }];
+    let file = super::parse(&xt_export_bodies(&list, &StepHeader::default(), false).unwrap()).unwrap();
+    let count = |k: u16| file.nodes.values().filter(|n| n.kind == k).count();
+    assert_eq!((count(124), count(50)), (0, 4), "no B-spline wall");
+    assert!(count(51) >= 4 && count(31) >= 4 && count(134) > 0);
+    let mut worst = 0.0_f64;
+    for n in file.nodes.values().filter(|n| n.kind == 134) {
+        let s = super::read::test_spline(&file, n.ptr("nurbs"));
+        let (t0, t1) = s.range();
+        for i in 0..=4000 {
+            let p = s.at(t0 + (t1 - t0) * f64::from(i) / 4000.0).unwrap().map(|x| x * 1000.0);
+            worst = worst.max((p[0].hypot(p[1]) - 8.0).abs()).max((p[1].hypot(p[2] - 20.0) - 5.0).abs());
+        }
+    }
+    assert!(worst < 1e-5, "{worst} mm off");
+}

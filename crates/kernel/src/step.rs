@@ -25,27 +25,35 @@ fn plain_curves(b: &Body) -> Result<mt::Solid> {
 }
 
 /// A C¹ cubic B-spline through exact points of `c` spaced so that chords deviate at most `tol`
-/// (Catmull–Rom tangents over chord length; the cubic is far closer than the chords).
+/// (the curve's own tangents over chord length; the cubic is far closer than the chords).
 fn hermite_through<C>(c: &C, tol: f64) -> Option<mt::BSplineCurve<mt::Point3>>
 where
     C: mt::ParametricCurve<Point = mt::Point3, Vector = mt::Vector3> + mt::BoundedCurve + mt::ParameterDivision1D<Point = mt::Point3>,
 {
     use mt::{InnerSpace, MetricSpace};
-    let (_, pts) = c.parameter_division(c.range_tuple(), tol);
-    let pts: Vec<mt::Point3> = pts.into_iter().fold(Vec::new(), |mut v: Vec<mt::Point3>, p| {
-        if v.last().is_none_or(|q| q.distance(p) > tol * 1e-3) {
-            v.push(p);
-        }
-        v
-    });
+    let (params, pts) = c.parameter_division(c.range_tuple(), tol);
+    let (pts, exact): (Vec<mt::Point3>, Vec<mt::Vector3>) =
+        params.into_iter().zip(pts).fold((Vec::new(), Vec::new()), |(mut v, mut d): (Vec<mt::Point3>, Vec<mt::Vector3>), (t, p)| {
+            if v.last().is_none_or(|q| q.distance(p) > tol * 1e-3) {
+                v.push(p);
+                d.push(c.der(t));
+            }
+            (v, d)
+        });
     let n = pts.len().checked_sub(1).filter(|n| *n >= 1 && *n < 1_000_000)?;
     let mut u = vec![0.0; n + 1];
     for i in 1..=n {
         u[i] = u[i - 1] + pts[i].distance(pts[i - 1]);
     }
+    // The curve's own direction, at unit speed as the chord-length parameter wants it. Tangents
+    // guessed from the neighbouring points left the curve some micrometres off both faces where
+    // the points are unevenly spaced, which other programs show as faces that come and go.
     let tangent = |i: usize| {
         let (a, b) = (i.saturating_sub(1), (i + 1).min(n));
-        (pts[b] - pts[a]) / (u[b] - u[a])
+        let guess = (pts[b] - pts[a]) / (u[b] - u[a]);
+        let d = exact.get(i).copied().unwrap_or(guess);
+        let len = d.magnitude();
+        if len.is_finite() && len > 1e-12 && d.dot(guess) > 0.9 * len * guess.magnitude() { d / len } else { guess }
     };
     let mut ctrl = vec![pts[0]];
     let mut knots = vec![u[0]; 4];

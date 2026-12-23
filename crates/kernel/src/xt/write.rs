@@ -8,10 +8,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::read::Spl;
 use super::{Def, Node, base, width};
-use crate::iges_in::{V3, add, dot, mul, norm, sub};
+use crate::iges_in::{V3, add, dot, mul, norm, sub, unit};
 use crate::iges_out::{S, colours, cross, curve_start, spline};
 use crate::step_in::p21::{self, Param};
+use crate::step_out::{AnalyticKind, analytic_bspline, analytic_revolution};
 use crate::{ExportBody, KernelError, Result, StepHeader};
 
 const M: f64 = 1e-3;
@@ -285,9 +287,76 @@ fn curve(w: &mut W, s: &S, id: u64) -> Result<usize> {
         }
         _ => {
             let b = as_spline(s, id)?;
-            w.b_curve(&b)
+            match simple(&b) {
+                Some(Simple::Line(o, d)) => {
+                    let i = w.node(30, 0)?;
+                    w.point(i, "pvec", o);
+                    w.set(i, "direction", &d);
+                    Ok(i)
+                }
+                Some(Simple::Circle(o, z, x, r)) => {
+                    let i = w.node(31, 0)?;
+                    w.point(i, "centre", o);
+                    w.set(i, "normal", &z);
+                    w.set(i, "x_axis", &x);
+                    w.set(i, "radius", &[r * M]);
+                    Ok(i)
+                }
+                None => w.b_curve(&b),
+            }
         }
     }
+}
+
+/// What a B-spline curve really is.
+enum Simple {
+    /// A point and the direction it runs.
+    Line(V3, V3),
+    /// Centre, the normal it runs counter-clockwise about, the way to its start, and radius.
+    Circle(V3, V3, V3, f64),
+}
+
+/// The straight line or circle a B-spline curve lies on, run through the same way.
+fn simple(b: &Bar) -> Option<Simple> {
+    let c = Spl { deg: b.deg, knots: b.knots.clone(), ctrl: b.pts.iter().map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, *w]).collect() };
+    let (t0, t1) = c.range();
+    const N: usize = 48;
+    let pts: Vec<V3> = (0..=N).map(|i| c.at(t0 + (t1 - t0) * i as f64 / N as f64)).collect::<Option<_>>()?;
+    let (a, z) = (*pts.first()?, *pts.last()?);
+    let tol = 1e-7 * (1.0 + pts.iter().map(|p| norm(sub(*p, a))).fold(0.0, f64::max));
+    if let Some(d) = unit(sub(z, a)) {
+        let along: Vec<f64> = pts.iter().map(|p| dot(sub(*p, a), d)).collect();
+        if pts.iter().zip(&along).all(|(p, h)| norm(sub(sub(*p, a), mul(d, *h))) <= tol) {
+            return along.windows(2).all(|w| w[1] > w[0]).then_some(Simple::Line(a, d));
+        }
+    }
+    let (p, q) = (sub(*pts.get(N / 3)?, a), sub(*pts.get(2 * N / 3)?, a));
+    let n = cross(p, q);
+    let nn = dot(n, n);
+    if nn < 1e-20 {
+        return None;
+    }
+    let to = mul(add(mul(cross(n, p), dot(q, q)), mul(cross(q, n), dot(p, p))), 0.5 / nn);
+    let (o, r, n) = (add(a, to), norm(to), unit(n)?);
+    let x = unit(sub(a, o))?;
+    let y = cross(n, x);
+    if r > 1e5 || pts.iter().any(|p| (norm(sub(*p, o)) - r).abs() > tol || dot(sub(*p, o), n).abs() > tol) {
+        return None;
+    }
+    // Once round at most, never back.
+    let mut turned = 0.0;
+    for w in pts.windows(2) {
+        let at = |p: V3| dot(sub(p, o), y).atan2(dot(sub(p, o), x));
+        let mut step = at(w[1]) - at(w[0]);
+        if step < -std::f64::consts::PI {
+            step += std::f64::consts::TAU;
+        }
+        if step <= 0.0 {
+            return None;
+        }
+        turned += step;
+    }
+    (turned < std::f64::consts::TAU + 1e-6).then_some(Simple::Circle(o, n, x, r))
 }
 
 /// Is this a surface whose seam Parasolid leaves out?
@@ -295,8 +364,46 @@ fn seamless(s: &S, id: u64) -> bool {
     s.ex.get(id).is_some_and(|e| matches!(e.name(), "CYLINDRICAL_SURFACE" | "CONICAL_SURFACE" | "SPHERICAL_SURFACE" | "TOROIDAL_SURFACE"))
 }
 
-/// A surface whose natural normal is the STEP one. `near` are points on its face.
-fn surface(w: &mut W, s: &S, id: u64, near: &[V3]) -> Result<usize> {
+/// A surface node, and whether its natural normal is the STEP surface's. Cylinders, cones and
+/// the like that arrive as B-splines are written as what they are: exact, and still a hole or a
+/// shaft to the program that opens the file.
+fn surface(w: &mut W, s: &S, id: u64, near: &[V3]) -> Result<(usize, bool)> {
+    let e = s.e(id)?;
+    let found = if e.name() == "SURFACE_OF_REVOLUTION" { analytic_revolution(s.ex, e) } else { analytic_bspline(s.ex, e) };
+    let Some(a) = found else { return Ok((given_surface(w, s, id, near)?, true)) };
+    let (kind, at, origin, axis, x) = match a.kind {
+        AnalyticKind::Plane { o, z, x } => (50, "pvec", o, ("normal", z), x),
+        AnalyticKind::Cylinder { o, z, x, .. } => (51, "pvec", o, ("axis", z), x),
+        AnalyticKind::Cone { o, z, x, .. } => (52, "pvec", o, ("axis", z), x),
+        AnalyticKind::Sphere { o, z, x, .. } => (53, "centre", o, ("axis", z), x),
+        AnalyticKind::Torus { o, z, x, .. } => (54, "centre", o, ("axis", z), x),
+        AnalyticKind::HornTorus { .. } => return Ok((given_surface(w, s, id, near)?, true)),
+    };
+    let x = sub(x, mul(axis.1, dot(x, axis.1)));
+    let Some(x) = unit(x) else { return Ok((given_surface(w, s, id, near)?, true)) };
+    let i = w.node(kind, 0)?;
+    w.point(i, at, origin);
+    w.set(i, axis.0, &axis.1);
+    w.set(i, "x_axis", &x);
+    match a.kind {
+        AnalyticKind::Cylinder { r, .. } | AnalyticKind::Sphere { r, .. } => w.set(i, "radius", &[r * M]),
+        AnalyticKind::Cone { r, angle, .. } => {
+            w.set(i, "radius", &[r * M]);
+            w.set(i, "sin_half_angle", &[angle.sin()]);
+            w.set(i, "cos_half_angle", &[angle.cos()]);
+        }
+        AnalyticKind::Torus { big, small, .. } => {
+            w.set(i, "major_radius", &[big * M]);
+            w.set(i, "minor_radius", &[small * M]);
+        }
+        _ => {}
+    }
+    Ok((i, !a.flip))
+}
+
+/// A surface as the STEP text has it, its natural normal the STEP one. `near` are points on its
+/// face.
+fn given_surface(w: &mut W, s: &S, id: u64, near: &[V3]) -> Result<usize> {
     let e = s.e(id)?;
     let p = e.params();
     let len = |i: usize| s.f(p.get(i)).map(|x| x * M);
@@ -610,11 +717,11 @@ fn body(
         let mut fl = Vec::new();
         for f in list {
             let n = w.node(14, 0)?;
-            let sf = surface(w, s, f.surface, &f.near)?;
+            let (sf, same) = surface(w, s, f.surface, &f.near)?;
             w.ptr(sf, "owner", n);
             surfaces.push(sf);
             w.ptr(n, "surface", sf);
-            w.sense(n, f.sense);
+            w.sense(n, f.sense == same);
             w.ptr(n, "shell", back);
             w.ptr(n, "front_shell", front);
             if let Some(c) = colors.get(&f.id).copied().or(colour) {

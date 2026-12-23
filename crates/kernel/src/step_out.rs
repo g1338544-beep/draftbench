@@ -406,14 +406,14 @@ impl Out {
 
 /// An analytic surface found behind a surface of revolution.
 #[derive(Clone, Copy)]
-struct Analytic {
-    kind: AnalyticKind,
+pub(crate) struct Analytic {
+    pub(crate) kind: AnalyticKind,
     /// The analytic surface's normal is opposite to the revolution's (ISO 10303-42 normals).
-    flip: bool,
+    pub(crate) flip: bool,
 }
 
 #[derive(Clone, Copy)]
-enum AnalyticKind {
+pub(crate) enum AnalyticKind {
     Plane {
         o: V3,
         z: V3,
@@ -497,7 +497,7 @@ fn circle3(a: V3, b: V3, c: V3) -> Option<(V3, f64, V3)> {
 
 /// The analytic surface a surface of revolution is, if its profile is a line or a circular arc
 /// in a plane through the axis.
-fn analytic_revolution(ex: &p21::Exchange, e: &p21::Entity) -> Option<Analytic> {
+pub(crate) fn analytic_revolution(ex: &p21::Exchange, e: &p21::Entity) -> Option<Analytic> {
     use crate::step_in::geom::{self, CurveGeo};
     use truck_modeling::{BoundedCurve, ParametricCurve};
     let cx = crate::step_in::Ctx { ex, len: 1.0, ang: 1.0, tol: 1e-6, snap: 1e-6 };
@@ -750,7 +750,7 @@ fn ruled_bspline(ex: &p21::Exchange, e: &p21::Entity) -> Option<Analytic> {
 }
 
 /// A B-spline surface that is really a plane, a cylinder or a cone.
-fn analytic_bspline(ex: &p21::Exchange, e: &p21::Entity) -> Option<Analytic> {
+pub(crate) fn analytic_bspline(ex: &p21::Exchange, e: &p21::Entity) -> Option<Analytic> {
     planar_bspline(ex, e).map(|kind| Analytic { kind, flip: false }).or_else(|| ruled_bspline(ex, e))
 }
 

@@ -37,10 +37,10 @@ impl Place {
 
 /// A clamped rational B-spline curve; points homogeneous (`xw yw zw w`), mm.
 #[derive(Clone, Debug)]
-struct Spl {
-    deg: usize,
-    knots: Vec<f64>,
-    ctrl: Vec<[f64; 4]>,
+pub(super) struct Spl {
+    pub(super) deg: usize,
+    pub(super) knots: Vec<f64>,
+    pub(super) ctrl: Vec<[f64; 4]>,
 }
 
 fn lerp4(a: [f64; 4], b: [f64; 4], t: f64) -> [f64; 4] {
@@ -64,10 +64,10 @@ fn boor(deg: usize, knots: &[f64], ctrl: &[[f64; 4]], t: f64) -> Option<[f64; 4]
 }
 
 impl Spl {
-    fn range(&self) -> (f64, f64) {
+    pub(super) fn range(&self) -> (f64, f64) {
         (self.knots.get(self.deg).copied().unwrap_or(0.0), self.knots.get(self.ctrl.len()).copied().unwrap_or(1.0))
     }
-    fn at(&self, t: f64) -> Option<V3> {
+    pub(super) fn at(&self, t: f64) -> Option<V3> {
         let h = boor(self.deg, &self.knots, &self.ctrl, t)?;
         (h[3].abs() > 1e-300).then(|| [h[0] / h[3], h[1] / h[3], h[2] / h[3]])
     }
@@ -1409,4 +1409,16 @@ pub fn xt_import(bytes: &[u8]) -> crate::Result<crate::StepImport> {
     imp.warnings.splice(0..0, warnings);
     imp.schema = "Parasolid".into();
     Ok(imp)
+}
+
+/// A B-spline curve of a file, in metres as stored.
+#[cfg(test)]
+pub(super) fn test_spline(f: &File, nurbs: u32) -> Spl {
+    let t = Tr { f, o: Out { lines: Vec::new() }, warnings: Vec::new() };
+    t.spline(nurbs, |c| match c {
+        [a, b, c, w] => Some([*a, *b, *c, *w]),
+        [a, b, c] => Some([*a, *b, *c, 1.0]),
+        _ => None,
+    })
+    .unwrap()
 }
