@@ -83,6 +83,29 @@ pub struct StudyMark {
     pub to: f64,
 }
 
+/// What is done to a part itself while a study plays: it is not moved, it changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum WorkKind {
+    /// A sheet drawn into the part's shape, from `start` to `depth` of its way (0 flat, 1 done).
+    /// `way`: the way the punch goes, in the part's own coordinates (none: found from the part).
+    Form { way: Option<Vec3>, material: String, start: f64, depth: f64 },
+    /// Plastic filling the part from `gate` (its own coordinates; none: the best place).
+    Fill { gate: Option<Vec3>, material: String },
+}
+
+/// Work on a part between two steps of a study.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Work {
+    /// The part: an occurrence placed directly in the design.
+    pub part: u64,
+    pub from: f64,
+    pub to: f64,
+    pub kind: WorkKind,
+    /// The tools round the part stay solid instead of being seen through.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solid: bool,
+}
+
 /// A photoelectric sensor: on while a part a study carries crosses its beam.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimSensor {
@@ -129,6 +152,8 @@ pub struct MotionStudy {
     pub shown: Vec<Shown>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<StudyMark>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub works: Vec<Work>,
     /// The program the study was made from (JSON text), so its steps can be edited.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub program: String,
