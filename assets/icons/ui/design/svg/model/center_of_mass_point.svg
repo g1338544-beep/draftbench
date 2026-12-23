@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Center of mass point</title>
+  <path d="M11 17L11 47A21 12.12 0 0 0 53 47L53 17Z" fill="#b8c3cf"/>
+  <path d="M39.35 17L39.35 58.36A21 12.12 0 0 0 53 47L53 17Z" fill="#8e9faf"/>
+  <path d="M11 17L11 47A21 12.12 0 0 0 53 47L53 17Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11 17A21 12.12 0 1 0 53 17A21 12.12 0 1 0 11 17Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M23 36A9 9 0 1 0 41 36A9 9 0 1 0 23 36Z" fill="#ffffff" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32 22L32 50" fill="none" stroke="#236ead" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M18 36L46 36" fill="none" stroke="#236ead" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="32" cy="36" r="3" fill="#236ead"/>
+</svg>

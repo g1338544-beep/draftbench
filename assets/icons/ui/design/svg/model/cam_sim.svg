@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Simulate the toolpath</title>
+  <path d="M7 46.5L57 46.5A2 2 0 0 1 59 48.5L59 57.5A2 2 0 0 1 57 59.5L7 59.5A2 2 0 0 1 5 57.5L5 48.5A2 2 0 0 1 7 46.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M14 4.5L24 4.5A2 2 0 0 1 26 6.5L26 18.5A2 2 0 0 1 24 20.5L14 20.5A2 2 0 0 1 12 18.5L12 6.5A2 2 0 0 1 14 4.5Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15 20.5L23 20.5L23 44.5L15 44.5Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M37.1 17.3L53.2 26.5L37.1 35.7Z" fill="#ffffff" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M37.1 17.3L53.2 26.5L37.1 35.7Z" fill="#328bd3" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

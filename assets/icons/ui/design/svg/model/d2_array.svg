@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Array</title>
+  <path d="M7 5.5L17 5.5A1.5 1.5 0 0 1 18.5 7L18.5 17A1.5 1.5 0 0 1 17 18.5L7 18.5A1.5 1.5 0 0 1 5.5 17L5.5 7A1.5 1.5 0 0 1 7 5.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7 25.5L17 25.5A1.5 1.5 0 0 1 18.5 27L18.5 37A1.5 1.5 0 0 1 17 38.5L7 38.5A1.5 1.5 0 0 1 5.5 37L5.5 27A1.5 1.5 0 0 1 7 25.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7 45.5L17 45.5A1.5 1.5 0 0 1 18.5 47L18.5 57A1.5 1.5 0 0 1 17 58.5L7 58.5A1.5 1.5 0 0 1 5.5 57L5.5 47A1.5 1.5 0 0 1 7 45.5Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27 5.5L37 5.5A1.5 1.5 0 0 1 38.5 7L38.5 17A1.5 1.5 0 0 1 37 18.5L27 18.5A1.5 1.5 0 0 1 25.5 17L25.5 7A1.5 1.5 0 0 1 27 5.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27 25.5L37 25.5A1.5 1.5 0 0 1 38.5 27L38.5 37A1.5 1.5 0 0 1 37 38.5L27 38.5A1.5 1.5 0 0 1 25.5 37L25.5 27A1.5 1.5 0 0 1 27 25.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27 45.5L37 45.5A1.5 1.5 0 0 1 38.5 47L38.5 57A1.5 1.5 0 0 1 37 58.5L27 58.5A1.5 1.5 0 0 1 25.5 57L25.5 47A1.5 1.5 0 0 1 27 45.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M47 5.5L57 5.5A1.5 1.5 0 0 1 58.5 7L58.5 17A1.5 1.5 0 0 1 57 18.5L47 18.5A1.5 1.5 0 0 1 45.5 17L45.5 7A1.5 1.5 0 0 1 47 5.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M47 25.5L57 25.5A1.5 1.5 0 0 1 58.5 27L58.5 37A1.5 1.5 0 0 1 57 38.5L47 38.5A1.5 1.5 0 0 1 45.5 37L45.5 27A1.5 1.5 0 0 1 47 25.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M47 45.5L57 45.5A1.5 1.5 0 0 1 58.5 47L58.5 57A1.5 1.5 0 0 1 57 58.5L47 58.5A1.5 1.5 0 0 1 45.5 57L45.5 47A1.5 1.5 0 0 1 47 45.5Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

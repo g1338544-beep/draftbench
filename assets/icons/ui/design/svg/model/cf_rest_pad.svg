@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Rest pad</title>
+  <path d="M12 36.65L12 46.65A20 11.55 0 0 0 52 46.65L52 36.65Z" fill="#b8c3cf"/>
+  <path d="M39 36.65L39 57.47A20 11.55 0 0 0 52 46.65L52 36.65Z" fill="#8e9faf"/>
+  <path d="M12 36.65L12 46.65A20 11.55 0 0 0 52 46.65L52 36.65Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M12 36.65A20 11.55 0 1 0 52 36.65A20 11.55 0 1 0 12 36.65Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M21 18.65L21 36.65A11 6.35 0 0 0 43 36.65L43 18.65Z" fill="#328bd3"/>
+  <path d="M35.85 18.65L35.85 42.6A11 6.35 0 0 0 43 36.65L43 18.65Z" fill="#236ead"/>
+  <path d="M21 18.65L21 36.65A11 6.35 0 0 0 43 36.65L43 18.65Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M21 18.65A11 6.35 0 1 0 43 18.65A11 6.35 0 1 0 21 18.65Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M8 6.65L56 6.65" fill="none" stroke="#34465b" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

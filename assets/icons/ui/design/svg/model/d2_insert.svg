@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Insert a block</title>
+  <path d="M25.53 25.53L60.53 25.53L60.53 60.53L25.53 60.53Z" fill="none" stroke="#6f879c" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5"/>
+  <path d="M32.53 32.53L53.53 32.53L53.53 53.53L32.53 53.53Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5.53 5.53L25.87 25.87" fill="none" stroke="#ffffff" stroke-width="6.65" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M31.53 31.53L21.98 28.35L28.35 21.98Z" fill="#ffffff" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5.53 5.53L25.87 25.87" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M31.53 31.53L21.98 28.35L28.35 21.98Z" fill="#236ead"/>
+</svg>

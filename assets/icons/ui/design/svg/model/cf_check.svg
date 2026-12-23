@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Checking fixture check</title>
+  <path d="M5.06 32.42C17.06 22.42 37.06 40.42 57.06 26.42L57.06 56.42L5.06 56.42Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5.06 18.42C17.06 8.42 37.06 26.42 57.06 12.42" fill="none" stroke="#34465b" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M35.06 44.42A13 13 0 1 0 61.06 44.42A13 13 0 1 0 35.06 44.42Z" fill="#ffffff"/>
+  <path d="M35.66 44.42A12.4 12.4 0 1 0 60.46 44.42A12.4 12.4 0 1 0 35.66 44.42Z" fill="#ffffff"/>
+  <path d="M37.66 44.42A10.4 10.4 0 1 0 58.46 44.42A10.4 10.4 0 1 0 37.66 44.42Z" fill="#236ead"/>
+  <path d="M43.06 44.42L46.66 48.22L53.26 40.42" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

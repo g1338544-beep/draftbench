@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Edit canvas</title>
+  <path d="M5.89 7.39L47.89 7.39A3 3 0 0 1 50.89 10.39L50.89 44.39A3 3 0 0 1 47.89 47.39L5.89 47.39A3 3 0 0 1 2.89 44.39L2.89 10.39A3 3 0 0 1 5.89 7.39Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M6.89 41.39L18.89 25.39L27.89 35.39L34.89 28.39L46.89 41.39Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="36.89" cy="17.39" r="4" fill="#236ead"/>
+  <path d="M32.89 55.39L34.89 45.39L52.89 27.39L59.89 34.39L41.89 52.39Z" fill="#ffffff" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.89 55.39L34.89 45.39L52.89 27.39L59.89 34.39L41.89 52.39Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

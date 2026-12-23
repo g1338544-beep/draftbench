@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Block outline</title>
+  <path d="M15 12L49 12A3 3 0 0 1 52 15L52 49A3 3 0 0 1 49 52L15 52A3 3 0 0 1 12 49L12 15A3 3 0 0 1 15 12Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M19 5L45 5A14 14 0 0 1 59 19L59 45A14 14 0 0 1 45 59L19 59A14 14 0 0 1 5 45L5 19A14 14 0 0 1 19 5Z" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

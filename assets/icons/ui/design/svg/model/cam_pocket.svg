@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Pocket</title>
+  <path d="M8 4L56 4A4 4 0 0 1 60 8L60 56A4 4 0 0 1 56 60L8 60A4 4 0 0 1 4 56L4 8A4 4 0 0 1 8 4Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M20 12L44 12A8 8 0 0 1 52 20L52 44A8 8 0 0 1 44 52L20 52A8 8 0 0 1 12 44L12 20A8 8 0 0 1 20 12Z" fill="#ffffff" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M25 20L39 20A5 5 0 0 1 44 25L44 39A5 5 0 0 1 39 44L25 44A5 5 0 0 1 20 39L20 25A5 5 0 0 1 25 20Z" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="3.4" fill="#236ead"/>
+</svg>

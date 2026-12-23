@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Air cylinder</title>
+  <path d="M7 27.43L37 27.43A3 3 0 0 1 40 30.43L40 48.42A3 3 0 0 1 37 51.42L7 51.42A3 3 0 0 1 4 48.42L4 30.43A3 3 0 0 1 7 27.43Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11 27.43L11 51.42" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M33 27.43L33 51.42" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M40 39.42L54 39.42" fill="none" stroke="#34465b" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41 39.42L54 39.42" fill="none" stroke="#e2e8ef" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54 29.43L58 29.43A2 2 0 0 1 60 31.43L60 47.42A2 2 0 0 1 58 49.42L54 49.42A2 2 0 0 1 52 47.42L52 31.43A2 2 0 0 1 54 29.43Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15 21.43L15 13.43" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M29 21.43L29 13.43" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

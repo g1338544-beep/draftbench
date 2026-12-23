@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Show tool paths</title>
+  <path d="M8 4L56 4A4 4 0 0 1 60 8L60 56A4 4 0 0 1 56 60L8 60A4 4 0 0 1 4 56L4 8A4 4 0 0 1 8 4Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M13 14L50 14L50 25L14 25L14 36L50 36L50 48L24 48" fill="none" stroke="#236ead" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M13 48L25 42L25 54Z" fill="#236ead"/>
+</svg>

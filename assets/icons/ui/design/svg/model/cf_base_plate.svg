@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Base plate</title>
+  <path d="M4 29.84L32 46.01L32 50.32L4 34.16Z" fill="#b8c3cf"/>
+  <path d="M60 29.84L32 46.01L32 50.32L60 34.16Z" fill="#8e9faf"/>
+  <path d="M32 13.68L60 29.84L32 46.01L4 29.84Z" fill="#e2e8ef"/>
+  <path d="M32 13.68L60 29.84L60 34.16L32 50.32L4 34.16L4 29.84Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4 29.84L32 46.01L60 29.84" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32 46.01L32 50.32" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27.6 19.07A4.4 2.6 0 1 0 36.4 19.07A4.4 2.6 0 1 0 27.6 19.07Z" fill="#ffffff" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M46.27 29.84A4.4 2.6 0 1 0 55.07 29.84A4.4 2.6 0 1 0 46.27 29.84Z" fill="#ffffff" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M27.6 40.62A4.4 2.6 0 1 0 36.4 40.62A4.4 2.6 0 1 0 27.6 40.62Z" fill="#ffffff" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M8.93 29.84A4.4 2.6 0 1 0 17.73 29.84A4.4 2.6 0 1 0 8.93 29.84Z" fill="#ffffff" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

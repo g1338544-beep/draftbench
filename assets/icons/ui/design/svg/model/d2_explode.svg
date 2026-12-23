@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Explode a block</title>
+  <path d="M24 24L10.66 10.66" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5 5L14.55 8.18L8.18 14.55Z" fill="#236ead"/>
+  <path d="M40 24L53.34 10.66" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M59 5L55.82 14.55L49.45 8.18Z" fill="#236ead"/>
+  <path d="M24 40L10.66 53.34" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5 59L8.18 49.45L14.55 55.82Z" fill="#236ead"/>
+  <path d="M40 40L53.34 53.34" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M59 59L49.45 55.82L55.82 49.45Z" fill="#236ead"/>
+  <path d="M25 25L39 25L39 39L25 39Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

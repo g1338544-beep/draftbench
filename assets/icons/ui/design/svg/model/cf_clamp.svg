@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Clamp</title>
+  <path d="M6 49.92L58 49.92A2 2 0 0 1 60 51.92L60 56.92A2 2 0 0 1 58 58.92L6 58.92A2 2 0 0 1 4 56.92L4 51.92A2 2 0 0 1 6 49.92Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M38 23.92L50 23.92L50 49.92L38 49.92Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M44 21.92L14 21.92L14 35.92" fill="none" stroke="#34465b" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M44 21.92L14 21.92L14 35.92" fill="none" stroke="#328bd3" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M39.5 21.92A4.5 4.5 0 1 0 48.5 21.92A4.5 4.5 0 1 0 39.5 21.92Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M44 21.92L58 5.92" fill="none" stroke="#34465b" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7 44.92L22 44.92" fill="none" stroke="#236ead" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

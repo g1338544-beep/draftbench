@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Material cost</title>
+  <path d="M3.75 15.14L24.53 27.14L24.53 51.14L3.75 39.14Z" fill="#b8c3cf"/>
+  <path d="M45.31 15.14L24.53 27.14L24.53 51.14L45.31 39.14Z" fill="#8e9faf"/>
+  <path d="M24.53 3.14L45.31 15.14L24.53 27.14L3.75 15.14Z" fill="#e2e8ef"/>
+  <path d="M24.53 3.14L45.31 15.14L45.31 39.14L24.53 51.14L3.75 39.14L3.75 15.14Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M3.75 15.14L24.53 27.14L45.31 15.14" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.53 27.14L24.53 51.14" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M29.53 46.14A16 16 0 1 0 61.53 46.14A16 16 0 1 0 29.53 46.14Z" fill="#ffffff"/>
+  <path d="M32.03 46.14A13.5 13.5 0 1 0 59.03 46.14A13.5 13.5 0 1 0 32.03 46.14Z" fill="#b9ddf8" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M50.53 41.14C47.53 37.64 40.53 38.64 41.03 42.64C41.53 46.64 50.03 45.14 50.03 49.64C50.03 53.94 43.03 54.54 40.13 50.94" fill="none" stroke="#236ead" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45.53 35.14L45.53 38.74" fill="none" stroke="#236ead" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45.53 53.54L45.53 57.14" fill="none" stroke="#236ead" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

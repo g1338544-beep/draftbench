@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Trimlines</title>
+  <path d="M8 56L8 28C8 16 18 8 32 12C48 16 56 26 56 40L56 56Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16 50L16 30C16 22 22 17 31 19C43 22 48 30 48 40L48 50Z" fill="none" stroke="#236ead" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
