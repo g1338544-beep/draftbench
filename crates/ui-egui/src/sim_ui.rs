@@ -1031,9 +1031,14 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     // A narrow window gets the short names, so every button stays in reach.
     let narrow = ui.available_width() < if app.services.video.is_some() { 1470.0 } else { 1180.0 };
+    // Beside the History and the Browser in a small window: the shortest words there are.
+    let tiny = ui.available_width() < if app.services.video.is_some() { 980.0 } else { 930.0 };
     ui.horizontal(|ui| {
         if narrow {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = if tiny { 2.0 } else { 4.0 };
+        }
+        if tiny {
+            ui.spacing_mut().button_padding.x = 4.0;
         }
         let fold = ui_kit::compact_button(ui, if app.sim.folded { "▲" } else { "▼" }, tr_label("Fold the panel"), true, false);
         if fold.clicked() {
@@ -1047,7 +1052,7 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
         let was = studies.iter().position(|(id, _)| *id == m.id).unwrap_or(0);
         let mut at = was;
         let labels: Vec<&str> = studies.iter().map(|x| x.1.as_str()).collect();
-        ui.allocate_ui(vec2(if narrow { 110.0 } else { 170.0 }, t.control_height), |ui| ui_kit::dropdown(ui, "sim_study", &mut at, &labels));
+        ui.allocate_ui(vec2(if tiny { 84.0 } else if narrow { 110.0 } else { 170.0 }, t.control_height), |ui| ui_kit::dropdown(ui, "sim_study", &mut at, &labels));
         if at != was
             && let Some((id, _)) = studies.get(at)
         {
@@ -1084,9 +1089,10 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
         let refs: Vec<&str> = speeds.iter().map(String::as_str).collect();
         ui.allocate_ui(vec2(64.0, t.control_height), |ui| ui_kit::dropdown(ui, "sim_speed", &mut app.sim.speed, &refs));
         let rate = if m.rate > 0.0 { m.rate } else { 24.0 };
-        ui.label(egui::RichText::new(format!("{:.2} / {:.2} s", app.sim.step / rate, last / rate)).monospace().color(t.text));
+        let time = if tiny { format!("{:.1}/{:.1}s", app.sim.step / rate, last / rate) } else { format!("{:.2} / {:.2} s", app.sim.step / rate, last / rate) };
+        ui.label(egui::RichText::new(time).monospace().color(t.text));
         if !m.program.is_empty()
-            && ui_kit::button(ui, tr_label("● Record pose"), ui_kit::Button::Small)
+            && ui_kit::button(ui, if tiny { "●" } else { tr_label("● Record pose") }, ui_kit::Button::Small)
                 .on_hover_text(tr_label("Go to the start, move the joints where you want them, then press: that move becomes the next step"))
                 .clicked()
         {
@@ -1098,7 +1104,7 @@ fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
         if show.clicked() {
             present::ask(app);
         }
-        if ui_kit::button(ui, tr_label("Live / PLC"), ui_kit::Button::Small)
+        if ui_kit::button(ui, if tiny { "PLC" } else { tr_label("Live / PLC") }, ui_kit::Button::Small)
             .on_hover_text(tr_label("Work every machine by its own switch, or from a PLC"))
             .clicked()
         {
