@@ -149,7 +149,9 @@ debug = "line-tables-only"
 # workflow only, the web build keeps `release`). Panics still unwind (Session::execute relies on it).
 [profile.release-pc]
 inherits = "release"
-lto = "fat"
+# Thin, not fat: with the importers of other CAD programs' files (over a million lines) fat LTO runs the
+# build machine out of memory. One unit per crate keeps most of its speed.
+lto = "thin"
 codegen-units = 1
 
 # The importers of other CAD programs' files are huge (over a million lines): built for a short build in
@@ -216,34 +218,64 @@ opt-level = 0
 opt-level = 0
 [profile.release.package.cadmpeg-codec-f3d]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-inventor]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-sldprt]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-catia]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-creo]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-nx]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-sat]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-freecad]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-rhino]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-codec-step]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-ir]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-asm]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-parasolid]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-protein]
 opt-level = "z"
+debug = false
+codegen-units = 16
 [profile.release.package.cadmpeg-registry]
 opt-level = "z"
+debug = false
+codegen-units = 16
 
 # truck-shapeops with SolidCraft fixes (Apache-2.0, see vendor/truck-shapeops and ATTRIBUTION.md).
 [patch.crates-io]
