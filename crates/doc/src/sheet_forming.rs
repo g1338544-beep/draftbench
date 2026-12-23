@@ -34,9 +34,9 @@ pub struct Shown {
 }
 
 /// Triangles with shared corners: a corner is shared where the surface runs on smoothly.
-struct Net {
-    positions: Vec<Vec3>,
-    triangles: Vec<[u32; 3]>,
+pub(crate) struct Net {
+    pub(crate) positions: Vec<Vec3>,
+    pub(crate) triangles: Vec<[u32; 3]>,
     /// Per corner, the outward normal of the triangles that share it.
     normals: Vec<Vec3>,
     /// Per triangle, which of the triangles given it came from.
@@ -49,7 +49,7 @@ fn place_key(p: Vec3) -> [i64; 3] {
 
 /// The triangles with their sides cut where a neighbour's corner stands on them: faces sampled
 /// differently along a shared edge lie together in the finished part, but come apart as it bends.
-fn stitched(tris: &[[Vec3; 3]]) -> Vec<([Vec3; 3], u32)> {
+pub(crate) fn stitched(tris: &[[Vec3; 3]]) -> Vec<([Vec3; 3], u32)> {
     let whole = || tris.iter().enumerate().map(|(i, t)| (*t, i as u32)).collect::<Vec<_>>();
     let mut sides: HashMap<([i64; 3], [i64; 3]), u32> = HashMap::new();
     let ends = |a: Vec3, b: Vec3| {
@@ -134,12 +134,18 @@ fn net(tris: &[[Vec3; 3]], mut h: f64) -> Net {
         }
         h *= 1.25;
     }
+    refined(tris, 12, |a, b| a.dist(b) > h)
+}
+
+/// The triangles stitched, the sides `long` says cut in halves until none is (or `rounds` are done),
+/// and their corners joined.
+pub(crate) fn refined(tris: &[[Vec3; 3]], rounds: usize, long: impl Fn(Vec3, Vec3) -> bool) -> Net {
     let mut now = stitched(tris);
-    for _ in 0..12 {
+    for _ in 0..rounds {
         let mut next = Vec::with_capacity(now.len() * 2);
         let mut cut = false;
         for (t, from) in &now {
-            let long = [0, 1, 2].map(|i| t[i].dist(t[(i + 1) % 3]) > h);
+            let long = [0, 1, 2].map(|i| long(t[i], t[(i + 1) % 3]));
             let mid = [0, 1, 2].map(|i| (t[i] + t[(i + 1) % 3]) * 0.5);
             match long.iter().filter(|x| **x).count() {
                 0 => next.push((*t, *from)),
@@ -188,7 +194,7 @@ fn net(tris: &[[Vec3; 3]], mut h: f64) -> Net {
 }
 
 /// Normals from the triangles as they lie now.
-fn normals(positions: &[Vec3], triangles: &[[u32; 3]]) -> Vec<Vec3> {
+pub(crate) fn normals(positions: &[Vec3], triangles: &[[u32; 3]]) -> Vec<Vec3> {
     let mut out = vec![Vec3::ZERO; positions.len()];
     for t in triangles {
         let [Some(a), Some(b), Some(c)] = t.map(|i| positions.get(i as usize).copied()) else { continue };

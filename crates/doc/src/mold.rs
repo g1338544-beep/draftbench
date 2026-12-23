@@ -170,6 +170,22 @@ pub fn sheet_material(id: &str) -> Option<&'static SheetMaterial> {
     SHEET_MATERIALS.iter().find(|m| m.id.eq_ignore_ascii_case(id.trim()))
 }
 
+/// How far 90° springs back at an inside radius of one thickness (degrees), and the smallest
+/// inside radius it is bent to without cracking (thicknesses): usual workshop figures.
+pub fn bend_limits(m: &SheetMaterial) -> (f64, f64) {
+    match m.id {
+        "spfh590" => (2.5, 1.5),
+        "sphc" => (0.8, 0.8),
+        "sus304" => (2.0, 0.5),
+        "sus430" => (1.5, 1.0),
+        "al1100" => (0.8, 0.2),
+        "al5052" => (1.8, 1.0),
+        "brass" => (1.2, 0.5),
+        "copper" => (0.7, 0.2),
+        _ => (0.8, 0.4),
+    }
+}
+
 /// Metric coarse bolts: size, nominal diameter (mm), tensile stress area (mm²).
 pub const BOLTS: &[(&str, f64, f64)] = &[
     ("M4", 4.0, 8.78),

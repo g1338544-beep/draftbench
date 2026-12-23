@@ -62,6 +62,8 @@ mod project3d;
 pub mod render_settings;
 pub use project3d::iso_grid;
 pub mod sheet;
+pub mod sheet_bending;
+pub mod sheet_cutting;
 pub mod sheet_forming;
 
 pub use assembly::{

@@ -103,12 +103,55 @@ pub enum WorkKind {
     Weld { path: Vec<Vec3>, size: f64 },
     /// The part checked on its fixture, point after point.
     Check { points: Vec<CheckPoint> },
+    /// Bend `nth` of the part made on a press brake (0 the first); `up` and `back` (away from who
+    /// looks) in the part's own coordinates.
+    Bend { material: String, nth: usize, up: Vec3, back: Vec3 },
+    /// The flat part cut from its strip: `station` 0 pierces the holes, 1 blanks the part.
+    Cut { material: String, station: usize, up: Vec3, back: Vec3 },
+    /// Air let into a cylinder (`part` is its barrel) to push its rod `out` or back in.
+    Air { cylinder: Box<Cylinder>, out: bool },
+}
+
+/// An air cylinder, or with no air a spring being pressed: what moves in it and how it is made.
+/// Places are in the barrel's own coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cylinder {
+    /// The component with the piston and the rod.
+    pub rod: u64,
+    /// The middle of the piston's back at home, and the way it goes.
+    pub at: Vec3,
+    pub axis: Vec3,
+    /// Diameters of the bore and the rod (mm).
+    pub bore: f64,
+    pub shaft: f64,
+    /// The piston's thickness, its stroke, and what is left in front of it at the end.
+    pub piston: f64,
+    pub stroke: f64,
+    pub room: f64,
+    /// The outer ends of the two ports: behind the piston and in front of it.
+    pub ports: [Vec3; 2],
+    /// The air's pressure (MPa); 0: no air.
+    pub mpa: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spring: Option<CoilSpring>,
+}
+
+/// A compression spring of the assembly, as it is wound.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoilSpring {
+    /// Its [`crate::joints::Spring`].
+    pub id: u64,
+    /// N/mm.
+    pub rate: f64,
+    /// Its length with nothing on it, and with its coils touching (mm).
+    pub free: f64,
+    pub solid: f64,
 }
 
 impl WorkKind {
     /// Whether the part itself has another shape while it is done.
     pub fn reshapes(&self) -> bool {
-        matches!(self, WorkKind::Form { .. } | WorkKind::Fill { .. })
+        matches!(self, WorkKind::Form { .. } | WorkKind::Fill { .. } | WorkKind::Bend { .. } | WorkKind::Cut { .. })
     }
 }
 
