@@ -16,18 +16,18 @@ use crate::params::{bad, vec3};
 use crate::{Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("cf.material_cost", "Material Cost", material_cost).at("SOLID", "CF").icon("mass_properties").noundo().params(
+    CommandSpec::new("cf.material_cost", "Material Cost", material_cost).at("SOLID", "CF").icon("cf_material_cost").noundo().params(
         "material: one of `cf.material_cost` materials' ids (ss400, s45c, skd11, sus304, al6061, al5052, al7075, brass, copper, pom, mc_nylon, \
          resin_board); size?: [width, length, thickness] mm (a plate or block of stock) | bodies?: [names] (each body's stock: its bounding \
          box grown by `margin` on every side); margin?: mm (default 0); quantity?: count (default 1); price_per_kg?: THB (instead of the \
          built-in estimate). → material, density (g/cm³), price_per_kg, items: [{name, size, mass_kg, price}], mass_kg, price (THB), \
          prices_date. Prices are rough estimates for Thailand; use the supplier's quote.",
     ),
-    CommandSpec::new("cf.close_holes", "Close Holes", close_holes).at("SOLID", "CF").icon("surface_patch").params(
+    CommandSpec::new("cf.close_holes", "Close Holes", close_holes).at("SOLID", "CF").icon("cf_close_holes").params(
         "body: surface; up_to?: length (default 30: holes this size or smaller across are closed, larger ones stay). Every face of \\
          the surface loses its small holes in place (Untrim), so an imported part's surface is ready to offset. → closed: count",
     ),
-    CommandSpec::new("cf.trimlines", "CF Trimlines", trimlines).at("SOLID", "CF").icon("sketch_3d").params(
+    CommandSpec::new("cf.trimlines", "CF Trimlines", trimlines).at("SOLID", "CF").icon("cf_trimlines").params(
         "faces: [[x,y,z]] (points on the part's faces whose edge is checked); body?; gaps?: [length…] (e.g. [0.5, 1, 2, 3, 6]) | \\
          from?, to?, step?: lengths (a range, e.g. 0.5 to 6 by 0.5; default the gaps 0.5, 1, 2, 3, 6). For each gap a 3D sketch \\
          `Trimline <gap>` of the faces' outer edge moved that far in across the faces; side?: in | out (default in; out: that far out \
@@ -36,7 +36,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          places by a blue flag with its gap, pointing at it, on the block); surface_gap?: length (with labels: a blue square with the \
          blocks' surface gap beside the first line's flags). → sketches: [{gap, sketch, curves}]",
     ),
-    CommandSpec::new("cf.block", "CF Block", block).at("SOLID", "CF").icon("box").params(
+    CommandSpec::new("cf.block", "CF Block", block).at("SOLID", "CF").icon("cf_block").params(
         "faces: [[x,y,z]] (points on the part's faces the block supports; they should face roughly one way); body?; gap?: length (default 3: \
      how far the block stays off the faces, out along their mean normal, outside the part); depth?: length (default 20: how far the block reaches \
      past the gap surface's farthest point); margin?: length (default 5: the block reaches this far past the faces' outline, across that \

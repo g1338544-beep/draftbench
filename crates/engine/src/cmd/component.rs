@@ -29,7 +29,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("component")
         .params("name?, parent?: component id or name (default: the active one); parent_path?: exact parent placement; activate?: bool (default true)"),
     CommandSpec::new("component.from_bodies", "Create Components from Bodies", from_bodies)
-        .icon("component")
+        .icon("components_from_bodies")
         .params("bodies: [names] → one new component per body, named after it"),
     CommandSpec::new("component.activate", "Activate Component", activate).icon("activate").noundo().params("component: id or name (0 or \"root\" for the design); occurrence?, path?: exact placement used to author shared geometry"),
     CommandSpec::new("component.list", "List Components", list).icon("list").noundo().params(
@@ -37,7 +37,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          identity transforms; children as occurrence ids); bodies?: bool (with compact: body names, not their count)",
     ),
     CommandSpec::new("component.properties", "Component Physical Properties", properties::component)
-        .icon("measure").noundo()
+        .icon("component_properties").noundo()
         .params("component?: id or name (default active); descendants?: bool (default true). Measures the first placement, or all placements for root, including pending moves; material-aware mass and center of mass in world coordinates"),
     CommandSpec::new("occurrence.properties", "Occurrence Physical Properties", properties::occurrence)
         .icon("measure").noundo()

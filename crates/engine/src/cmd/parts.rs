@@ -21,13 +21,13 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("parts.fastener", "Insert Fastener", insert).at("SOLID", "INSERT").icon("fastener").params(
         "the Insert Part dialog's command (same as parts.insert): family, size, length?, at?|point?+direction?, name?",
     ),
-    CommandSpec::new("parts.insert", "Insert Part", insert).icon("fastener").params(
+    CommandSpec::new("parts.insert", "Insert Part", insert).icon("parts_insert").params(
         "file?: a part file from My Parts (parts.my_list) with axis? (-z: the way into the hole, in the part's axes) and seat? (end | origin), or \
          family (socket_head_cap_screw | hex_bolt | hex_nut | washer | set_screw | dowel_pin | bearing); size (\"M6\", or \"608\" for bearings); \
          length? (mm; screws, bolts, set screws, pins; default a standard length near 2.5 d); \
          at?: [x,y,z] on a hole's rim or wall (the part seats on the hole's face with a rigid joint) | point?: [x,y,z] with direction?: [x,y,z] (no joint); name?",
     ),
-    CommandSpec::new("parts.resize", "Change Part Size", resize_atomic).icon("scale")
+    CommandSpec::new("parts.resize", "Change Part Size", resize_atomic).icon("parts_resize")
         .params("component: id|name of an inserted part; size?; length? — rebuilds it (joints keep it seated)"),
 ];
 

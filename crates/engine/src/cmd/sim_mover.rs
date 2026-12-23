@@ -13,7 +13,7 @@ use super::sim_kit::{keep_conveyor, num, whole};
 use crate::params::{bad, str_, string_list, vec3};
 use crate::{Result, Session};
 
-pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("sim.mover", "Make It Move", mover).at("SOLID", "SIM").icon("drive").params(
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("sim.mover", "Make It Move", mover).at("SOLID", "SIM").icon("sim_mover").params(
     "bodies?: [names], components?: [ids or names] (every solid in them): what moves together; kind?: slide|turn|part|belt (default slide; part: \
      carried by grippers and conveyors; belt: a conveyor, parts stand on its top); direction?: X|-X|Y|-Y|Z|-Z or [x,y,z] (the way it goes, \
      or the axis it turns about; default worked out from its round faces); at?: [x,y,z] (turn: a point on the axis; default the middle of its \

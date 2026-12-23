@@ -42,7 +42,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              appearance?: library name (appearance.library) | color: \"#rrggbb\" or [r, g, b] (0–255), opacity? (0–1, default 1); \
              pbr?: {metallic:0..1, roughness:0.045..1, dielectric_ior:1..3} (requires color/appearance and opacity 1); omitted/null uses legacy scalar shading. Neither appearance nor color (or color: null): clear, so the face follows its body, the body its component, the component its material",
     ),
-    CommandSpec::new("appearance.opacity", "Transparency", appearance_opacity).at("SOLID", "MODIFY").icon("transparency").params(
+    CommandSpec::new("appearance.opacity", "Transparency", appearance_opacity).at("SOLID", "MODIFY").icon("appearance_opacity").params(
         "opacity: 0–1 (1 = solid, 0.4 = see-through); bodies?: [names]; faces?: [{body, point: [x,y,z] on the face}]. Changes only the transparency of the picked bodies or faces and keeps their colour",
     ),
     CommandSpec::new("appearance.library", "Appearance Library", appearance_library).icon("library")

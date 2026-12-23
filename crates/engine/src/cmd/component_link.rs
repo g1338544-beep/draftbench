@@ -21,7 +21,7 @@ use crate::{EngineError, Result, Session};
 mod relink_tests;
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("component.insert_design", "Insert Design", insert_design).at("SOLID", "ASSEMBLE").icon("component").params(
+    CommandSpec::new("component.insert_design", "Insert Design", insert_design).at("SOLID", "ASSEMBLE").icon("insert_design").params(
         "path: a .solidcraft design → a new component linked to it, holding its solid bodies as placed in that design; \
          name? (default: the design's name); parent?: component id or name (default: the active one); translate?: [x,y,z]; \
          reuse?: bool (default false): insert another occurrence of an existing link to the same file",
@@ -33,7 +33,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "component: id or name of a linked component; path: a saved .solidcraft design — replaces the source and linked bodies for all its occurrences, preserving identities and placements; returns path, previous_path, warnings, joint_errors and joint_conflicts",
     ),
     CommandSpec::new("component.break_link", "Break Link", break_link)
-        .icon("break")
+        .icon("break_link")
         .params("component?: id or name of a linked component (default: the only linked one) — keeps its bodies as they are and forgets the design file"),
     CommandSpec::new("component.links", "List Links", list_links)
         .icon("chain")

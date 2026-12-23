@@ -88,7 +88,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("faces: [[x,y,z] points on the faces, or face names from model.faces]; body?; heal?: bool (default true: the neighbouring planes close the gap, as when a rounded edge, hole or boss is taken off; false: the gap stays open and the faces left are a surface body)"),
     CommandSpec::new("solid.remove_feature", "Remove Fillet / Chamfer / Hole", delete_face)
         .at("SOLID", "MODIFY")
-        .icon("delete_face")
+        .icon("remove_feature")
         .params("faces: [[x,y,z] points on the round face of a fillet (R), the bevel of a chamfer or the wall of a hole, or face names from model.faces]; body?; heal?: bool (default true: the neighbouring faces extend and the edge is sharp again, the hole filled; false leaves the gap open as a surface body). Same as face.delete"),
     CommandSpec::new("solid.offset_face", "Move Face", offset_face)
         .at("SOLID", "MODIFY")
@@ -122,7 +122,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         ),
     CommandSpec::new("solid.split_line", "Split Line", split_line)
         .at("SOLID", "MODIFY")
-        .icon("split_face")
+        .icon("split_line")
         .params(
             "body: name; faces?: [[x,y,z] points or face names] (default: every face of the body); how it splits — plane / tool: {body, point} / sketch (+ along?) as `solid.split_face` (a projection or an intersection), or silhouette: [x,y,z] the pull direction: every cylindrical face is split along its two outline lines seen from that direction (a parting line); other faces are listed in `skipped`",
         ),
@@ -132,15 +132,15 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("body: name; plane: XY|XZ|YZ|plane name|{origin, normal} — or tool: {body, point} (a face of a body, its surface extended) — or sketch: id, line: curve id (a straight sketch line, along the sketch's normal)"),
     CommandSpec::new("solid.extrude_to_surface", "Extrude to Surface", extrude_to_surface)
         .at("SOLID", "CREATE")
-        .icon("extrude")
+        .icon("extrude_to_surface")
         .params("sketch: id; profiles: [index]; surface: name of a surface body of any shape; to: [x,y,z] a point on it; direction?; operation?: new (the only one supported): a profile extruded to a surface ends exactly on it, following its shape"),
     CommandSpec::new("solid.trim_by_surface", "Trim by Surface", trim_by_surface)
         .at("SOLID", "MODIFY")
-        .icon("trim_body")
+        .icon("trim_by_surface")
         .params("body: name; surface: name of a surface body of any shape (the cut follows it exactly); reverse?: bool (the side the surface's normal points to goes; reverse: the other side)"),
     CommandSpec::new("solid.split_by_surface", "Split by Surface", split_by_surface)
         .at("SOLID", "MODIFY")
-        .icon("split_body")
+        .icon("split_by_surface")
         .params("body: name; surface: name of a surface body of any shape (the cut follows it exactly): the body becomes two bodies, the part on the surface's normal side and a copy of the rest; reverse?: bool"),
     CommandSpec::new("solid.trim_body", "Trim Body", trim_body)
         .at("SOLID", "MODIFY")

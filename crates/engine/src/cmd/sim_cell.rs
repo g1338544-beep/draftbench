@@ -13,22 +13,22 @@ use crate::params::{bad, str_, vec3};
 use crate::{Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("sim.robot", "Robot Arm", robot).at("SOLID", "SIM").icon("reach").params(
+    CommandSpec::new("sim.robot", "Robot Arm", robot).at("SOLID", "SIM").icon("sim_robot").params(
         "at?: [x,y,z] (the middle of its foot; default the origin); facing?: X|-X|Y|-Y (default X); reach?: mm (shoulder to wrist, default 900); \
          part_width?: mm (between the fingers, default 50); part_height?: mm (default 40); name?. A six-axis arm with a gripper, its joints \
          J1…J6 with their limits: drag its hand and the arm follows, or take it to points with sim.program's reach. → joints, grip, \
          fingers_close, hand, tip",
     ),
-    CommandSpec::new("sim.machine", "Machine Tool", machine).at("SOLID", "SIM").icon("mold_core_cavity").params(
+    CommandSpec::new("sim.machine", "Machine Tool", machine).at("SOLID", "SIM").icon("sim_machine").params(
         "at?: [x,y,z] (the floor in the middle of its front; default the origin); facing?: X|-X|Y|-Y (the way its door looks, default -X); width?, depth?, \
          height?: mm (default 640 × 520 × 900); table?: mm (the table's height, default 0.45 of the height); name?. An enclosed machine \
          with a sliding door, a table that goes under the spindle, and the spindle. → door, table, spindle (joints), their strokes, table_at \
          (the middle of its table), holds (the component that takes a part)",
     ),
-    CommandSpec::new("sim.fence", "Safety Fence", fence).at("SOLID", "SIM").icon("frame").params(
+    CommandSpec::new("sim.fence", "Safety Fence", fence).at("SOLID", "SIM").icon("sim_fence").params(
         "points: [[x,y], …] (along the floor, each stretch along X or Y); height?: mm (default 1000); floor?: mm (default 0); name?. → component",
     ),
-    CommandSpec::new("sim.rack", "Storage Rack", rack).at("SOLID", "SIM").icon("rectangular_pattern").params(
+    CommandSpec::new("sim.rack", "Storage Rack", rack).at("SOLID", "SIM").icon("sim_rack").params(
         "at?: [x,y,z] (the floor at its first corner; default the origin); along?: X|Y (default X); columns?: 1…12 (default 4); levels?: 1…10 (default 4); \
          cell_width?, cell_height?, depth?: mm (default 200, 180, 200); name?. → component, cells: [[x,y,z], …] (the middle of each shelf, the \
          lowest level first)",

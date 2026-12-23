@@ -65,7 +65,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("path: edge or sketch curve ref; t: expr, 0…1 along it (default 0.5); name?"),
     CommandSpec::new("construct.plane", "Plane", plane_auto)
         .at("SOLID", "CONSTRUCT")
-        .icon("plane_three_points")
+        .icon("construct_plane")
         .params("refs: 1…3 refs, the plane made from what they are: one plane or face (offset by `distance`, default 10 mm; a curved face gives its tangent plane), two planes or faces (midplane), two lines (through both), a line and a point (through both), a plane or face and a line (through the line, square to it), three points; distance?: expr; name?"),
     CommandSpec::new("construct.plane.midplane", "Midplane", plane_mid)
         .at("SOLID", "CONSTRUCT")

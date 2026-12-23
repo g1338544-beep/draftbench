@@ -12,7 +12,7 @@ use crate::{Result, Session};
 const CMD: &str = "solid.remove_parameters";
 const MAX_BODIES: usize = 500;
 
-pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Remove Parameters", remove).at("SOLID", "MODIFY").icon("break").params(
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Remove Parameters", remove).at("SOLID", "MODIFY").icon("remove_parameters").params(
     "No parameters. Replaces the whole history with one non-parametric base feature per body (a STEP copy of each), producing non-associative bodies. Not supported yet for designs with components placed in an assembly or with mesh bodies",
 )];
 

@@ -34,7 +34,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("mold.flow", "Fill Analysis", flow).at("MOLD", "FLOW").icon("mold_flow").noundo().params(
         "body: the part, material?: a `mold.materials` id (plastics for injection moulding, alloys for die casting; default abs), gate?: [x, y, z] on the part (default: chosen on the surface near the middle where the wall is thickest), fill_time?: s (default the usual for the volume), pull?: [x, y, z], detail?: cubes the part is cut into (default 400000). Colours the part by when it fills → fill_time, pressure (MPa at the gate), flow_length, gate, last (the last place to fill), welds, air, frozen (points), notes",
     ),
-    CommandSpec::new("mold.clear", "Clear Mold Colours", clear).icon("view_show_all").noundo().params("No parameters: takes the mold check or fill colours off the part."),
+    CommandSpec::new("mold.clear", "Clear Mold Colours", clear).icon("mold_clear").noundo().params("No parameters: takes the mold check or fill colours off the part."),
     CommandSpec::new("mold.calc", "Injection Force", calc).at("MOLD", "PRESS").icon("mold_clamp").noundo().params(
         "kind: injection | die_casting | blanking | bending | drawing | strip | bolt, and its numbers: \
          injection: area (cm², projected, one cavity) or body, volume (cm³) or body, wall (mm), material, cavities?, runners? (% more area), safety?; \

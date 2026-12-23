@@ -5,7 +5,7 @@ use crate::{Result, Session};
 use serde_json::{Value, json};
 
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("material.properties.validate", "Validate Physical Material Data", validate)
-    .icon("material")
+    .icon("material_validate")
     .noundo()
     .doc_only()
     .params("card: schema_version 1 engineering material card in SI units. Returns numerical consistency, derived isotropic moduli, missing conditions and sources needing review. Read-only; does not assign/save properties or provide an analysis solver. See docs/physical-material-cards.md"),

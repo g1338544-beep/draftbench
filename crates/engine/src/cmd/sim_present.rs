@@ -9,7 +9,7 @@ use solidcraft_geom::{Aabb3, Vec3};
 use super::CommandSpec;
 use crate::{Result, Session};
 
-pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("sim.present", "Present to Customer", present).at("SOLID", "SIM").icon("play").noundo().params(
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("sim.present", "Present to Customer", present).at("SOLID", "SIM").icon("sim_present").noundo().params(
     "study?: id|name (default the first). In the app: fills the window with the machine at work, the camera on what moves, a line of text for \
      each step, and saves it as an MP4 film. As a command: → study, title, rate (steps a second), steps, seconds, parts_per_hour, \
      shots: [{name, from, to (steps), focus?: [[x,y,z],[x,y,z]] (what moves in it, everywhere it goes)}]",

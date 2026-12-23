@@ -12,49 +12,49 @@ use crate::params::{bad, vec3};
 use crate::{Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("motion.sequence", "Motion Sequence", sequence).at("SOLID", "ASSEMBLE").icon("play").params(
+    CommandSpec::new("motion.sequence", "Motion Sequence", sequence).at("SOLID", "ASSEMBLE").icon("motion_sequence").params(
         "name?; moves: [{joint, to (deg or mm), time?: s (default 1), index?} | {wait: s} | {together: [moves]}], one after another; \
          rate?: steps per second (default 20). Writes a Motion Study: each joint holds where it is until its move, then goes to `to` \
          over its time. → study, steps, seconds",
     ),
-    CommandSpec::new("motion.pick_place", "Pick and Place", pick_place).at("SOLID", "ASSEMBLE").icon("play").params(
+    CommandSpec::new("motion.pick_place", "Pick and Place", pick_place).at("SOLID", "ASSEMBLE").icon("pick_place").params(
         "lift: joint (moves the gripper down, mm); travel: joint (moves it across, mm); grip?: joint (closes on the part, mm or deg); \
          down: lift's value at the part; up?: lift's value clear of it (default its value now); there: travel's value at the drop; \
          back?: travel's value at the pick (default its value now); close?, open?: grip's values; time?: s per move (default 1); name?. \
          A Motion Sequence: down, close, up, across, down, open, up, back",
     ),
-    CommandSpec::new("motion.gripper", "Gripper", gripper).at("SOLID", "ASSEMBLE").icon("joint").params(
+    CommandSpec::new("motion.gripper", "Gripper", gripper).at("SOLID", "ASSEMBLE").icon("gripper").params(
         "base: body (the gripper's body, it holds the fingers); fingers: [bodies] (two or more, each made a component when it is not \\
          one); stroke?: mm (how far each finger travels, default 10); direction?: [x,y,z] (the way the fingers close, default from \\
          the first finger toward the middle of them all); name?. Each finger slides toward the middle, linked to the first so they \\
          close and open together; limited to the stroke (0 open … stroke closed). → joints, drive: the first finger's joint",
     ),
-    CommandSpec::new("motion.spring", "Spring", spring).at("SOLID", "ASSEMBLE").icon("coil").params(
+    CommandSpec::new("motion.spring", "Spring", spring).at("SOLID", "ASSEMBLE").icon("motion_spring").params(
         "from: [x,y,z], to: [x,y,z] (its two ends, each on the part nearest it: the end moves with that part); from_body?, to_body? \\
          (the parts, when not the nearest); radius?: mm (default 5); wire?: mm (default 1); turns?: (default 8); name?. Drawn as a \\
          coil between the parts, stretching and squeezing as they move; it shows the motion, it pushes nothing. → spring",
     ),
     CommandSpec::new("motion.spring_delete", "Delete Spring", spring_delete).icon("delete").params("spring: id | name"),
-    CommandSpec::new("motion.roller", "Roller on Surface", roller).at("SOLID", "ASSEMBLE").icon("joint").params(
+    CommandSpec::new("motion.roller", "Roller on Surface", roller).at("SOLID", "ASSEMBLE").icon("roller").params(
         "roller: body (a wheel or roller standing on the surface); surface: body (what it rolls over); direction: [x,y,z] (the way \\
          it travels); length?: mm (how far, default 100); down?: [x,y,z] (toward the surface, default -Z); name?. The roller's centre \\
          keeps its height over the surface as it goes, up its slopes and down again (a Pin in Path on the surface's shape, sampled \\
          along the way). → joint, points, travel",
     ),
-    CommandSpec::new("joint.wedge", "Wedge Cam", wedge).at("SOLID", "ASSEMBLE").icon("cam").params(
+    CommandSpec::new("joint.wedge", "Wedge Cam", wedge).at("SOLID", "ASSEMBLE").icon("wedge_cam").params(
         "a: the wedge's or cone's joint (a slider, it drives); b: the follower's joint (a lever on a revolute joint, or a slider); \\
          wedge: body (the wedge or cone); roller?: body (the roller on b's part, resting on the wedge; default: the body moving with b nearest the wedge); radius?: mm (the roller's, \\
          default from its size); from?, to?: a's travel the link covers (mm, default a's limits); link?: index (replace that motion \\
          link). The roller stays on the wedge's surface as a slides (a spring holds it there): b's values over the travel are worked \\
          out from the shapes in the plane the roller moves in. → link, lift: {min, max, unit}, samples",
     ),
-    CommandSpec::new("parts.feeder", "Part Feeder", feeder).at("SOLID", "ASSEMBLE").icon("joint").params(
+    CommandSpec::new("parts.feeder", "Part Feeder", feeder).at("SOLID", "ASSEMBLE").icon("feeder").params(
         "part: body (the part fed); count?: parts in the queue (default 4); gap?: mm between them (default 5); direction?: X|-X|Y|-Y \\
          (the way they feed, default X); time?: s per index (default 1); name?. Makes a track under the part and copies of it queued \\
          behind, each sliding along the track, linked to the first, and a Motion Sequence that indexes them one pitch at a time. \\
          → track, parts, joint, study, pitch",
     ),
-    CommandSpec::new("parts.air_cylinder", "Air Cylinder", air_cylinder).at("SOLID", "ASSEMBLE").icon("joint").params(
+    CommandSpec::new("parts.air_cylinder", "Air Cylinder", air_cylinder).at("SOLID", "ASSEMBLE").icon("air_cylinder").params(
         "bore?: mm (default 20); stroke?: mm (default 50); at?: [x,y,z] (the barrel's back end, default the origin); axis?: X|Y|Z|-X|-Y|-Z \
          (the rod comes out along it, default Z); name?. Makes the barrel and the rod as components, the rod sliding out of the barrel \
          (a slider limited to the stroke). → barrel, rod, joint",

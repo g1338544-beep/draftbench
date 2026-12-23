@@ -12,35 +12,35 @@ use crate::params::{bad, str_, vec3};
 use crate::{Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("sim.conveyor", "Conveyor", conveyor).at("SOLID", "SIM").icon("mold_conveyor").params(
+    CommandSpec::new("sim.conveyor", "Conveyor", conveyor).at("SOLID", "SIM").icon("sim_conveyor").params(
         "kind?: belt|roller|chain|curve (default belt; curve: rollers round a quarter turn); turn?: left|right (curve, default left); radius?: mm (curve, to its middle line, default 250); at?: [x,y,z] (the start of its top face, on its middle line; default the origin); \
          direction?: X|-X|Y|-Y (default X); length?: mm (default 600); width?: mm (default 120); height?: mm (default 200: the top over the \
          floor); name?. → component, along, top; a curve: center, angle, end, out",
     ),
-    CommandSpec::new("sim.gantry", "Gantry Gripper", gantry).at("SOLID", "SIM").icon("reach").params(
+    CommandSpec::new("sim.gantry", "Gantry Gripper", gantry).at("SOLID", "SIM").icon("sim_gantry").params(
         "pick: [x,y,z], place: [x,y,z] (the top middle of the part where it is taken and where it is set down, at one height); part_width?: mm (between the fingers, \
          default 50); part_height?: mm (default 40); lift?: mm (default 100); floor?: mm (the floor's height, default 0); name?. Makes a \
          frame, a carriage, a ram and two fingers with their joints. → travel, lift, grip (joints), fingers_close, travel_to, down, hold \
          (the component that holds the part)",
     ),
-    CommandSpec::new("sim.press", "Stamping Press", press).at("SOLID", "SIM").icon("mold_draw").params(
+    CommandSpec::new("sim.press", "Stamping Press", press).at("SOLID", "SIM").icon("sim_press").params(
         "at?: [x,y,z] (middle of the die's top face; default the origin); length?, width?: mm (the blank, default 120 × 90); depth?: mm (how deep the cup is \
          drawn, default 25); thickness?: mm (default 2); name?; program?: bool (default true: also its working cycle). Makes the bed, the \
          die, the ram with its punch, the ejector pad, the blank and the drawn part. → ram, pad (joints), blank, formed, study",
     ),
-    CommandSpec::new("sim.mold", "Injection Mold Cycle", mold).at("SOLID", "SIM").icon("mold_core_cavity").params(
+    CommandSpec::new("sim.mold", "Injection Mold Cycle", mold).at("SOLID", "SIM").icon("sim_mold").params(
         "at?: [x,y,z] (middle of the parting face; default the origin); diameter?: mm (the cup, default 60); depth?: mm (default 40); wall?: mm (default \
          2.5); name?; program?: bool (default true: also its working cycle). Makes both mold halves, a side slide, the ejector and the \
          molded cup. → clamp, ejector, slide (joints), part, study",
     ),
-    CommandSpec::new("sim.auto", "Auto Steps", auto).at("SOLID", "SIM").icon("compute").params(
+    CommandSpec::new("sim.auto", "Auto Steps", auto).at("SOLID", "SIM").icon("sim_auto").params(
         "robot?: its name (a robot instead of a gantry: it takes each part where it is stopped and sets it down at) place: [x,y,z] (the top middle of the \
          part there); step?: [x,y,z] (each next part this much further, a row on a pallet; without it the parts leave as on the conveyor); gantry?: its name (default the first); parts?: [components] (default every loose one that is not a machine, nearest the pick first); \
          sensor?: name (default the first: it stops the parts at the pick); out?: mm (how far each part is carried off after it is set \
          down, default the parts' spacing); speed?: mm/s (default 220); name?. Writes the whole pick-and-place job as a simulation: \
          bring, down, close, lift, across, set down, open, back, for every part. → study, seconds",
     ),
-    CommandSpec::new("sim.example", "Simulation Example", example).at("SOLID", "SIM").icon("library").params(
+    CommandSpec::new("sim.example", "Simulation Example", example).at("SOLID", "SIM").icon("sim_example").params(
         "kind?: line|cell|press|mold (cell: a robot loads a machine and sends the parts out round a curved conveyor; default line: parts come on a conveyor, a sensor stops them, a gripper moves them to a second conveyor); \
          count?: 1…6 parts (line, default 3). → study",
     ),

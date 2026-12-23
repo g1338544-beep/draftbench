@@ -12,7 +12,7 @@ use crate::params::{bad, bool_, str_, vec3};
 use crate::{Result, Session};
 
 pub(super) const COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("face.resize", "Resize Face", resize_atomic).at("SOLID", "MODIFY").icon("scale").params(
+    CommandSpec::new("face.resize", "Resize Face", resize_atomic).at("SOLID", "MODIFY").icon("face_resize").params(
         "face?: [x,y,z] | faces?: [[x,y,z], …] (points on round faces); diameter: mm; same_size?: bool (default true: every hole or boss of the same size and kind on the body follows); body?: name",
     ),
     CommandSpec::new("face.same_size", "Count Same-Size Holes", same_size).icon("scale").noundo().params(

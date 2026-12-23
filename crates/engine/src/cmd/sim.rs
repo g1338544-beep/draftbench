@@ -33,7 +33,7 @@ const TOUCH: f64 = 0.5;
 const BUDGET: usize = 2_000_000_000;
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("sim.program", "Simulation Program", program).at("SOLID", "SIM").icon("play").params(
+    CommandSpec::new("sim.program", "Simulation Program", program).at("SOLID", "SIM").icon("sim_program").params(
         "steps: a list, one after another, each with an optional `name`: {move: joint, to: deg|mm, time?: s, index?} | {convey: part|[parts], \
          along: [x,y,z], distance: mm | until: sensor (stops where the first part reaches its beam), speed?: mm/s (default 200) or time?: s} | \
          {convey: part|[parts], round: [x,y] (the middle of a curved conveyor), angle: deg (left is +), speed?|time?} | {reach: component (a robot's \
@@ -45,17 +45,17 @@ pub static COMMANDS: &[CommandSpec] = &[
          {wait: s} | {together: [steps]} (start at the same time) | {sequence: [steps]} (one after another, inside a together); name?; study?: id|name (replace that one); rate?: steps per second \
          (default 20). → study, steps, seconds, marks: [{name, from, to}] (seconds)",
     ),
-    CommandSpec::new("sim.sensor", "Sensor", sensor).at("SOLID", "SIM").icon("inspect").params(
+    CommandSpec::new("sim.sensor", "Sensor", sensor).at("SOLID", "SIM").icon("sim_sensor").params(
         "at: [x,y,z] (where the beam leaves the sensor); direction: [x,y,z]; range?: mm (default 200); name?. Makes a photoelectric \
          sensor with a lamp that lights while a part crosses the beam, and a thin red beam. → sensor, name",
     ),
     CommandSpec::new("sim.sensors", "List Sensors", sensors).icon("list").noundo().doc_only().params("→ sensors"),
-    CommandSpec::new("sim.live", "Live / PLC", live_signals).at("SOLID", "SIM").icon("compute").noundo().params(
+    CommandSpec::new("sim.live", "Live / PLC", live_signals).at("SOLID", "SIM").icon("sim_live").noundo().params(
         "out_bits?, out_words?, in_bits?, in_words?: first address of each kind in the PLC (default 0, 0, 100, 100, counted from 0). In the app: \
          runs the machines by their own switches, by hand or from a PLC over Modbus TCP. As a command: → outputs (PLC → simulation) and \
          inputs (simulation → PLC): [{name, kind: coil|register, address, points?}]",
     ),
-    CommandSpec::new("sim.report", "Cycle Report", report).at("SOLID", "SIM").icon("interference").noundo().params(
+    CommandSpec::new("sim.report", "Cycle Report", report).at("SOLID", "SIM").icon("sim_report").noundo().params(
         "study: id|name; collisions?: bool (default true: check the parts for collisions, touching up to 0.5 mm allowed; parts a joint joins are not checked against each other) → name, seconds, \
          steps: [{name, from, to, seconds}], sensors: [{name, on: [[from, to]]}] (seconds), collisions: [{a, b, from, to, depth_mm, step}], \
          parts_per_hour",

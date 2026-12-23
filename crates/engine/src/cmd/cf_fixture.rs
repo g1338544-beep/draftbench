@@ -24,14 +24,14 @@ use crate::params::{bad, str_, vec3};
 use crate::{Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("cf.rest_pad", "CF Rest Pad", rest_pad).at("SOLID", "CF").icon("cylinder").params(
+    CommandSpec::new("cf.rest_pad", "CF Rest Pad", rest_pad).at("SOLID", "CF").icon("cf_rest_pad").params(
         "at: [x,y,z] (a point on the part's face the pad holds: an RPS point); body?: the part (default: the body nearest `at`); \
          diameter?: length (default 12); height?: length (default 3: from the pad's foot up to the part, usually the blocks' gap); \
          below?: length (default 0: the pad stops this much short of the part, e.g. 0.5 for an extra support under nominal); \
          direction?: [x,y,z] (the way from the part to the pad; default: out of the part's face there); name?: (default `A1`, `A2`, …). \
          → body, direction",
     ),
-    CommandSpec::new("cf.pin", "CF Locating Pin", pin).at("SOLID", "CF").icon("cylinder").params(
+    CommandSpec::new("cf.pin", "CF Locating Pin", pin).at("SOLID", "CF").icon("cf_pin").params(
         "at: [x,y,z] (a point in a hole of the part or on its rim: an RPS hole); body?: the part; kind?: round | diamond (default round: \
          a 4-way pin; diamond: a 2-way pin, flats across its taper, narrow along the line to `toward`); toward?: [x,y,z] (the 4-way \
          pin's hole, for a diamond pin); gap?: length (default 3: the bushing's flange, as thick as the blocks' gap, lies between the \
@@ -41,14 +41,14 @@ pub static COMMANDS: &[CommandSpec] = &[
          in from the other side: a grip Ø1.47 × the hole, 74 long, a taper from the hole less 1 to the hole plus 1 over 10 mm seating \
          in the hole's rim, its shank (0.735 × the hole) in the bushing's bore. → pin, bush, kind, sizes, hole: {center, diameter, axis}",
     ),
-    CommandSpec::new("cf.clamp", "CF Clamp", clamp).at("SOLID", "CF").icon("box").params(
+    CommandSpec::new("cf.clamp", "CF Clamp", clamp).at("SOLID", "CF").icon("cf_clamp").params(
         "at: [x,y,z] (where it presses on the part: over an RPS pad); body?: the part; direction?: [x,y,z] (the way it presses; default: \
          into the part's face there); base?: length (how far below `at`, along the pressing way, it stands: the base plate's top; default \
          down to the lowest point of the other fixture bodies); reach?: length (default 40: its foot this far beside the point); \
          side?: [x,y,z] (the way to its foot; default away from the part's middle); tip?: length (default 16: the rubber tip's \
          diameter); name?: (default `Clamp 1`, …). → bodies",
     ),
-    CommandSpec::new("cf.base_plate", "CF Base Plate", base_plate).at("SOLID", "CF").icon("box").params(
+    CommandSpec::new("cf.base_plate", "CF Base Plate", base_plate).at("SOLID", "CF").icon("cf_base_plate").params(
         "part?: body (the part: kept off the plate's footprint count only by its blocks); bodies?: [names] (what it carries; default every \
          body but `part`); down?: [x,y,z] (default [0,0,-1]: from the part to the plate; one of the axes); margin?: length (default 40); \
          thickness?: length (default 20); feet?: bool (default true: four feet 30 × 30 × 20); handles?: bool (default true: two handles \
@@ -57,12 +57,12 @@ pub static COMMANDS: &[CommandSpec] = &[
          standing in it, at the free corners, as the example keeps them); name?: text (the name plate; default the design's name; \"\": none). \
          → plate, feet, handles, datums, name_plate, size: [length, width, thickness], top",
     ),
-    CommandSpec::new("cf.round_outline", "CF Block Outline", round_outline).at("SOLID", "CF").icon("box").params(
+    CommandSpec::new("cf.round_outline", "CF Block Outline", round_outline).at("SOLID", "CF").icon("cf_round_outline").params(
         "block: body; part: body; margin?: length (default 8: the block's sides this far out from the part's outline, rounded at its \
          corners, so a corner of the part with radius r is a corner of the block with radius r + margin); down?: [x,y,z] (default \
          [0,0,-1]: from the part to the plate, the outline is seen along it). The block keeps what lies inside. → block, corners",
     ),
-    CommandSpec::new("cf.check", "CF Check", check).at("SOLID", "CF").icon("interference").noundo().params(
+    CommandSpec::new("cf.check", "CF Check", check).at("SOLID", "CF").icon("cf_check").noundo().params(
         "part: body; bodies?: [names] (the fixture; default every shown solid but the part); gap?: length (default 3: the blocks' nominal \
          gap); contact?: length (default 0.05: closer counts as touching); removable?: [names or name beginnings] (default `Pin`, `Clamp`: \
          taken off to put the part in); load?: [x,y,z] (the way the part is lifted out; default [0,0,1]). → items: [{body, role, min_gap, \

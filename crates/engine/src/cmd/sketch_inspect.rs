@@ -26,7 +26,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("faces: [[x,y,z]…] points on faces; count?: curves each way (default 8): the faces' isoparametric curves"),
     CommandSpec::new("inspect.center_of_mass_point", "Center of Mass Point", center_of_mass_point)
         .at("SKETCH", "INSPECT")
-        .icon("center_of_mass")
+        .icon("center_of_mass_point")
         .params("bodies?: [names] (default the selected bodies, else all); name?: (default `Center of Mass`). Keeps the centre of mass as a construction point there (a point to measure from, place a part or a joint at)"),
     CommandSpec::new("inspect.center_of_mass", "Center of Mass", center_of_mass)
         .at("SKETCH", "INSPECT")

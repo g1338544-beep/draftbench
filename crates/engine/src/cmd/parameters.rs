@@ -29,7 +29,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("name (refused while something uses it; the error lists the users)"),
     CommandSpec::new("parameters.favorite", "Favourite Parameter", favorite).icon("star").params("name, favorite?: bool (default true)"),
     CommandSpec::new("parameters.move", "Move Parameter", move_param)
-        .icon("reorder")
+        .icon("parameters_move")
         .params("name, before | after: another user parameter; the user parameter is listed just before or after it"),
     CommandSpec::new("parameters.comment", "Comment Parameter", comment).icon("text").params("name, comment"),
     CommandSpec::new("parameters.users", "Parameter Users", users)
@@ -41,11 +41,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .params("→ nodes, edges [user, used] (users include Feature:<name>), cycles, errors"),
     CommandSpec::new("parameters.export", "Export Parameters", export)
-        .icon("export")
+        .icon("parameters_export")
         .noundo()
         .params("format?: csv|json (default csv, or from the path), path?: write to a file → text"),
     CommandSpec::new("parameters.import", "Import Parameters", import)
-        .icon("import")
+        .icon("parameters_import")
         .params("text: CSV (header with name, expression, unit?, comment?) or JSON [{name, expression, unit?, comment?}] | path; all or nothing"),
     CommandSpec::new("expr.evaluate", "Evaluate Expression", evaluate)
         .icon("params")
