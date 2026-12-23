@@ -165,10 +165,17 @@ pub(crate) fn brand_mark(p: &egui::Painter, c: Pos2) {
     // The gear lies flat on the top face (y squashed by tan 30 degrees); fan of triangles from its centre.
     let sq = 0.5774;
     let at = |&(x, y): &(f32, f32)| (200.0 + x, 105.0 + y * sq);
-    for (k, a) in GEAR.iter().enumerate() {
-        let b = GEAR.get((k + 1) % GEAR.len()).unwrap_or(a);
-        face(Color32::WHITE, &[(200.0, 105.0), at(a), at(b)]);
+    // One mesh: slivers this thin drawn as polygons of their own get spikes from the smoothing of
+    // their edges.
+    let mut gear = egui::Mesh::default();
+    for p in m(&[(200.0, 105.0)]).into_iter().chain(m(&GEAR.iter().map(at).collect::<Vec<_>>())) {
+        gear.colored_vertex(p, Color32::WHITE);
     }
+    let n = GEAR.len() as u32;
+    for k in 0..n {
+        gear.add_triangle(0, 1 + k, 1 + (k + 1) % n);
+    }
+    p.add(egui::Shape::mesh(gear));
     let hole: Vec<(f32, f32)> = (0..16)
         .map(|k| {
             let t = k as f32 * std::f32::consts::TAU / 16.0;
