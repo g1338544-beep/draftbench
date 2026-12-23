@@ -491,8 +491,7 @@ impl Sf {
         Some(match self {
             Sf::Plane(o, z, x) => add(*o, add(mul(*x, u * MM), mul(cross(*z, *x), v * MM))),
             Sf::Cylinder(o, z, x, rad) => add(*o, add(mul(ring(*z, *x, u), *rad), mul(*z, v * MM))),
-            // The file's axis is the other way round, so its angle runs the other way.
-            Sf::Cone(o, z, x, rad, a) => add(*o, add(mul(ring(*z, *x, -u), rad + v * MM * a.tan()), mul(*z, v * MM))),
+            Sf::Cone(o, z, x, rad, a) => add(*o, add(mul(ring(*z, *x, u), rad + v * MM * a.tan()), mul(*z, v * MM))),
             Sf::Sphere(o, z, x, rad) => add(*o, add(mul(ring(*z, *x, u), rad * v.cos()), mul(*z, rad * v.sin()))),
             Sf::Torus(o, z, x, big, small) => add(*o, add(mul(ring(*z, *x, u), big + small * v.cos()), mul(*z, small * v.sin()))),
             Sf::Net(n) => return n.at(u, v),
@@ -753,8 +752,8 @@ impl<'a> Tr<'a> {
             52 => {
                 let (a, b) = (n.f("sin_half_angle").ok_or("cone without an angle")?, n.f("cos_half_angle").ok_or("cone without an angle")?);
                 let half = a.atan2(b);
-                // The stored axis points away from the half in use: the cone widens against it.
-                let axis = mul(dir("axis")?, -1.0);
+                // The cone widens along its axis (NX; the format reference says against it).
+                let axis = dir("axis")?;
                 let (axis, half) = if half < 0.0 { (mul(axis, -1.0), -half) } else { (axis, half) };
                 Sf::Cone(x.point(v("pvec")?), axis, dir("x_axis")?, len("radius")?.abs(), half)
             }

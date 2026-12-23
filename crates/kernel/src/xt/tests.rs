@@ -26,7 +26,8 @@ fn round_trip(what: &str, b: &Body) {
         let file = xt_export_bodies(&[body], &StepHeader::default(), binary).unwrap();
         assert!(super::is_xt(&file));
         if !binary {
-            assert!(file.split(|c| *c == b'\n').skip(8).all(|l| l.len() <= 80 && l.last() != Some(&b' ')) || file.ends_with(b"1 0 \n"));
+            assert!(file.split(|c| *c == b'\n').all(|l| l.len() <= 80), "{what}: a line over 80 characters");
+            assert!(!String::from_utf8_lossy(&file).contains("=;"), "{what}: an empty header value");
         }
         let imp = xt_import(&file).unwrap();
         assert!(imp.warnings.is_empty(), "{what}: {:?}", imp.warnings);
@@ -95,13 +96,14 @@ fn several_bodies_keep_their_names() {
 #[test]
 fn schema_edits_are_followed() {
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
-    let file = xt_export_bodies(&[ExportBody { name: "B".into(), body: &b, color: None }], &StepHeader::default(), false).unwrap();
+    let style = super::write::Style { thirteen: true };
+    let file = super::write::export(&[ExportBody { name: "B".into(), body: &b, color: None }], &StepHeader::default(), false, style).unwrap();
     let text = String::from_utf8(file).unwrap();
     let at = text.find("T51").unwrap();
     let data: String = text[at..].replace('\n', "");
     let nodes = super::parse(text.as_bytes()).unwrap().nodes;
     let mut out = String::from("T51 : TRANSMIT FILE created by modeller version 300000023 SCH_3000000_30000_13006255 0 ");
-    let rest = data.split_once("SCH_1200000_120060 ").unwrap().1;
+    let rest = data.split_once("SCH_1300000_130060 ").unwrap().1;
     // Declare each type where it is first used; the body's gains fields at its end.
     let mut seen = std::collections::HashSet::new();
     let stream = rest.as_bytes();
@@ -173,12 +175,25 @@ fn a_cone_axis_the_other_way_round_reads() {
     assert_eq!(list.len(), 1);
     for i in list {
         let n = f.nodes.get_mut(&i).unwrap();
+        // As written, the cone widens along its axis: this one narrows upwards.
+        assert!(n.v("axis").unwrap()[2] < -0.999);
         let v = n.v("axis").unwrap().map(|x| -x);
         n.set("axis", &v);
     }
     let mut order: Vec<_> = f.nodes.into_iter().collect();
     order.sort_by_key(|n| n.0);
     let nodes: Vec<_> = order.into_iter().map(|n| n.1).collect();
-    let imp = xt_import(&super::emit(&nodes, true)).unwrap();
+    let imp = xt_import(&super::emit(&nodes, true, false)).unwrap();
     assert!(rel(measure(&imp.bodies[0].body).unwrap().volume, measure(&b).unwrap().volume) < 1e-3);
+}
+
+/// The attribute definitions as a Parasolid reader takes them (opened in NX): schema 12006 has
+/// eight actions, then fourteen owner kinds, and no field names between them.
+#[test]
+fn attribute_definitions_follow_the_schema_written() {
+    let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+    let list = [ExportBody { name: "Base".into(), body: &b, color: Some([1.0, 0.0, 0.0]) }];
+    let text = String::from_utf8(xt_export_bodies(&list, &StepHeader::default(), false).unwrap()).unwrap().replace('\n', "");
+    assert!(text.contains("17 SCH_1200000_12006") && text.contains(" 8001 0 0 0 0 3 5 0 0 FFFFTFTFFFFFFF2 "));
+    assert!(text.contains(" 8017 0 0 0 0 3 5 0 0 TTTTTTTTTTTTFF3 "));
 }

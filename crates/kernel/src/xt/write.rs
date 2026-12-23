@@ -26,6 +26,7 @@ struct W {
     ids: f64,
     /// Definitions of the name and colour attributes, once used.
     attr: [usize; 2],
+    style: Style,
 }
 
 impl W {
@@ -323,8 +324,9 @@ fn surface(w: &mut W, s: &S, id: u64, near: &[V3]) -> Result<usize> {
             let a = s.f(p.get(3))?;
             let i = w.node(52, 0)?;
             w.point(i, "pvec", o);
-            // The stored axis points away from the half in use: against the way it widens.
-            w.set(i, "axis", &if a > 0.0 { mul(z, -1.0) } else { z });
+            // The stored axis points the way the cone widens. The format reference has it the other
+            // way round, but NX shows such a face broken.
+            w.set(i, "axis", &if a > 0.0 { z } else { mul(z, -1.0) });
             w.set(i, "radius", &[len(2)?]);
             w.set(i, "sin_half_angle", &[a.abs().sin()]);
             w.set(i, "cos_half_angle", &[a.abs().cos()]);
@@ -576,8 +578,16 @@ fn body(
         vlist.push(v);
         Ok(v)
     };
-    for (k, sid) in shells.iter().enumerate() {
-        let list = faces(s, *sid, &mut ends)?;
+    let lists: Vec<Vec<Face>> = shells.iter().map(|sid| faces(s, *sid, &mut ends)).collect::<Result<_>>()?;
+    let mut at: HashMap<u64, std::collections::HashSet<u64>> = HashMap::new();
+    for ec in lists.iter().flatten().flat_map(|f| f.loops.iter().flatten()).map(|x| x.0) {
+        for v in ends.get(&ec).map(|e| e.v).unwrap_or_default() {
+            at.entry(v).or_default().insert(ec);
+        }
+    }
+    let rings: std::collections::HashSet<u64> =
+        at.iter().filter(|(_, e)| e.len() == 1 && e.iter().all(|e| ends.get(e).is_some_and(|e| e.v[0] == e.v[1]))).map(|(v, _)| *v).collect();
+    for (k, list) in lists.iter().enumerate() {
         // The shell on the material's side has the faces' backs, the one outside their fronts.
         let front = w.node(13, 0)?;
         let back = if solid { w.node(13, 0)? } else { front };
@@ -599,7 +609,7 @@ fn body(
             solid_shells.push(front);
         }
         let mut fl = Vec::new();
-        for f in &list {
+        for f in list {
             let n = w.node(14, 0)?;
             let sf = surface(w, s, f.surface, &f.near)?;
             w.ptr(sf, "owner", n);
@@ -621,6 +631,8 @@ fn body(
                     let e = ends.get(ec).ok_or_else(|| fail("lost an edge"))?;
                     let to = e.v[usize::from(*d)];
                     let v = match vertices.get(&to) {
+                        // A closed edge alone at its vertex is a ring: Parasolid keeps no vertex there.
+                        _ if rings.contains(&to) => 0,
                         Some(v) => *v,
                         None => {
                             let v = place(w, s.vertex(to)?, &mut points, &mut vlist)?;
@@ -632,7 +644,9 @@ fn body(
                     w.ptr(i, "loop", lp);
                     w.ptr(i, "vertex", v);
                     w.sense(i, *d);
-                    fins_at.entry(v).or_default().push(i);
+                    if v != 0 {
+                        fins_at.entry(v).or_default().push(i);
+                    }
                     let uses = fins.entry(*ec).or_default();
                     if uses.is_empty() {
                         edge_ids.push((*ec, 0));
@@ -696,6 +710,7 @@ fn body(
             w.sense(i, d);
             let v = match vertices.get(&e.v[usize::from(d)]) {
                 Some(v) => *v,
+                None if rings.contains(&e.v[usize::from(d)]) => 0,
                 None => {
                     let v = place(w, s.vertex(e.v[usize::from(d)])?, &mut points, &mut vlist)?;
                     vertices.insert(e.v[usize::from(d)], v);
@@ -747,8 +762,33 @@ fn body(
     Ok(())
 }
 
+/// How a file is written.
+#[derive(Clone, Copy)]
+pub(super) struct Style {
+    /// Schema 13006 instead of 12006.
+    pub thirteen: bool,
+}
+
+pub(super) const STYLE: Style = Style { thirteen: false };
+
+/// The node types of the schema written: attribute definitions have no field names in 12006.
+fn schema(style: Style) -> HashMap<u16, Rc<Def>> {
+    let mut defs = base();
+    if !style.thirteen
+        && let Some(d) = defs.get(&80)
+    {
+        let fields = d.fields.iter().filter(|f| f.name != "field_names").cloned().collect();
+        defs.insert(80, Rc::new(Def { fields }));
+    }
+    defs
+}
+
 /// A Parasolid transmit file of bodies: text (`.x_t`) or `binary` (`.x_b`).
 pub fn xt_export_bodies(bodies: &[ExportBody], header: &StepHeader, binary: bool) -> Result<Vec<u8>> {
+    export(bodies, header, binary, STYLE)
+}
+
+pub(super) fn export(bodies: &[ExportBody], header: &StepHeader, binary: bool, style: Style) -> Result<Vec<u8>> {
     let step = crate::step_export_bodies(bodies, header)?;
     let ex = p21::parse(&step).map_err(fail)?;
     let s = S { ex: &ex };
@@ -763,7 +803,7 @@ pub fn xt_export_bodies(bodies: &[ExportBody], header: &StepHeader, binary: bool
     if items.is_empty() {
         return Err(KernelError::Invalid("nothing to export".into()));
     }
-    let mut w = W { defs: base(), nodes: Vec::new(), ids: 0.0, attr: [0, 0] };
+    let mut w = W { defs: schema(style), style, nodes: Vec::new(), ids: 0.0, attr: [0, 0] };
     let mut list = 0;
     if items.len() > 1 {
         list = w.node(74, items.len().max(20))?;
@@ -796,5 +836,5 @@ pub fn xt_export_bodies(bodies: &[ExportBody], header: &StepHeader, binary: bool
         parts.resize(parts.len().max(20), 0.0);
         w.set(list, "entries", &parts);
     }
-    Ok(super::emit(&w.nodes, binary))
+    Ok(super::emit(&w.nodes, binary, style.thirteen))
 }

@@ -421,6 +421,13 @@ pub(crate) fn parse(bytes: &[u8]) -> R<File> {
     }
     let base = base();
     let mut defs: HashMap<u16, Rc<Def>> = if embedded { HashMap::new() } else { base.clone() };
+    // Attribute definitions got their field names with schema 13.
+    if parts.last().and_then(|p| p.parse::<u32>().ok()).is_some_and(|v| v < 13_000)
+        && let Some(d) = defs.get(&80)
+    {
+        let fields = d.fields.iter().filter(|f| f.name != "field_names").cloned().collect();
+        defs.insert(80, Rc::new(Def { fields }));
+    }
     let mut file = File { nodes: HashMap::new(), root: 0 };
     loop {
         let kind = u16::try_from(r.short()?).map_err(|_| "bad node type in the Parasolid file")?;
@@ -447,7 +454,12 @@ pub(crate) fn parse(bytes: &[u8]) -> R<File> {
             if n > r.left() {
                 return Err(SHORT.into());
             }
-            for _ in 0..n {
+            for k in 0..n {
+                // Older files list fewer owner kinds.
+                if r.enc == Enc::Text && f.name == "legal_owners" && !matches!(r.peek(), Some(b'T' | b'F' | b' ')) {
+                    vals.extend(std::iter::repeat_n(0.0, n - k));
+                    break;
+                }
                 r.value(f.ty, f.count == 0, &mut vals).map_err(|e| format!("node type {kind}, field {}: {e}", f.name))?;
             }
         }
@@ -471,22 +483,23 @@ pub(crate) fn parse(bytes: &[u8]) -> R<File> {
 }
 
 /// The nodes (the first is index 1) as a transmit file.
-pub(crate) fn emit(nodes: &[Node], binary: bool) -> Vec<u8> {
-    const VERSION: &str = ": TRANSMIT FILE created by modeller version 1200000";
-    const NAME: &str = "SCH_1200000_12006";
+pub(crate) fn emit(nodes: &[Node], binary: bool, thirteen: bool) -> Vec<u8> {
+    let (version, name) = if thirteen { ("1300000", "SCH_1300000_13006") } else { ("1200000", "SCH_1200000_12006") };
+    let version = format!(": TRANSMIT FILE created by modeller version {version}");
     let mut out = String::from("**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz**************************\n");
     out.push_str("**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789**************************\n");
-    out.push_str("**PART1;MC=unknown;MC_MODEL=unknown;MC_ID=unknown;OS=unknown;OS_RELEASE=unknown;FRU=DraftNew;APPL=DraftNew;SITE=;USER=;");
-    out.push_str(if binary { "FORMAT=binary;" } else { "FORMAT=text;" });
-    out.push_str("GUISE=transmit;DATE=unknown;\n**PART2;SCH=SCH_1200000_12006;USFLD_SIZE=0;\n**PART3;\n");
+    // Every value has at least one character and every line at most 80.
+    out.push_str("**PART1;\nMC=unknown;\nMC_MODEL=unknown;\nMC_ID=unknown;\nOS=unknown;\nOS_RELEASE=unknown;\nFRU=DraftNew;\nAPPL=DraftNew;\nSITE=unknown;\nUSER=unknown;\n");
+    out.push_str(if binary { "FORMAT=binary;\n" } else { "FORMAT=text;\n" });
+    out.push_str(&format!("GUISE=transmit;\n**PART2;\nSCH={name};\nUSFLD_SIZE=0;\n**PART3;\n"));
     out.push_str("**END_OF_HEADER*****************************************************************\n");
     if binary {
         let mut b = out.into_bytes();
         b.extend(b"PS\0\0");
-        b.extend((VERSION.len() as i16).to_be_bytes());
-        b.extend(VERSION.as_bytes());
-        b.extend((NAME.len() as i32).to_be_bytes());
-        b.extend(NAME.as_bytes());
+        b.extend((version.len() as i16).to_be_bytes());
+        b.extend(version.as_bytes());
+        b.extend((name.len() as i32).to_be_bytes());
+        b.extend(name.as_bytes());
         b.extend(0i32.to_be_bytes());
         let positive = |b: &mut Vec<u8>, x: f64| {
             let x = x as i64;
@@ -517,7 +530,7 @@ pub(crate) fn emit(nodes: &[Node], binary: bool) -> Vec<u8> {
     }
     use std::fmt::Write as _;
     let mut s = String::new();
-    let _ = write!(s, "T{} {VERSION}{} {NAME}0 ", VERSION.len(), NAME.len());
+    let _ = write!(s, "T{} {version}{} {name}0 ", version.len(), name.len());
     for (i, n) in nodes.iter().enumerate() {
         let _ = write!(s, "{} ", n.kind);
         if n.def.variable() {
