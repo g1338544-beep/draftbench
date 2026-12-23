@@ -1013,7 +1013,7 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, size: egui::Vec2) {
 fn transport(app: &mut SolveApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     // A narrow window gets the short names, so every button stays in reach.
-    let narrow = ui.available_width() < 1040.0;
+    let narrow = ui.available_width() < if app.services.video.is_some() { 1330.0 } else { 1040.0 };
     ui.horizontal(|ui| {
         if narrow {
             ui.spacing_mut().item_spacing.x = 4.0;
