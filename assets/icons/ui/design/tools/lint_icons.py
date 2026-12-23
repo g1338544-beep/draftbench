@@ -33,6 +33,7 @@ for f in files:
     def walk(e, mask):
         for c in e:
             tag = c.tag.replace(ns, '')
+            if tag == 'metadata': continue  # content credentials
             if tag not in OK_TAGS: err(f, 'element <%s> not allowed' % tag)
             for a in ('transform', 'style', 'class'):
                 if c.get(a): err(f, '%s attribute on <%s>' % (a, tag))
