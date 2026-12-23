@@ -540,6 +540,9 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             rows.extend(super::counted(app, m, step, 0).into_iter().map(|(n, k)| (n, k.to_string())));
             numbers(&p, rect, u, &rows);
         }
+        if counters {
+            super::work::legend(app, &p, pos2(rect.left() + u * 1.2, rect.bottom() - u * 1.2), u * 0.62);
+        }
     }
     // How far it is.
     let done = (run.clock / end_at).clamp(0.0, 1.0) as f32;

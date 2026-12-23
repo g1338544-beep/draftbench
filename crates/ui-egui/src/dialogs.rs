@@ -2456,6 +2456,8 @@ pub enum Shown {
     Min,
     /// Farthest points.
     Max,
+    /// Between two level planes or lines, square to them.
+    Square,
 }
 
 fn vec3_of(v: &Value) -> Option<Vec3> {
@@ -2471,10 +2473,17 @@ pub(crate) fn shown_distance(r: &Value, show: Option<Shown>) -> Option<(Shown, f
             Shown::Centre => ("center_distance", "center_from", "center_to"),
             Shown::Min => ("distance_mm", "from", "to"),
             Shown::Max => ("max", "max_from", "max_to"),
+            Shown::Square => ("square_distance", "square_from", "square_to"),
         };
         Some((which, r.get(d)?.as_f64()?, vec3_of(r.get(from)?)?, vec3_of(r.get(to)?)?))
     };
-    let default = if r.get("measure").and_then(Value::as_str) == Some("center") { Shown::Centre } else { Shown::Min };
+    let default = if r.get("square_distance").is_some() {
+        Shown::Square
+    } else if r.get("measure").and_then(Value::as_str) == Some("center") {
+        Shown::Centre
+    } else {
+        Shown::Min
+    };
     show.and_then(get).or_else(|| get(default)).or_else(|| get(Shown::Min))
 }
 

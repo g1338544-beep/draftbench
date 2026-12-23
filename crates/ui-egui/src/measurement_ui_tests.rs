@@ -171,3 +171,45 @@ fn a_simple_measure_opens_measure_and_stays_on_the_tab_it_was_clicked_from() {
     assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::Measure { .. })), "the Measure dialog opened");
     assert_eq!(h.app.ui.tab, "MODEL", "the ribbon did not jump to INSPECT");
 }
+
+/// Owner: "it only takes the face; let me choose hole to hole": the kind chosen is what a click
+/// takes, a hole anywhere in it, on a part from an STL file too.
+#[test]
+fn hole_to_hole_takes_holes_by_a_click_in_them_on_a_mesh_part_too() {
+    for mesh in [false, true] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.ui.show_origin = false;
+        h.app.run("solid.box", json!({"length": 100, "width": 60, "height": 12, "corner": [0, 0, 0], "body_name": "P"})).unwrap();
+        for (x, d) in [(25, 16), (75, 10)] {
+            h.app.run("solid.hole", json!({"body": "P", "position": [x, 30, 12], "diameter": d, "through": true})).unwrap();
+        }
+        if mesh {
+            let path = std::env::temp_dir().join(format!("holes-{}.stl", std::process::id())).to_string_lossy().to_string();
+            h.app.run("file.export", json!({"path": path})).unwrap();
+            h.app.run("file.new", json!({})).unwrap();
+            h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+            std::fs::remove_file(&path).ok();
+        }
+        h.app.session.selection.clear();
+        h.app.start("inspect.measure");
+        h.call("ui.view", json!({"view": "top"}));
+        h.call("ui.view", json!({"view": "fit"}));
+        h.frames(30);
+        h.app.dialog.as_mut().unwrap().extra.insert("measure_mode".into(), json!(crate::measure_ui::HOLES));
+        h.frames(2);
+        let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+        for x in [27.0, 74.0] {
+            // Not its middle: anywhere in the hole.
+            let at = proj.to_screen([x, 31.0, 12.0].into()).unwrap();
+            let hits = crate::viewport::pick(&h.app, &proj, at);
+            let (_, sel) = crate::viewport::candidate(&h.app, &hits).unwrap_or_else(|| panic!("no hole at {x}, mesh {mesh}"));
+            let s = h.app.session.scratch();
+            h.app.dialog.as_mut().unwrap().pick(&s, sel);
+        }
+        h.frames(2);
+        let r = result(&h);
+        assert!((r["center_distance"].as_f64().unwrap() - 50.0).abs() < 0.02, "mesh {mesh}: {r}");
+        assert!((r["items"][1]["diameter"].as_f64().unwrap() - 10.0).abs() < 0.02, "{r}");
+    }
+}

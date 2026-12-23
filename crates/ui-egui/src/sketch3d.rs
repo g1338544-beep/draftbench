@@ -149,7 +149,10 @@ pub(crate) fn axis_snap(from: Vec3, to: Vec3, tol_deg: f64) -> Option<(usize, Ve
 /// middle and last points, when every point lies on it), or None for any other edge.
 pub(crate) fn edge_circle_centre(e: &[Vec3]) -> Option<Vec3> {
     let n = e.len();
-    let (&p0, &p1, &p2) = (e.first()?, e.get(n / 2)?, e.last()?);
+    // A whole circle ends where it starts: a third and two thirds of the way round, then.
+    let whole = e.first()?.dist(*e.last()?) < 1e-9;
+    let (i, j) = if whole { (n / 3, 2 * n / 3) } else { (n / 2, n - 1) };
+    let (&p0, &p1, &p2) = (e.first()?, e.get(i)?, e.get(j)?);
     if n < 5 {
         return None;
     }

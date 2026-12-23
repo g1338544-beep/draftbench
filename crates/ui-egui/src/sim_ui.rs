@@ -25,6 +25,8 @@ mod live;
 mod mover;
 #[path = "sim_present_ui.rs"]
 pub(crate) mod present;
+#[path = "sim_work_ui.rs"]
+pub(crate) mod work;
 
 pub const TAB: &str = "SIM";
 /// The panel's height, and its two side columns.
@@ -135,6 +137,8 @@ struct Form {
     text: Vec<String>,
     pick: Vec<usize>,
     error: Option<String>,
+    /// What it is done to, picked before (merged into the command's parameters).
+    given: Value,
 }
 
 fn fields(command: &str) -> Option<&'static [Field]> {
@@ -217,6 +221,12 @@ fn fields(command: &str) -> Option<&'static [Field]> {
             Num("wall", "Wall thickness", "2.5"),
             Text("name", "Name"),
         ],
+        "sim.forming" => &[
+            Choice("material", "Material", work::SHEETS),
+            Choice("punch", "The punch goes", &["auto", "-Z", "Z", "X", "-X", "Y", "-Y"]),
+            Num("time", "Time (s)", "3"),
+        ],
+        "sim.filling" => &[Choice("material", "Material", work::PLASTICS), Num("time", "Time (s)", "5")],
         "sim.example" => &[Choice("kind", "Example", &["line", "cell", "press", "mold"])],
         _ => return None,
     })
@@ -241,7 +251,8 @@ fn choice_name(v: &str) -> &'static str {
         "-Y" => "-Y",
         "Z" => "+Z",
         "-Z" => "-Z",
-        _ => "",
+        "auto" => tr_label("Automatic"),
+        v => work::material_name(v),
     }
 }
 
@@ -251,6 +262,13 @@ pub fn start(app: &mut SolveApp, id: &str) -> bool {
     let joints = &app.session.doc.assembly.joints;
     let robot = joints.iter().any(|j| j.name.ends_with(" J6")) && !joints.iter().any(|j| j.name.ends_with(" Travel"));
     if let Some(f) = fields(id).filter(|_| id != "sim.auto" || robot) {
+        let given = match work::given(app, id) {
+            Ok(v) => v,
+            Err(e) => {
+                app.set_status(e, true);
+                return true;
+            }
+        };
         let command = solidcraft_engine::find_command(id).map_or("sim.example", |c| c.id);
         let text = f
             .iter()
@@ -259,7 +277,7 @@ pub fn start(app: &mut SolveApp, id: &str) -> bool {
                 _ => String::new(),
             })
             .collect();
-        app.sim.form = Some(Form { command, text, pick: vec![0; f.len()], error: None });
+        app.sim.form = Some(Form { command, text, pick: vec![0; f.len()], error: None, given });
     } else if id == "sim.program" {
         app.sim.folded = false;
         new_program(app);
@@ -292,7 +310,7 @@ pub fn start(app: &mut SolveApp, id: &str) -> bool {
 }
 
 fn form_params(f: &Form) -> Result<Value, String> {
-    let mut p = serde_json::Map::new();
+    let mut p = f.given.as_object().cloned().unwrap_or_default();
     for ((field, text), pick) in fields(f.command).unwrap_or(&[]).iter().zip(&f.text).zip(&f.pick) {
         let text = text.trim();
         match field {
@@ -422,6 +440,7 @@ pub fn rest(app: &mut SolveApp) {
     app.sim.shown = None;
     app.sim.player = None;
     app.sim.live.stop();
+    app.session.work_view = None;
     if let Some((moves, visibility)) = app.sim.saved.take() {
         app.session.pending_moves = moves;
         app.session.visibility = visibility;
@@ -438,6 +457,7 @@ fn display(app: &mut SolveApp, player: &Session, mut moves: BTreeMap<u64, Mat>) 
         }
     }
     app.session.pending_moves = moves;
+    app.session.work_view = player.work_view.clone();
     app.session.visibility.hidden_occurrences = player.visibility.hidden_occurrences.clone();
     // The joints' marks would cover the machine while it runs.
     app.session.visibility.hidden_joints = app.session.doc.assembly.joints.iter().map(|j| j.id).collect();
@@ -552,7 +572,7 @@ fn record(app: &mut SolveApp) {
 }
 
 /// The kinds of step, by the key that makes one.
-const KINDS: [(&str, &str); 11] = [
+const KINDS: [(&str, &str); 13] = [
     ("move", "Move a joint"),
     ("reach", "Robot goes to"),
     ("convey", "Conveyor moves parts"),
@@ -564,6 +584,8 @@ const KINDS: [(&str, &str); 11] = [
     ("wait", "Wait"),
     ("together", "At the same time"),
     ("sequence", "One after another"),
+    ("form", "Form the sheet"),
+    ("fill", "Fill with plastic"),
 ];
 
 fn kind_of(v: &Value) -> usize {
@@ -607,6 +629,8 @@ fn blank_step(kind: usize, n: &Names) -> Value {
         "swap" => json!({"swap": [part, n.parts.last().cloned().unwrap_or_default()]}),
         "show" => json!({"show": part}),
         "hide" => json!({"hide": part}),
+        "form" => json!({"form": part, "material": "spcc", "time": 1.5}),
+        "fill" => json!({"fill": part, "material": "pp", "time": 3.0}),
         "together" => json!({"together": [{"wait": 0.5}, {"wait": 0.5}]}),
         _ => json!({"wait": 1.0}),
     }
@@ -789,6 +813,19 @@ fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str) -> bool {
             }
         }
         k @ ("release" | "show" | "hide") => changed |= pick_row(ui, "Part", &format!("{id}_part"), &mut v[k], &n.parts),
+        k @ ("form" | "fill") => {
+            changed |= pick_row(ui, "Part", &format!("{id}_part"), &mut v[k], &n.parts);
+            changed |= work::rows(ui, k, id, v);
+            if v.get("time").is_none_or(Value::is_null) {
+                v["time"] = json!(if k == "form" { 1.5 } else { 3.0 });
+            }
+            changed |= number_row(ui, "Time (s)", key("time"), &mut v["time"]);
+            let mut clear = v["solid"] != json!(true);
+            if ui_kit::checkbox(ui, tr_label("See through the tools"), &mut clear).changed() {
+                v["solid"] = json!(!clear);
+                changed = true;
+            }
+        }
         k @ ("together" | "sequence") => {
             let mut gone = None;
             if let Some(list) = v[k].as_array_mut() {
@@ -1293,7 +1330,7 @@ fn lanes(app: &SolveApp, m: &MotionStudy, t: &Tokens) -> Vec<Lane> {
         }
         out.insert(0, Lane { name, bars: whole, keys: Vec::new() });
     }
-    let mut parts: Vec<u64> = m.carries.iter().map(|c| c.part).collect();
+    let mut parts: Vec<u64> = m.carries.iter().map(|c| c.part).chain(m.works.iter().map(|w| w.part)).collect();
     parts.dedup();
     parts.sort_unstable();
     parts.dedup();
@@ -1305,6 +1342,8 @@ fn lanes(app: &SolveApp, m: &MotionStudy, t: &Tokens) -> Vec<Lane> {
             .map(|c| {
                 (c.from, c.to, if matches!(c.by, CarryBy::Holder { .. }) { Color32::from_rgb(240, 138, 36) } else { Color32::from_rgb(40, 160, 140) })
             })
+            // Being formed or filled.
+            .chain(m.works.iter().filter(|w| w.part == p).map(|w| (w.from, w.to, Color32::from_rgb(196, 70, 170))))
             .collect();
         out.push(Lane { name: name(p), bars, keys: Vec::new() });
     }

@@ -791,6 +791,8 @@ impl BodyDraw {
     fn build(&self, sc: &mut crate::gpu::BlockBytes, shaded: bool, edges: bool, hidden_edges: bool, edge_col: [u8; 4], hidden_col: [u8; 4]) {
         let m = &self.mesh;
         let mut out = GpuScene::default();
+        // Tools seen through are only hinted at, so what they work on reads.
+        let edge_col = if self.opacity < 0.5 { [edge_col[0], edge_col[1], edge_col[2], 70] } else { edge_col };
         for (ti, t) in m.triangles.iter().enumerate().filter(|_| shaded && !self.on_gpu) {
             let (mut col, a) = match m.tri_face.get(ti).and_then(|f| self.face_looks.get(&(*f as usize))) {
                 Some(l) => {
@@ -935,7 +937,8 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
         let base = body_color(&s.doc, b).unwrap_or(tk.body);
         let col = if faded { c4(base.gamma_multiply(0.35)) } else { c4(base) };
         // Appearances: the body's opacity, and faces with looks of their own.
-        let opacity = s.doc.model_body_opacity(b);
+        // Tools in front of a part being formed or filled are seen through.
+        let opacity = s.doc.model_body_opacity(b) * s.work_view.as_ref().map_or(1.0, |w| f64::from(w.opacity(&b.name)));
         let face_looks: std::collections::HashMap<usize, solidcraft_engine::doc::appearance::Look> =
             if shaded { s.doc.face_colors(b).into_iter().collect() } else { Default::default() };
         let opaque = !faded && opacity >= 0.999 && face_looks.values().all(|l| l.opacity >= 0.999);
@@ -970,6 +973,14 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
     }
     if let Ok(mut b) = app.viewport.blocks.lock() {
         *b = made;
+    }
+    for part in s.work_view.iter().flat_map(|w| &w.parts) {
+        for i in part.mesh.triangles.iter().flatten() {
+            let i = *i as usize;
+            if let (Some(p), Some(n), Some(c)) = (part.mesh.positions.get(i), part.mesh.normals.get(i), part.colours.get(i)) {
+                sc.tri(p.to_f32(), n.to_f32(), [c[0], c[1], c[2], 255]);
+            }
+        }
     }
     if app.ui.ground_shadow && app.ui.visual_style != 2 && app.cam.pitch > 0.0 {
         ground_shadow(&mut sc, app, &st);
@@ -1580,6 +1591,7 @@ pub(crate) fn pick_cached(app: &mut SolveApp, proj: &Proj, pos: Pos2) -> Vec<Hit
     app.session.active_sketch.hash(&mut h);
     crate::sketch3d::drawing(app).hash(&mut h);
     app.dialog.as_ref().and_then(|d| d.active_input()).map(|i| i.accept).hash(&mut h);
+    crate::measure_ui::mode(app).hash(&mut h);
     app.session.visibility.hidden_bodies.hash(&mut h);
     app.session.visibility.hidden_occurrences.hash(&mut h);
     origin_point_shown(app).hash(&mut h);
@@ -1678,6 +1690,9 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
     let bounds = body_bounds(app, &st);
     let mut hits = Vec::new();
     let (o, d) = proj.ray(pos);
+    let measuring = app.dialog.as_ref().is_some_and(|d| matches!(d.kind, crate::dialogs::Kind::Measure { .. }));
+    // Measuring takes a point or an edge from further off: the thing itself is what is looked for.
+    let (near_vertex, near_edge) = if measuring { (11.0, 9.0) } else { (7.0, 6.0) };
     // Sketch points of the active sketch (of every shown sketch while a command takes points,
     // while idle or projecting, and while 3D drawing snaps to points on other visible sketches).
     let wants_points = app.dialog.as_ref().and_then(|d| d.active_input()).is_some_and(|i| i.accept & crate::selection::POINTS != 0);
@@ -1758,6 +1773,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
         let m = b.mesh();
         if let Some((t, ti)) = crate::pick_index::raycast(app.viewport.pick_index.of(&m).as_deref(), &m, o, d) {
             let fi = m.tri_face.get(ti).copied().unwrap_or(0) as usize;
+            let fi = if measuring { crate::measure_ui::face_of(&m, ti).unwrap_or(fi) } else { fi };
             let hit = Hit::Face { body: b.name.clone(), index: fi, point: o + d * t };
             if bestf.as_ref().is_none_or(|(bt, _)| t < *bt) {
                 bestf = Some((t, hit.clone()));
@@ -1772,16 +1788,18 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
     let wireframe = app.ui.visual_style == 2;
     let visible = |p: Vec3| wireframe || bestf.as_ref().is_none_or(|(t, _)| (p - o).dot(d) <= *t + slack);
     // Vertices (edge end points) and edges, within 7 and 6 points of the cursor.
-    let reach = crate::pick_index::reach(proj, pos, 8.0);
+    let reach = crate::pick_index::reach(proj, pos, if measuring { 12.0 } else { 8.0 });
     // The edges seen near the cursor, when the GPU pick buffer has them for this view (Select
     // Other wants hidden ones too).
-    let seen = if all { None } else { crate::pick_buffer::edges_near(app, proj, pos, &st) };
+    let seen = if all || measuring { None } else { crate::pick_buffer::edges_near(app, proj, pos, &st) };
     let mut bestv = Near::new(all);
     let mut beste = Near::new(all);
-    let measuring = app.dialog.as_ref().is_some_and(|d| matches!(d.kind, crate::dialogs::Kind::Measure { .. }));
     // The Measure dialog's snap options (all on unless switched off).
     let snap = |key: &str| app.dialog.as_ref().is_none_or(|d| d.extra.get(key).and_then(serde_json::Value::as_bool).unwrap_or(true));
     let (snap_corner, snap_mid, snap_centre) = (!measuring || snap("snap_corner"), measuring && snap("snap_mid"), measuring && snap("snap_centre"));
+    if measuring && crate::measure_ui::mode(app) == crate::measure_ui::HOLES {
+        return crate::measure_ui::hole_under(app, proj, pos, &st, &visible).into_iter().collect();
+    }
     for (i, b) in st.bodies.iter().enumerate() {
         if !app.session.body_visible(&b.name) {
             continue;
@@ -1793,17 +1811,20 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
             continue;
         }
         let m = b.mesh();
+        // A mesh body's own edges and corners, found from its triangles.
+        let found = if measuring { solidcraft_engine::cmd::measure_facets::facets(&m) } else { None };
         // Only the segments that can come near the cursor: of the edges the pick buffer sees
         // there, else from the index. Either way in the order a scan of every edge would meet
         // them, so ties go the same way.
-        let near = match &seen {
-            Some(seen) => seen.segments(i, &m),
-            None => crate::pick_index::segments_near(app.viewport.pick_index.of(&m).as_deref(), &m, o, d, reach),
+        let near = match (&seen, &found) {
+            (_, Some(f)) => crate::measure_ui::segments_near(f, proj, pos, 12.0),
+            (Some(seen), _) => seen.segments(i, &m),
+            _ => crate::pick_index::segments_near(app.viewport.pick_index.of(&m).as_deref(), &m, o, d, reach),
         };
         let mut last_edge = None;
         for (ei, si) in near {
-            let Some(e) = m.edges.get(ei) else { continue };
-            if !m.edge_pickable(ei) {
+            let Some(e) = found.as_ref().map_or(&m.edges, |f| &f.edges).get(ei) else { continue };
+            if found.is_none() && !m.edge_pickable(ei) {
                 continue;
             }
             if last_edge != Some(ei) {
@@ -1811,7 +1832,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
                 for v in [e.first(), e.last()].into_iter().flatten().filter(|_| snap_corner) {
                     if let Some(sp) = proj.to_screen(*v) {
                         let dd = sp.distance(pos);
-                        if dd < 7.0 && visible(*v) && bestv.wants(dd) {
+                        if dd < near_vertex && visible(*v) && bestv.wants(dd) {
                             bestv.offer(dd, Hit::Vertex { body: b.name.clone(), point: *v });
                         }
                     }
@@ -1825,7 +1846,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
                     for v in extra.into_iter().flatten() {
                         if let Some(sp) = proj.to_screen(v) {
                             let dd = sp.distance(pos);
-                            if dd < 7.0 && bestv.wants(dd) {
+                            if dd < near_vertex && bestv.wants(dd) {
                                 bestv.offer(dd, Hit::Vertex { body: b.name.clone(), point: v });
                             }
                         }
@@ -1837,7 +1858,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
             let dd = seg_dist(pos, a, c);
             // Visible where the cursor is: the edge's point under the cursor, not an end or
             // the middle, which can lie deeper than the face the cursor is on.
-            if dd < 6.0 && beste.wants(dd) && visible(ray_segment_closest(o, d, *p0, *p1)) {
+            if dd < near_edge && beste.wants(dd) && visible(ray_segment_closest(o, d, *p0, *p1)) {
                 beste.offer(dd, Hit::Edge { body: b.name.clone(), index: ei, mid: polyline_mid(e) });
             }
         }
@@ -2789,7 +2810,7 @@ pub(crate) fn polyline_mid(pts: &[Vec3]) -> Vec3 {
     pts.first().copied().unwrap_or_default()
 }
 
-fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+pub(crate) fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let l2 = ab.length_sq();
     let t = if l2 > 0.0 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
@@ -3036,7 +3057,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             analysis: analysis_uniform(app),
             analysis_colors: crate::gpu::analysis_colors(&t.analysis),
             access: crate::access::map(app),
-            outline: matches!(app.ui.visual_style, 0 | 3),
+            // Outlines would streak a sheet that is only half formed.
+            outline: matches!(app.ui.visual_style, 0 | 3) && app.session.work_view.as_ref().is_none_or(|w| w.parts.is_empty()),
             ao_radius: if app.preferences.ambient_occlusion && app.ui.visual_style != 2 {
                 (model_bounds(app).diagonal() * 0.04).clamp(1e-4, 1e6) as f32
             } else {
@@ -4285,6 +4307,8 @@ fn circle_of(pts: &[Vec3]) -> Option<(f64, bool)> {
 fn overlays(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     crate::mold_ui::overlay(app, painter, proj);
     crate::frame_ui::overlay(app, painter, proj);
+    crate::sim_ui::work::overlay(app, painter, proj);
+    crate::measure_ui::overlay(app, painter, proj);
     let t = Tokens::get();
     let st = crate::open_meshing::shown_world(app);
     // Owner: an edge picked with no command open says its size in the lower right (NX's quick

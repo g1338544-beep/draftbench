@@ -97,6 +97,7 @@ mod look_at_tests;
 mod manage_dialogs_tests;
 mod material_card_review;
 mod material_cost;
+mod measure_ui;
 mod mold_ui;
 pub mod relation_bar;
 mod report_pdf;

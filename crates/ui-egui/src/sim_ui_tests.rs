@@ -23,11 +23,13 @@ fn stepping_shows_the_pose_and_leaves_the_design_alone() {
     h.app.sim.step = m.marks[3].to;
     h.frames(2);
     assert!(!h.app.session.pending_moves.is_empty(), "the ram is down");
-    let blank = doc.occurrence_of(doc.find_component("Press Blank").unwrap()).unwrap().id;
-    assert!(h.app.session.visibility.hidden_occurrences.contains(&vec![blank]), "the blank is a cup now");
+    let sheet = doc.occurrence_of(doc.find_component("Press Formed").unwrap()).unwrap().id;
+    assert!(h.app.session.visibility.hidden_occurrences.contains(&vec![sheet]), "the sheet is drawn as it is formed");
+    assert!(h.app.session.work_view.as_ref().is_some_and(|w| w.parts.len() == 1 && w.legend.is_some()));
     assert!(std::sync::Arc::ptr_eq(&doc, &h.app.session.doc));
     h.app.ui.tab = "MODEL".into();
     h.frames(2);
+    assert!(h.app.session.work_view.is_none());
     assert!(h.app.session.pending_moves.is_empty() && h.app.session.visibility.hidden_occurrences.is_empty());
 }
 

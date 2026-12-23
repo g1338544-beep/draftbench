@@ -1112,19 +1112,18 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
         Kind::Plastic(k) => enter |= crate::dialogs_plastic::rows(app, ui, k, &d.inputs),
         Kind::Assembly(k) => enter |= crate::dialogs_assembly::rows(app, ui, k, &mut d.inputs, &mut d.active),
         Kind::Measure { result, show, .. } => {
+            crate::measure_ui::modes(ui, &mut d.extra, &mut d.inputs, result.as_ref());
+            measure_rows(app, ui, result.as_ref(), show);
             // What the pointer snaps to while picking (all on): corners, edge midpoints, hole and circle centres.
-            let keys = ["snap_corner", "snap_mid", "snap_centre"];
-            let mut on = keys.map(|k| d.extra.get(k).and_then(Value::as_bool).unwrap_or(true));
-            let [corner, mid, centre] = &mut on;
-            ui_kit::options(
-                ui,
-                "measure_snap",
-                &mut [("Snap to corners", corner), ("Snap to edge midpoints", mid), ("Snap to hole and circle centres", centre)],
-            );
-            for (k, v) in keys.iter().zip(on) {
-                d.extra.insert((*k).into(), json!(v));
+            if crate::measure_ui::takes_points(&d.extra) {
+                let keys = ["snap_corner", "snap_mid", "snap_centre"];
+                let mut on = keys.map(|k| d.extra.get(k).and_then(Value::as_bool).unwrap_or(true));
+                let [corner, mid, centre] = &mut on;
+                ui_kit::options(ui, "measure_snap", &mut [("Corners", corner), ("Middles", mid), ("Centres", centre)]);
+                for (k, v) in keys.iter().zip(on) {
+                    d.extra.insert((*k).into(), json!(v));
+                }
             }
-            measure_rows(app, ui, result.as_ref(), show)
         }
         Kind::Section { offset, flip } => {
             enter |= expr_row(ui, "Distance", offset);
@@ -1147,10 +1146,7 @@ fn fmt_mm(app: &SolveApp, v: &Value) -> String {
 /// The measurement in the dialog: each item's size, then the distance (a pair of round items
 /// offers centre to centre, closest and farthest), its ΔX/Y/Z and the angle between two items.
 fn measure_rows(app: &SolveApp, ui: &mut egui::Ui, r: Option<&Value>, show: &mut Option<Shown>) {
-    let Some(r) = r else {
-        ui_kit::text(ui, tr("pick one or two vertices, edges or faces"), ui_kit::Text::Hint("measure"));
-        return;
-    };
+    let Some(r) = r else { return };
     if let Some(e) = r.get("error").and_then(Value::as_str) {
         ui_kit::text(ui, e, ui_kit::Text::Report("measure_error", true));
         return;
@@ -1166,8 +1162,7 @@ fn measure_rows(app: &SolveApp, ui: &mut egui::Ui, r: Option<&Value>, show: &mut
         // and angle).
         let mut lines: Vec<String> = Vec::new();
         if it.get("diameter").is_some() {
-            lines.push(format!("Ø  {}", mm(&it["diameter"])));
-            lines.push(format!("R  {}", mm(&it["radius"])));
+            lines.push(format!("Ø  {}   R  {}", mm(&it["diameter"]), mm(&it["radius"])));
             if it.get("circumference").is_some() {
                 lines.push(format!("{}  {}", tr("Circumference"), mm(&it["circumference"])));
             } else if let Some(a) = it["angle_deg"].as_f64() {
@@ -1204,10 +1199,10 @@ fn measure_rows(app: &SolveApp, ui: &mut egui::Ui, r: Option<&Value>, show: &mut
         }
     }
     if let Some((now, d, a, b)) = shown_distance(r, *show) {
-        if r.get("center_distance").is_some() {
+        if r.get("center_distance").is_some() || r.get("square_distance").is_some() {
             // Centre, min and max all listed; the chosen one is drawn and broken into ΔX/Y/Z.
             for (which, label, key) in
-                [(Shown::Centre, "Centre to centre", "center_distance"), (Shown::Min, "Min", "distance_mm"), (Shown::Max, "Max", "max")]
+                [(Shown::Square, "Square to them", "square_distance"), (Shown::Centre, "Centre to centre", "center_distance"), (Shown::Min, "Min", "distance_mm"), (Shown::Max, "Max", "max")]
             {
                 let Some(v) = r.get(key).filter(|v| v.is_number()) else { continue };
                 if ui_kit::list_picker(ui, key, &format!("{}  {}", tr(label), mm(v)), now == which).clicked() {
