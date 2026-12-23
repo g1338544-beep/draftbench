@@ -33,7 +33,7 @@ pub(super) fn material_name(id: &str) -> &'static str {
 
 /// What a forming or filling is done to: the part picked, or the only solid there is.
 pub(super) fn given(app: &SolveApp, command: &str) -> Result<Value, String> {
-    if !matches!(command, "sim.forming" | "sim.filling") {
+    if !matches!(command, "sim.forming" | "sim.filling" | "sim.bending" | "sim.cutting") {
         return Ok(json!({}));
     }
     for x in &app.session.selection {
@@ -52,7 +52,7 @@ pub(super) fn given(app: &SolveApp, command: &str) -> Result<Value, String> {
 
 /// The rows of a `form` or `fill` step; true when something changed.
 pub(super) fn rows(ui: &mut egui::Ui, kind: &str, id: &str, v: &mut Value) -> bool {
-    let list = if kind == "form" { SHEETS } else { PLASTICS };
+    let list = if kind == "fill" { PLASTICS } else { SHEETS };
     let was = list.iter().position(|m| v["material"].as_str() == Some(m)).unwrap_or(0);
     let mut at = was;
     choice_row(ui, tr_label("Material"), &format!("{id}_material"), &mut at, &list.iter().map(|m| material_name(m)).collect::<Vec<_>>());
@@ -208,6 +208,41 @@ pub(super) fn check_rows(ui: &mut egui::Ui, n: &Names, id: &str, v: &mut Value) 
         changed = true;
     }
     changed
+}
+
+/// The rows of a `bend`, a `cut` or an `air` step beside its part, material and time.
+pub(super) fn shop_rows(ui: &mut egui::Ui, kind: &str, id: &str, v: &mut Value) -> bool {
+    match kind {
+        "bend" => {
+            if v.get("nth").is_none_or(Value::is_null) {
+                v["nth"] = json!(1);
+            }
+            let changed = number_row(ui, "Which bend (1, 2, …)", egui::Id::new((id, "nth")), &mut v["nth"]);
+            // Counted, not measured.
+            if let Some(n) = v["nth"].as_f64().filter(|n| *n >= 1.0) {
+                v["nth"] = json!(n.round() as u64);
+            }
+            changed
+        }
+        "cut" => {
+            let mut at = usize::from(v["station"].as_str() != Some("pierce"));
+            let was = at;
+            choice_row(ui, tr_label("Station"), &format!("{id}_station"), &mut at, &[tr_label("Pierce the holes"), tr_label("Blank the part")]);
+            if at != was {
+                v["station"] = json!(["pierce", "blank"][at.min(1)]);
+            }
+            at != was
+        }
+        _ => {
+            let mut at = usize::from(v["out"] == json!(false));
+            let was = at;
+            choice_row(ui, tr_label("The air pushes the rod"), &format!("{id}_out"), &mut at, &[tr_label("Out"), tr_label("In")]);
+            if at != was {
+                v["out"] = json!(at == 0);
+            }
+            at != was
+        }
+    }
 }
 
 /// Dots and labels on the parts, and the card in the view's lower left corner. The presentation

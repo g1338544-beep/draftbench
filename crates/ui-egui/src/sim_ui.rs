@@ -228,9 +228,21 @@ fn fields(command: &str) -> Option<&'static [Field]> {
             Choice("show", "Show", &["tools", "part"]),
         ],
         "sim.filling" => &[Choice("material", "Material", work::PLASTICS), Num("time", "Time (s)", "5")],
+        "sim.bending" => &[Choice("material", "Material", work::SHEETS), Num("time", "Time a bend (s)", "4")],
+        "sim.cutting" => &[Choice("material", "Material", work::SHEETS), Num("time", "Time a stroke (s)", "2.5")],
+        "sim.actuator" => &[
+            Choice("kind", "Kind", &["double", "single", "spring"]),
+            Point("at", "Base top (x, y, z)", "0, 0, 0"),
+            Num("bore", "Bore", "40"),
+            Num("rod", "Rod diameter", "16"),
+            Num("stroke", "Stroke", "80"),
+            Num("pressure", "Air pressure (MPa)", "0.5"),
+            Num("time", "Time a stroke (s)", "1.2"),
+            Text("name", "Name"),
+        ],
         "sim.weld_jig" => &[Point("at", "Base top (x, y, z)", "0, 0, 0"), Text("name", "Name")],
         "sim.check_fixture" => &[Point("at", "Base top (x, y, z)", "0, 0, 0"), Text("name", "Name")],
-        "sim.example" => &[Choice("kind", "Example", &["line", "cell", "press", "mold", "weld", "check"])],
+        "sim.example" => &[Choice("kind", "Example", &["line", "cell", "press", "mold", "bend", "cut", "weld", "check", "cylinder", "spring"])],
         _ => return None,
     })
 }
@@ -250,6 +262,12 @@ fn choice_name(v: &str) -> &'static str {
         "mold" => tr_label("Injection mold"),
         "weld" => tr_label("Welding jig"),
         "check" => tr_label("Checking fixture (CF)"),
+        "bend" => tr_label("Bracket on a press brake"),
+        "cut" => tr_label("Plate pierced and blanked"),
+        "cylinder" => tr_label("Air cylinder, cut open"),
+        "spring" => tr_label("Compression spring"),
+        "double" => tr_label("Air both ways"),
+        "single" => tr_label("Air out, spring back"),
         "X" => "+X",
         "-X" => "-X",
         "Y" => "+Y",
@@ -400,8 +418,17 @@ fn show_form(app: &mut SolveApp, ctx: &egui::Context) {
                 // A machine's many bodies stay folded in the Browser until they are wanted.
                 crate::browser::fold_components(app, true);
                 app.fit_view();
+                // The tools round a part, and the blank it came from, are bigger than it is.
+                if let Some((_, bounds, _)) = &mut app.pending_fit
+                    && let Some(id) = r.get("study").and_then(Value::as_u64)
+                {
+                    let all = solidcraft_engine::cmd::sim_shop::reach(&app.session, id);
+                    if !all.is_empty() {
+                        *bounds = bounds.union(&all);
+                    }
+                }
                 // Made to be watched: it plays at once, over nothing selected.
-                if matches!(f.command, "sim.forming" | "sim.filling") {
+                if matches!(f.command, "sim.forming" | "sim.filling" | "sim.bending" | "sim.cutting" | "sim.actuator") {
                     app.session.selection.clear();
                     app.sim.playing = true;
                 }
@@ -587,7 +614,7 @@ fn record(app: &mut SolveApp) {
 }
 
 /// The kinds of step, by the key that makes one.
-const KINDS: [(&str, &str); 15] = [
+const KINDS: [(&str, &str); 18] = [
     ("move", "Move a joint"),
     ("reach", "Robot goes to"),
     ("convey", "Conveyor moves parts"),
@@ -603,6 +630,9 @@ const KINDS: [(&str, &str); 15] = [
     ("fill", "Fill with plastic"),
     ("weld", "Weld a seam"),
     ("check", "Check on a fixture"),
+    ("bend", "Bend the sheet"),
+    ("cut", "Pierce or blank the sheet"),
+    ("air", "Air in a cylinder"),
 ];
 
 fn kind_of(v: &Value) -> usize {
@@ -655,6 +685,8 @@ fn blank_step(kind: usize, n: &Names) -> Value {
         "fill" => json!({"fill": part, "material": "pp", "time": 3.0}),
         "weld" => json!({"weld": part, "along": [], "size": 4, "time": 3.0}),
         "check" => json!({"check": part, "points": [], "each": 1.0}),
+        "bend" => json!({"bend": part, "nth": 1, "material": "spcc", "time": 4.0}),
+        "cut" => json!({"cut": part, "station": "blank", "material": "spcc", "time": 2.5}),
         "together" => json!({"together": [{"wait": 0.5}, {"wait": 0.5}]}),
         _ => json!({"wait": 1.0}),
     }
@@ -859,6 +891,21 @@ fn step_form(ui: &mut egui::Ui, n: &Names, v: &mut Value, id: &str) -> bool {
         }
         "weld" => changed |= work::weld_rows(ui, n, id, v),
         "check" => changed |= work::check_rows(ui, n, id, v),
+        k @ ("bend" | "cut" | "air") => {
+            changed |= pick_row(ui, "Part", &format!("{id}_part"), &mut v[k], &n.parts);
+            if k != "air" {
+                changed |= work::rows(ui, k, id, v);
+            }
+            changed |= work::shop_rows(ui, k, id, v);
+            if v.get("time").is_none_or(Value::is_null) {
+                v["time"] = json!(match k {
+                    "bend" => 4.0,
+                    "cut" => 2.5,
+                    _ => 1.2,
+                });
+            }
+            changed |= number_row(ui, "Time (s)", key("time"), &mut v["time"]);
+        }
         k @ ("together" | "sequence") => {
             let mut gone = None;
             if let Some(list) = v[k].as_array_mut() {

@@ -2609,7 +2609,16 @@ pub fn spring_glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     }
     let t = Tokens::get();
     for sp in doc.assembly.springs.iter().take(500) {
+        // A simulation shows some as they really are, wire and all.
+        if app.session.work_view.as_ref().is_some_and(|w| w.coils.contains(&sp.id)) {
+            continue;
+        }
         let (a, b) = solidcraft_engine::cmd::motion_kit::spring_ends(doc, sp);
+        // With its parts, where a drag or a simulation has them now.
+        let moved = |occ: u64, at: [f64; 3], p: Vec3| {
+            app.session.pending_moves.get(&occ).map_or(p, |m| solidcraft_engine::doc::apply_point(m, Vec3::new(at[0], at[1], at[2])))
+        };
+        let (a, b) = (moved(sp.a, sp.at_a, a), moved(sp.b, sp.at_b, b));
         let pts: Vec<Pos2> = sp.coil(a, b, 16).into_iter().filter_map(|q| proj.to_screen(q)).collect();
         if pts.len() > 1 {
             painter.add(egui::Shape::line(pts, Stroke::new(2.0, t.accent)));

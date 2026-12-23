@@ -328,7 +328,7 @@ pub const SECTIONS: &[Section] = &[
         tab: "SIM",
         panel: "STUDY",
         promoted: 5,
-        ids: &["sim.example", "sim.auto", "sim.program", "sim.forming", "sim.filling", "sim.report", "sim.present", "sim.live", "motion.study", "joint.drive"],
+        ids: &["sim.example", "sim.auto", "sim.program", "sim.forming", "sim.bending", "sim.cutting", "sim.filling", "sim.report", "sim.present", "sim.live", "motion.study", "joint.drive"],
     },
     Section {
         tab: "SIM",
@@ -338,6 +338,7 @@ pub const SECTIONS: &[Section] = &[
             "sim.mover",
             "sim.weld_jig",
             "sim.check_fixture",
+            "sim.actuator",
             "sim.conveyor",
             "sim.gantry",
             "sim.robot",
@@ -848,7 +849,11 @@ pub fn sync_context(app: &mut crate::SolveApp) {
         return;
     }
     let context = app.session.active_sketch.map(|id| format!("sketch:{id}")).or_else(|| sheet_body(app).map(|body| format!("sheet:{body}")));
-    if app.ui.ribbon_context != context {
+    // A simulation is set up and watched from its own tab, whatever body that touches.
+    let stays = app.ui.tab == "SIM" && app.session.active_sketch.is_none();
+    if app.ui.ribbon_context != context && stays {
+        app.ui.ribbon_context = context;
+    } else if app.ui.ribbon_context != context {
         app.ui.tab = if app.session.active_sketch.is_some() {
             "SKETCH"
         } else if context.is_some() {
