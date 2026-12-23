@@ -166,7 +166,7 @@ screenshots, hard-code private variants or quietly change shared ramps.
 ## SVG subset and source ownership
 
 The application parser supports `path`, `circle`, `g`, `defs`, `clipPath`, `mask`
-and `title`. Use paths for ellipses (`lib.ell`); native `<ellipse>` is unsupported.
+and `title`; `metadata` (content credentials) is kept and not drawn. Use paths for ellipses (`lib.ell`); native `<ellipse>` is unsupported.
 Paths use absolute M/L/C/Q/A/Z. No transforms, styles, classes, scripts, links,
 external resources, fonts or CSS-dependent drawing. Use explicit palette paints.
 Keep clip ids unique inside each SVG. One id has one primary master; `small/` may
