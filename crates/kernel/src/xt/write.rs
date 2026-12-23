@@ -26,7 +26,6 @@ struct W {
     ids: f64,
     /// Definitions of the name and colour attributes, once used.
     attr: [usize; 2],
-    style: Style,
 }
 
 impl W {
@@ -803,7 +802,7 @@ pub(super) fn export(bodies: &[ExportBody], header: &StepHeader, binary: bool, s
     if items.is_empty() {
         return Err(KernelError::Invalid("nothing to export".into()));
     }
-    let mut w = W { defs: schema(style), style, nodes: Vec::new(), ids: 0.0, attr: [0, 0] };
+    let mut w = W { defs: schema(style), nodes: Vec::new(), ids: 0.0, attr: [0, 0] };
     let mut list = 0;
     if items.len() > 1 {
         list = w.node(74, items.len().max(20))?;
