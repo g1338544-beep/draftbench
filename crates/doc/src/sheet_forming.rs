@@ -580,6 +580,8 @@ impl Forming {
                 if let Some(skin) = held.skin {
                     let (sin, cos) = angle.sin_cos();
                     off = (off.0 * p - sin * skin * (1.0 - p), off.1 * p + cos * skin * (1.0 - p));
+                } else {
+                    off = (off.0 * p, off.1 * p + off.1.clamp(0.0, t) * (1.0 - p));
                 }
                 dr += (r + off.0 - r1 - held.off.0) * share;
                 dz += (d1 + held.off.1 - d - off.1) * share;
